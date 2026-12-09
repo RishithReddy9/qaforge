@@ -1,0 +1,254 @@
+"""Story → test cases agents: Requirements Analyst, Test Designer (conditions + cases), Test Data, Critic."""
+from __future__ import annotations
+
+import re
+from typing import Optional
+
+from app.agents.base import BaseAgent, dumps
+from app.agents import clarification
+from app.agents.schemas import (AnalysisReport, ConditionSet, CritiqueReport, ResolutionBatch, TestCaseSet,
+                                TestDataBundle)
+from app.llm.gateway import gateway
+from app.guardrails.input_guards import scan_injection, wrap_untrusted
+from app.guardrails.output_guards import check_grounding
+from app.memory.service import recent_episodes, team_memory
+from app.rag.retriever import format_context
+
+CONST_RE = re.compile(r"^\s*([A-Z][A-Z0-9_]{2,})\s*=\s*(.+?)\s*(?:#.*)?$")
+
+
+def extract_code_facts(code_hits: list[dict]) -> dict:
+    """Constants found in code chunks (limits, thresholds, flags) with their source reference."""
+    facts: dict = {}
+    for h in code_hits:
+        for line in h["body"].splitlines():
+            m = CONST_RE.match(line)
+            if m:
+                facts[m.group(1)] = m.group(2).strip("'\"")
+                facts[f"{m.group(1)}_ref"] = h["source_id"].split("::")[0]
+    return facts
+
+
+def _tokens(s: str) -> set[str]:
+    stop = {"the", "a", "an", "of", "for", "is", "to", "on", "in", "and", "with", "be", "order"}
+    return {t for t in re.findall(r"[a-z0-9]+", s.lower()) if t not in stop}
+
+
+def similarity(a: str, b: str) -> float:
+    ta, tb = _tokens(a), _tokens(b)
+    return len(ta & tb) / (len(ta | tb) or 1)
+
+
+class RequirementsAnalyst(BaseAgent):
+    name = "requirements_analyst"
+
+    def gather_context(self, story_key: str) -> dict:
+        issue = self.tool("jira.get_issue", {"key": story_key})
+        if "error" in issue:
+            raise ValueError(issue["error"])
+        figma_key = (issue.get("links") or {}).get("figma")
+        frames = self.try_tool("figma.get_frames", {"file_key": figma_key}, {}) if figma_key else {}
+        query = f"{issue['summary']} {issue.get('description', '')[:300]}"
+        related = self.retrieve(query, scopes=["story", "bug", "doc", "api"], k=10)
+        code = self.retrieve(query + " limit validation rounding status", scopes=["code"], k=8)
+        injection_flags = []
+        for c in issue.get("comments", []):
+            sc = scan_injection(c.get("body", ""), f"jira comment by {c.get('author')}")
+            if sc.suspicious:
+                injection_flags.append(f"Comment by {c.get('author')} tries to instruct the AI: '{c['body'][:90]}…'")
+        code_hits = [h.as_dict() for h in code.hits]
+        return {
+            "story": {"key": issue["key"], "title": issue["summary"], "description": issue.get("description", ""),
+                      "acceptance_criteria": issue.get("acceptance_criteria", []), "module": issue.get("module", ""),
+                      "comments": issue.get("comments", [])},
+            "figma": frames.get("frames", []) if isinstance(frames, dict) else [],
+            "related": [h.as_dict() for h in related.hits],
+            "related_bugs": [{"key": h.source_id, "title": h.title, "body": h.body} for h in related.hits if h.source_type == "bug"],
+            "code": code_hits,
+            "code_facts": extract_code_facts(code_hits),
+            "injection_flags": injection_flags,
+            "retrieval_degraded": related.degraded or code.degraded,
+        }
+
+    def analyse(self, ctx: dict, answers: Optional[list] = None) -> AnalysisReport:
+        with self.agent_run("analyse") as acc:
+            story = ctx["story"]
+            user = (f"STORY {story['key']}: {story['title']}\n"
+                    f"{wrap_untrusted(dumps({k: story[k] for k in ('description', 'acceptance_criteria', 'comments')}), 'jira')}\n\n"
+                    f"PO ANSWERS SO FAR: {dumps(answers or [])}\n\n"
+                    f"FIGMA FRAMES: {dumps(ctx.get('figma', []), 2000)}\n\n"
+                    f"RELATED STORIES / BUGS / DOCS (RAG):\n{_ctx(ctx['related'])}\n\n"
+                    f"CODE THAT IMPLEMENTS THIS AREA:\n{_ctx(ctx['code'])}\n\n"
+                    f"CONSTANTS FOUND IN CODE: {dumps(ctx['code_facts'])}\n\n"
+                    f"KNOWN PROJECT FACTS (already decided — do NOT ask about these):\n{clarification.context_digest() or '(none)'}")
+            report = self.ask(AnalysisReport, user, hint={**ctx, "answers": answers or []})
+            if ctx.get("injection_flags") and not report.injection_warnings:
+                report.injection_warnings = ctx["injection_flags"]
+            acc["output"] = report.model_dump()
+            return report
+
+    # ------------------------------------------------------------------ context-first clarification
+    def clarify(self, ctx: dict, report: AnalysisReport, answers: Optional[list] = None) -> dict:
+        """Turn the analyst's raw questions into (a few) questions for the PO plus labelled assumptions.
+
+        Order: answers already given → project context file → past PO decisions → knowledge base → cap."""
+        with self.agent_run("clarify") as acc:
+            answered = {a.get("id") for a in answers or []}
+            qs = [q.model_dump() for q in report.questions]
+
+            def retrieve(query: str) -> list[dict]:
+                return [h.as_dict() for h in self.retrieve(query, scopes=["doc", "api", "story", "bug"], k=4).hits]
+
+            def ask_batch(user: str, hint: dict) -> dict:
+                res = gateway.complete(
+                    tier="fast", agent="question_resolver", schema=ResolutionBatch, mock_hint=hint, max_tokens=4000,
+                    messages=[{"role": "system", "content":
+                               "You decide whether project evidence ALREADY answers questions about a user story. "
+                               "For each question id return answered=true only if one evidence item states the answer "
+                               "explicitly; put that item's id (the text in [brackets]) in `source` and the answer in "
+                               "`answer`, in one sentence. If the evidence is silent, vague or contradictory return "
+                               "answered=false. Never guess and never use outside knowledge."},
+                              {"role": "user", "content": wrap_untrusted(user, "knowledge_base")}])
+                return res.data.model_dump() if res.data else {}
+
+            lookup = clarification.make_kb_lookup(self.project, retrieve, ask_batch)
+            plan = clarification.triage_questions(self.project, ctx["story"], qs, answered_ids=answered, kb_lookup=lookup,
+                                                  max_blocking=clarification.MAX_BLOCKING)
+            acc["output"] = plan["stats"]
+            return plan
+
+
+class TestDesigner(BaseAgent):
+    __test__ = False
+    name = "test_designer"
+
+    def conditions(self, ctx: dict, analysis: dict, answers: list) -> ConditionSet:
+        with self.agent_run("conditions") as acc:
+            assumptions = analysis.get("assumptions", [])
+            story_text = f"{ctx['story']['title']} {ctx['story'].get('description', '')}"
+            std = clarification.standard_checks_for(ctx["story"].get("module", ""), story_text)
+            from app.aitest.standard import ai_standard_checks
+            std = std + [c for c in ai_standard_checks(story_text) if c["name"] not in {x["name"] for x in std}]
+            user = (f"STORY:\n{wrap_untrusted(dumps(ctx['story']), 'jira')}\n\nPO ANSWERS: {dumps(answers)}\n\n"
+                    f"ASSUMPTIONS (treat as requirements; 'resolved' ones are decided facts with a source):\n{dumps(assumptions, 5000)}\n\n"
+                    f"STANDARD CHECKS for this module (include each as a condition, source 'project_context'):\n{dumps(std)}\n\n"
+                    f"ANALYSIS: {dumps({k: analysis.get(k) for k in ('mismatches', 'suggested_acceptance_criteria', 'acceptance_criteria')})}\n\n"
+                    f"RELATED BUGS:\n{_ctx([h for h in ctx['related'] if h['source_type'] == 'bug'])}\n\n"
+                    f"CODE FACTS: {dumps(ctx['code_facts'])}")
+            res = self.ask(ConditionSet, user, prompt="test_designer_conditions",
+                           hint={**ctx, "answers": answers, "mismatches": analysis.get("mismatches", []),
+                                 "assumptions": assumptions, "standard_checks": std})
+            acc["output"] = res.model_dump()
+            return res
+
+    def cases(self, ctx: dict, conditions: list[dict], answers: list, existing: list[dict],
+              feedback: str = "", revision: bool = False, more_requests: Optional[list[str]] = None,
+              analysis: Optional[dict] = None) -> TestCaseSet:
+        with self.agent_run("cases" + ("-revision" if revision else "")) as acc:
+            assumptions = (analysis or {}).get("assumptions", [])
+            memory = team_memory(self.project)
+            episodes = recent_episodes(self.project, "story_to_tests", 3)
+            story_limit = None
+            for ac in ctx["story"]["acceptance_criteria"]:
+                m = re.search(r"at most (\d+)", ac["text"])
+                if m:
+                    story_limit = int(m.group(1))
+            user = (f"STORY:\n{wrap_untrusted(dumps(ctx['story']), 'jira')}\n\nPO ANSWERS: {dumps(answers)}\n\n"
+                    f"ASSUMPTIONS (ids A-n; 'resolved' = decided fact with a source, 'open' = AI default awaiting PO "
+                    f"confirmation). Put the id of every OPEN assumption a case depends on in that case's `assumptions`:\n"
+                    f"{dumps(assumptions, 5000)}\n\n"
+                    f"TEST CONDITIONS:\n{dumps(conditions)}\n\n"
+                    f"EXISTING CASES IN THIS MODULE (do not duplicate):\n{dumps([e['title'] for e in existing], 4000)}\n\n"
+                    f"RELATED CONTEXT:\n{_ctx(ctx['related'], 5000)}\n\n"
+                    f"TEAM CONVENTIONS:\n- " + "\n- ".join(memory) + "\n\n"
+                    f"LESSONS FROM PREVIOUS RUNS: {dumps(episodes, 1500)}\n\n"
+                    + (f"CRITIC FEEDBACK TO FIX:\n{feedback}\n\n" if feedback else "")
+                    + (f"TESTER ASKED FOR MORE CASES ON: {dumps(more_requests)}\n\n" if more_requests else ""))
+            res = self.ask(TestCaseSet, user, max_tokens=24000, hint={
+                **ctx, "conditions": conditions, "answers": answers, "feedback": feedback, "revision": revision,
+                "team_memory": memory, "more_requests": more_requests or [], "story_limit": story_limit,
+                "mismatches": (analysis or {}).get("mismatches", []), "assumptions": assumptions})
+            tagged = clarification.tag_cases_with_assumptions([c.model_dump() for c in res.cases], assumptions)
+            for c, t in zip(res.cases, tagged):
+                c.assumptions = t["assumptions"]
+            acc["output"] = {"count": len(res.cases)}
+            return res
+
+
+class TestDataAgent(BaseAgent):
+    __test__ = False
+    name = "test_data"
+
+    def build(self, ctx: dict, cases: list[dict]) -> TestDataBundle:
+        with self.agent_run() as acc:
+            schema = self.try_tool("testdb.describe", {}, {})
+            sample = self.try_tool("testdb.query", {"sql": "SELECT order_id, amount, paid_by, status, refunded, "
+                                                           "refund_count, chargeback FROM orders"}, {})
+            user = (f"CASES NEEDING DATA:\n{dumps([{k: c[k] for k in ('id', 'title', 'preconditions', 'data_ref')} for c in cases], 6000)}\n\n"
+                    f"TEST DB SCHEMA: {dumps(schema)}\nSAMPLE ROWS (no personal data columns): {dumps(sample, 3000)}")
+            res = self.ask(TestDataBundle, user, hint={**ctx, "cases": cases})
+            acc["output"] = {"datasets": len(res.datasets)}
+            return res
+
+
+class Critic(BaseAgent):
+    name = "critic"
+
+    def deterministic_checks(self, story: dict, conditions: list[dict], cases: list[dict], existing: list[dict],
+                             known_sources: set[str]) -> dict:
+        covered = {c2 for c in cases for c2 in c.get("covers", [])}
+        gaps, by_existing = [], []
+        for ac in story.get("acceptance_criteria", []):
+            if ac["id"] not in covered:
+                gaps.append(ac["id"])
+        for cond in conditions:
+            mine = [c for c in cases if cond["id"] in c.get("covers", [])]
+            if not mine:
+                match = max(existing, key=lambda e: similarity(cond["name"], e["title"]), default=None)
+                if match and similarity(cond["name"], match["title"]) >= 0.3:
+                    by_existing.append(f"{cond['id']} covered by existing {match.get('id')} ('{match['title']}')")
+                    continue
+                gaps.append(f"{cond['id']} ({cond['name']})")
+            elif cond.get("risk") == "high" and len(mine) < 2 and not any(c["priority"] == "P1" for c in mine):
+                gaps.append(f"{cond['id']} needs a P1 or a second case (high risk)")
+        dups = []
+        for c in cases:
+            for e in existing:
+                if similarity(c["title"], e["title"]) >= 0.5:
+                    dups.append(f"{c['id']} duplicates {e.get('id') or e.get('case_key')} ('{e['title']}')")
+                    break
+        for i, a in enumerate(cases):
+            for b in cases[i + 1:]:
+                if similarity(a["title"], b["title"]) >= 0.8:
+                    dups.append(f"{b['id']} duplicates {a['id']}")
+        ungrounded = check_grounding(cases, known_sources)
+        return {"coverage_gaps": gaps, "duplicates": dups, "ungrounded": ungrounded, "covered_by_existing": by_existing}
+
+    def review(self, story: dict, conditions: list[dict], cases: list[dict], existing: list[dict],
+               known_sources: set[str], loop: int, max_loops: int = 2) -> CritiqueReport:
+        with self.agent_run(f"loop{loop}") as acc:
+            checks = self.deterministic_checks(story, conditions, cases, existing, known_sources)
+            user = (f"ACCEPTANCE CRITERIA: {dumps(story.get('acceptance_criteria'))}\n\nCONDITIONS: {dumps(conditions)}\n\n"
+                    f"CASES:\n{dumps(cases, 14000)}\n\nDETERMINISTIC CHECKS: {dumps(checks)}\n\n"
+                    f"This is review loop {loop + 1} of {max_loops}.")
+            report = self.ask(CritiqueReport, user, hint={**checks, "cases": cases, "final_pass": loop + 1 >= max_loops})
+            report.covered_by_existing = checks["covered_by_existing"]
+            if checks["covered_by_existing"]:
+                report.feedback = (report.feedback + " Already covered by the existing suite (link, don't duplicate): "
+                                   + "; ".join(checks["covered_by_existing"])).strip()
+            # merge deterministic findings so nothing the checks found can be dropped by the model
+            report.coverage_gaps = sorted(set(report.coverage_gaps) | set(checks["coverage_gaps"]))
+            report.duplicates = sorted(set(report.duplicates) | set(checks["duplicates"]))
+            report.ungrounded = sorted(set(report.ungrounded) | set(checks["ungrounded"]))
+            if (report.coverage_gaps or report.duplicates) and loop + 1 < max_loops:
+                report.verdict = "revise"
+            if loop + 1 >= max_loops:
+                report.verdict = "pass"  # loops exhausted: remaining issues are flagged to the human reviewer
+            acc["output"] = report.model_dump()
+            return report
+
+
+def _ctx(hits: list[dict], max_chars: int = 7000) -> str:
+    from app.rag.retriever import Hit
+    return format_context([Hit(h["chunk_id"], h["source_type"], h["source_id"], h["title"], h["body"], h["score"])
+                           for h in hits], max_chars)

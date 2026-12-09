@@ -1,0 +1,251 @@
+"""Tracing, audit and guardrail events.
+
+Every workflow run produces a tree of spans (workflow → agent → llm / tool / retrieval / guardrail / gate).
+Spans are stored in SQLite for the Admin page and, when OTEL_EXPORTER_OTLP_ENDPOINT is set, mirrored to
+OpenTelemetry (Langfuse accepts OTLP, so the same traces can be viewed there).
+"""
+from __future__ import annotations
+
+import contextvars
+import json
+import os
+import logging
+import sys
+import time
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from typing import Any, Iterator, Optional
+
+from app.core.config import settings
+from app.db.base import new_id, utcnow
+
+# ------------------------------------------------------------------------------- logging
+class JsonFormatter(logging.Formatter):
+    def format(self, record: logging.LogRecord) -> str:
+        payload = {
+            "ts": self.formatTime(record, "%Y-%m-%dT%H:%M:%S"),
+            "level": record.levelname,
+            "logger": record.name,
+            "msg": record.getMessage(),
+        }
+        ctx = current_run.get()
+        if ctx:
+            payload["run_id"] = ctx.run_id
+        if record.exc_info:
+            payload["exc"] = self.formatException(record.exc_info)
+        return json.dumps(payload, default=str)
+
+
+def setup_logging() -> None:
+    root = logging.getLogger()
+    if any(getattr(h, "_qaforge", False) for h in root.handlers):
+        return
+    h = logging.StreamHandler(sys.stdout)
+    h.setFormatter(JsonFormatter())
+    h._qaforge = True  # type: ignore[attr-defined]
+    root.addHandler(h)
+    root.setLevel(settings.log_level)
+    for noisy in ("httpx", "httpcore", "openai", "mcp", "uvicorn.access"):
+        logging.getLogger(noisy).setLevel(logging.WARNING)
+
+
+log = logging.getLogger("qaforge")
+
+
+# --------------------------------------------------------------------------- run context
+@dataclass
+class RunContext:
+    run_id: str
+    project: str
+    workflow: str = ""
+    user: str = "system"
+    tokens_used: int = 0
+    steps: int = 0
+    token_budget: int = field(default_factory=lambda: settings.run_token_budget)
+    step_budget: int = field(default_factory=lambda: settings.run_step_budget)
+
+
+current_run: contextvars.ContextVar[Optional[RunContext]] = contextvars.ContextVar("current_run", default=None)
+_current_span: contextvars.ContextVar[Optional[str]] = contextvars.ContextVar("current_span", default=None)
+
+
+@contextmanager
+def run_context(ctx: RunContext) -> Iterator[RunContext]:
+    tok = current_run.set(ctx)
+    try:
+        yield ctx
+    finally:
+        current_run.reset(tok)
+
+
+def current_run_id() -> Optional[str]:
+    c = current_run.get()
+    return c.run_id if c else None
+
+
+# ---------------------------------------------------------------------------- OTel mirror
+_otel_tracer = None
+
+
+def _otlp_headers() -> dict:
+    """Langfuse's OTLP endpoint wants HTTP Basic auth made of the project's public and secret key. The OpenTelemetry
+    exporter does not know about LANGFUSE_* settings, so without this every export is refused with 401.
+    A header set the standard way (OTEL_EXPORTER_OTLP_HEADERS) wins. Keys are never logged."""
+    if os.getenv("OTEL_EXPORTER_OTLP_HEADERS") or not (settings.langfuse_public_key and settings.langfuse_secret_key):
+        return {}
+    import base64
+    token = base64.b64encode(f"{settings.langfuse_public_key}:{settings.langfuse_secret_key}".encode()).decode()
+    return {"Authorization": f"Basic {token}"}
+
+
+def _no_verify_session():
+    """Session that never verifies the server certificate. Only the trace exporter uses it, and only when
+    OTEL_EXPORTER_OTLP_INSECURE_SKIP_VERIFY is set. The OpenTelemetry exporter overwrites session.verify with True when it
+    starts, so setting that flag is not enough: the decision is made in the adapter, which the exporter cannot overwrite."""
+    import requests
+    import urllib3
+    from requests.adapters import HTTPAdapter
+
+    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
+
+    class _NoVerify(HTTPAdapter):
+        def cert_verify(self, conn, url, verify, cert):
+            super().cert_verify(conn, url, False, cert)
+
+    sess = requests.Session()
+    sess.mount("https://", _NoVerify())
+    sess.verify = False
+    return sess
+
+
+def _os_trust_session():
+    """A requests session that verifies HTTPS against the operating system's certificate store (Windows/macOS/Linux),
+    which is where a company's inspection-proxy certificate is installed. Verification stays ON. Only the trace
+    exporter uses this. Returns None (default certifi bundle) when 'truststore' is not installed."""
+    try:
+        import ssl
+
+        import requests
+        import truststore
+        from requests.adapters import HTTPAdapter
+
+        class _Adapter(HTTPAdapter):
+            def init_poolmanager(self, *a, **k):
+                k["ssl_context"] = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                super().init_poolmanager(*a, **k)
+
+            def proxy_manager_for(self, proxy, **k):
+                k["ssl_context"] = truststore.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+                return super().proxy_manager_for(proxy, **k)
+
+        sess = requests.Session()
+        sess.mount("https://", _Adapter())
+        return sess
+    except Exception as e:  # noqa: BLE001
+        log.warning("OTLP export uses the default certificate bundle (pip install truststore to use the OS store): %s", e)
+        return None
+
+
+def _get_otel():
+    global _otel_tracer
+    if _otel_tracer is not None or not settings.otel_endpoint:
+        return _otel_tracer
+    try:  # optional dependency
+        from opentelemetry import trace
+        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import BatchSpanProcessor
+
+        provider = TracerProvider(resource=Resource.create({"service.name": "qaforge"}))
+        kw: dict = {}
+        if os.getenv("OTEL_EXPORTER_OTLP_INSECURE_SKIP_VERIFY", "").lower() in ("1", "true", "yes"):
+            # Opt-in, last resort. Only this trace exporter skips verification; nothing else does.
+            kw["session"] = _no_verify_session()
+            log.warning("OTLP trace export is NOT verifying TLS certificates (OTEL_EXPORTER_OTLP_INSECURE_SKIP_VERIFY). Traces may hold prompts.")
+        elif not os.getenv("OTEL_EXPORTER_OTLP_CERTIFICATE"):
+            sess = _os_trust_session()
+            if sess is not None:
+                kw["session"] = sess
+        hdrs = _otlp_headers()
+        if hdrs:
+            kw["headers"] = hdrs
+        else:
+            log.warning("OTLP export has no credentials: set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY (or OTEL_EXPORTER_OTLP_HEADERS).")
+        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=settings.otel_endpoint, **kw)))
+        trace.set_tracer_provider(provider)
+        _otel_tracer = trace.get_tracer("qaforge")
+    except Exception as e:  # pragma: no cover
+        log.warning("OpenTelemetry export disabled: %s", e)
+        _otel_tracer = False
+    return _otel_tracer
+
+
+# ------------------------------------------------------------------------------- spans
+@contextmanager
+def span(name: str, kind: str, **attributes: Any) -> Iterator[dict]:
+    """Record a span. Yields a dict callers can add attributes to."""
+    from app.db.models import Span
+    from app.db.session import session_scope
+
+    span_id = new_id("sp_")
+    parent = _current_span.get()
+    tok = _current_span.set(span_id)
+    attrs: dict = dict(attributes)
+    status = "ok"
+    start_wall = utcnow()
+    t0 = time.perf_counter()
+    otel = _get_otel()
+    otel_cm = otel.start_as_current_span(f"{kind}:{name}") if otel else None
+    otel_span = otel_cm.__enter__() if otel_cm else None
+    try:
+        yield attrs
+    except Exception as e:
+        status = "error"
+        attrs["error"] = f"{type(e).__name__}: {e}"[:500]
+        raise
+    finally:
+        _current_span.reset(tok)
+        dur = int((time.perf_counter() - t0) * 1000)
+        if otel_span is not None:
+            for k, v in attrs.items():
+                try:
+                    otel_span.set_attribute(f"qaforge.{k}", v if isinstance(v, (str, int, float, bool)) else json.dumps(v, default=str)[:1000])
+                except Exception:
+                    pass
+            otel_cm.__exit__(None, None, None)
+        try:
+            with session_scope() as s:
+                s.add(Span(id=span_id, run_id=current_run_id(), parent_id=parent, name=name, kind=kind,
+                           status=status, attributes=_jsonable(attrs), start=start_wall, duration_ms=dur))
+        except Exception as e:  # tracing must never break the product
+            log.debug("span write failed: %s", e)
+
+
+def _jsonable(d: dict) -> dict:
+    return json.loads(json.dumps(d, default=str))
+
+
+# ------------------------------------------------------------------------- audit / guardrails
+def audit(actor: str, action: str, target: str = "", details: Optional[dict] = None, run_id: Optional[str] = None) -> None:
+    from app.db.models import AuditEvent
+    from app.db.session import session_scope
+
+    try:
+        with session_scope() as s:
+            s.add(AuditEvent(run_id=run_id or current_run_id(), actor=actor, action=action, target=target,
+                             details=_jsonable(details or {})))
+    except Exception as e:  # pragma: no cover
+        log.warning("audit write failed: %s", e)
+
+
+def guardrail_event(layer: str, rule: str, outcome: str, details: Optional[dict] = None) -> None:
+    from app.db.models import GuardrailEvent
+    from app.db.session import session_scope
+
+    try:
+        with session_scope() as s:
+            s.add(GuardrailEvent(run_id=current_run_id(), layer=layer, rule=rule, outcome=outcome,
+                                 details=_jsonable(details or {})))
+    except Exception as e:  # pragma: no cover
+        log.debug("guardrail event write failed: %s", e)

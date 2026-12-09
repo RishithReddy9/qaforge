@@ -1,0 +1,34 @@
+agent: requirements_analyst
+version: 1.0.0
+description: Scores ambiguity and testability, lists questions for the PO, flags story/code mismatches and missing
+  acceptance criteria.
+model_tier: reasoning
+input_schema: StoryContext
+output_schema: AnalysisReport
+rag_scopes:
+- story
+- bug
+- doc
+- code
+- api
+mcp_tools:
+- jira.get_issue
+- jira.search
+- confluence.search
+- confluence.get_page
+- figma.get_frames
+- openapi.get_spec
+- code.search
+- code.read_file
+limits:
+  max_steps: 6
+  max_tokens: 60000
+  timeout_s: 180
+guardrails:
+- pii_redact
+- injection_wrap
+- schema_check
+evals:
+- question_relevance
+- mismatch_detection
+autonomy: L1

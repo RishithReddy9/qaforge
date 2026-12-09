@@ -1,0 +1,31 @@
+agent: failure_triage
+version: 1.0.0
+description: Collects evidence for a failed test and labels it product bug / flaky / script-locator / environment
+  / test data with confidence and explanation.
+model_tier: fast
+input_schema: FailureEvidence
+output_schema: TriageResult
+rag_scopes:
+- bug
+- code
+mcp_tools:
+- ci.get_run
+- ci.get_test_evidence
+- ci.get_test_history
+- code.get_diff
+- code.recent_commits
+- ci.rerun_job
+- ci.quarantine_test
+- slack.post_message
+limits:
+  max_steps: 6
+  max_tokens: 40000
+  timeout_s: 180
+guardrails:
+- pii_redact
+- injection_wrap
+- schema_check
+- confidence_threshold
+evals:
+- triage_accuracy@golden
+autonomy: L3

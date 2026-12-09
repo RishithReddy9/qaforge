@@ -1,0 +1,68 @@
+# QAForge model configuration (BUILD_PROMPTS A8).
+# Agents ask for a TIER, never a model. Change models here only.
+#
+# Model reference format:  <provider>/<model name exactly as the provider lists it>
+#   genailab/...  -> TCS GenAI Lab (OpenAI-compatible gateway, GENAILAB_BASE_URL)
+#   azure/...     -> Azure AI Foundry / Azure OpenAI, the part after azure/ is YOUR DEPLOYMENT NAME.
+#                    Written as "azure/${AZURE_DEPLOYMENT_REASONING|AZURE_DEPLOYMENT}": the first variable that is set
+#                    in .env wins; if none is set the entry is skipped (Azure is used only when configured).
+#   groq/...      -> Groq (fallback)
+#   gemini/...    -> Gemini API, OpenAI-compatible endpoint (fallback)
+#
+# Groq and Gemini retire model IDs often. Run `python scripts/dev.py models` to check every
+# configured model against the providers' live model lists.
+
+tiers:
+  reasoning:      # analyst, test designer, critic, triage explanations, orchestrator planning
+    primary: genailab/genailab-maas-gpt-5.4
+    fallbacks: ["azure/${AZURE_DEPLOYMENT_REASONING|AZURE_DEPLOYMENT}", groq/openai/gpt-oss-120b, gemini/gemini-3.6-flash, gemini/gemini-3.5-flash-lite]
+  code:           # automation engineer, self-healing
+    # gpt-5.3-codex rejects JSON output (400) on GenAI Lab, so sonnet-4.6 is the primary.
+    primary: genailab/genailab-maas-sonnet-4.6
+    fallbacks: ["azure/${AZURE_DEPLOYMENT_CODE|AZURE_DEPLOYMENT}", genailab/genailab-maas-gpt-5.4, groq/openai/gpt-oss-120b, gemini/gemini-3.5-flash-lite]
+  fast:           # classification, dedupe, routing, summaries, data generation
+    primary: genailab/genailab-maas-gpt-5.4-mini
+    fallbacks: ["azure/${AZURE_DEPLOYMENT_FAST|AZURE_DEPLOYMENT}", groq/openai/gpt-oss-20b, gemini/gemini-3.5-flash-lite]
+  nano:           # guardrail checks, intent detection, tiny transforms
+    primary: genailab/genailab-maas-gpt-5.4-nano
+    fallbacks: ["azure/${AZURE_DEPLOYMENT_NANO|AZURE_DEPLOYMENT_FAST|AZURE_DEPLOYMENT}", groq/openai/gpt-oss-20b, gemini/gemini-3.5-flash-lite]
+  judge:          # LLM-as-judge in evals: a different family from the generators
+    primary: genailab/genailab-maas-sonnet-4.6
+    fallbacks: ["azure/${AZURE_DEPLOYMENT_JUDGE|AZURE_DEPLOYMENT_REASONING|AZURE_DEPLOYMENT}", gemini/gemini-3.5-flash-lite]
+
+embeddings:
+  primary: genailab/azure/genailab-maas-text-embedding-3-large
+  dim: 3072
+
+speech_to_text:
+  primary: genailab/azure/genailab-maas-whisper
+
+# Per-model capabilities and prices. Unknown prices are 0: fill them in from your rate cards
+# (USD per 1M tokens) so the cost dashboard is accurate.
+models:
+  genailab/genailab-maas-gpt-5.4:        {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 0, price_out: 0}
+  genailab/genailab-maas-gpt-5.4-mini:   {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 0, price_out: 0}
+  genailab/genailab-maas-gpt-5.4-nano:   {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 0, price_out: 0}
+  genailab/genailab-maas-gpt-5.3-codex:  {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 0, price_out: 0}
+  genailab/genailab-maas-sonnet-4.6:     {json_mode: false, tools: true, context: 200000, temperature: true, price_in: 0, price_out: 0}
+  groq/openai/gpt-oss-120b:              {json_mode: true, tools: true, context: 131000, temperature: true, price_in: 0, price_out: 0}
+  groq/openai/gpt-oss-20b:               {json_mode: true, tools: true, context: 131000, temperature: true, price_in: 0, price_out: 0}
+  gemini/gemini-3.6-flash:               {json_mode: true, tools: true, context: 1000000, temperature: true, price_in: 0, price_out: 0}
+  gemini/gemini-3.5-flash-lite:          {json_mode: true, tools: true, context: 1000000, temperature: true, price_in: 0, price_out: 0}
+
+# Available in GenAI Lab but not wired to a tier. Move any of these into a tier above to use it.
+available_unassigned:
+  - genailab/azure/genailab-maas-gpt-4.1
+  - genailab/azure/genailab-maas-gpt-4.1-mini
+  - genailab/azure/genailab-maas-gpt-4.1-nano
+  - genailab/azure/genailab-maas-gpt-4o-mini
+  - genailab/azure/genailab-maas-gpt-5-mini
+  - genailab/azure_ai/genailab-maas-Llama-4-Maverick-17B-128E-Instruct-FP8
+  - genailab/azure_ai/genailab-maas-Phi-4-reasoning
+  - genailab/genailab-maas-gpt-35-turbo
+  - genailab/genailab-maas-gpt-4o
+  - genailab/genailab-maas-gpt-5.0
+  - genailab/genailab-maas-gpt-5.1
+  - genailab/genailab-maas-gpt-5.2
+  - genailab/genailab-maas-gpt-5.2-codex
+  - genailab/genailab-maas-gpt-5.3-codex   # chat works, JSON output rejected (400)

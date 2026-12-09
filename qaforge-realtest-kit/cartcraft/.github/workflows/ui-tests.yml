@@ -1,0 +1,41 @@
+# CartCraft UI tests on GitHub's machines. QAForge POLLS the GitHub API for finished runs of THIS workflow file,
+# downloads the artifact named "reports" (junit.xml + a DOM snapshot of every test) and triages failures.
+# Keep the file name (ui-tests.yml), the artifact name (reports) and the junit path: QAForge depends on them.
+name: ui-tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [main, "triage/**"]
+  pull_request:
+    branches: [main]
+jobs:
+  ui-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: requirements-dev.txt
+      - run: pip install -r requirements-dev.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Start the app under test
+        env:
+          SHIPPING_URL: ""            # empty = built-in rate table. The "environment failure" scenario points this at a dead address.
+        run: |
+          nohup python -m uvicorn app.main:app --port 8200 > app.log 2>&1 &
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:8200/health && break; sleep 1; done
+      - name: UI tests (Playwright)
+        env:
+          CARTCRAFT_URL: http://localhost:8200
+          QAFORGE_DOM_DIR: reports/dom
+        run: python -m pytest tests -p no:cacheprovider --browser chromium --junitxml=reports/junit.xml
+      - name: Upload reports for QAForge
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: reports
+          retention-days: 7

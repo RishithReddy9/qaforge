@@ -1,0 +1,19 @@
+agent: app_onboarder
+version: 1.0.0
+description: Describes an application for one-time onboarding from scan facts (stack, modules, routes, test assets).
+  It never changes commands, paths or URLs, and a person confirms the profile before any agent uses it.
+model_tier: fast
+input_schema: ScanFacts
+output_schema: AppProfileDraft
+rag_scopes: []
+mcp_tools: []
+limits:
+  max_steps: 2
+  max_tokens: 12000
+  timeout_s: 90
+guardrails:
+- pii_redact
+- schema_check
+evals:
+- judge_score
+autonomy: L1

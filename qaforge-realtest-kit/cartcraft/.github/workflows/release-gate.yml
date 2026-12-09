@@ -1,0 +1,50 @@
+# Release gate for pull requests. QAForge reads this pull request's code and history, adds what it knows from CI,
+# and answers PASS or BLOCK. Make the check named "gate" REQUIRED in branch protection.
+# Secrets: QAFORGE_URL (public https URL of the QAForge gate endpoint), QAFORGE_GATE_TOKEN.
+# Variable (optional): GATE_FAIL_OPEN = true  ->  pass if QAForge cannot be reached (demo only).
+name: release-gate
+on:
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+  actions: read
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0                                       # history is needed for the co-change and hotspot checks
+          ref: ${{ github.event.pull_request.head.sha }}       # the PR commit itself, NOT the temporary merge commit,
+                                                               # because CI evidence is looked up by this exact commit
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Wait for the UI tests of this commit, then give QAForge time to poll them
+        if: ${{ !contains(github.event.pull_request.labels.*.name, 'skip-wait') }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SHA: ${{ github.event.pull_request.head.sha }}
+          GRACE_SECONDS: ${{ vars.QAFORGE_POLL_GRACE || '75' }}   # must be longer than CI_POLL_SECONDS in the QAForge .env
+        run: |
+          status=none
+          for i in $(seq 1 60); do
+            status=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ui-tests.yml --commit "$SHA" --limit 1 --json status --jq '.[0].status // "none"')
+            echo "ui-tests status for $SHA: $status"
+            [ "$status" = "completed" ] && break
+            sleep 15
+          done
+          echo "waiting $GRACE_SECONDS s for QAForge to ingest the run"; sleep "$GRACE_SECONDS"
+      - name: QAForge release gate
+        env:
+          QAFORGE_URL: ${{ secrets.QAFORGE_URL }}
+          QAFORGE_GATE_TOKEN: ${{ secrets.QAFORGE_GATE_TOKEN }}
+          QAFORGE_USER: ${{ github.actor }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          FAIL_OPEN: ${{ vars.GATE_FAIL_OPEN }}
+        run: |
+          EXTRA=""
+          if [ "$FAIL_OPEN" = "true" ]; then EXTRA="--fail-open"; fi
+          python qaforge_gate.py --base "origin/${{ github.base_ref }}" --head HEAD $EXTRA

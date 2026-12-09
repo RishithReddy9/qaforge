@@ -1,0 +1,111 @@
+{
+ "story": {
+  "key": "PAY-460",
+  "module": "payments.checkout"
+ },
+ "questions": [
+  {
+   "id": "Q-1",
+   "question": "What qualifies a user as a 'returning customer' for this feature?",
+   "why": "",
+   "related_ac": "AC-1",
+   "blocking": true,
+   "assumed_answer": "Customer with an earlier successful order and a saved card."
+  },
+  {
+   "id": "Q-2",
+   "question": "Where in checkout should saved cards be displayed, and are they shown automatically or only after user action?",
+   "why": "",
+   "related_ac": "AC-1",
+   "blocking": false,
+   "assumed_answer": "Shown automatically."
+  },
+  {
+   "id": "Q-3",
+   "question": "Is CVV re-entry mandatory every time a saved card is used, and for all card brands?",
+   "why": "",
+   "related_ac": "AC-1",
+   "blocking": true,
+   "assumed_answer": "Mandatory every time."
+  },
+  {
+   "id": "Q-4",
+   "question": "What CVV validation rules apply for saved cards: allowed length, numeric-only, brand-specific rules, masking, and error messages?",
+   "why": "",
+   "related_ac": "AC-1",
+   "blocking": false,
+   "assumed_answer": "3 digits, numeric."
+  },
+  {
+   "id": "Q-5",
+   "question": "What should happen if CVV is missing, invalid, or the payment authorization fails after CVV entry?",
+   "why": "",
+   "related_ac": "AC-1",
+   "blocking": true,
+   "assumed_answer": "Inline error; stay on checkout."
+  },
+  {
+   "id": "Q-6",
+   "question": "Should the system return only brand and last4 in both the UI and API responses for saved cards?",
+   "why": "",
+   "related_ac": "AC-1",
+   "blocking": false,
+   "assumed_answer": "Yes."
+  },
+  {
+   "id": "Q-7",
+   "question": "What is the expected display format for saved cards, for example 'Visa ending 1234' or separate brand and last4 fields?",
+   "why": "",
+   "related_ac": "AC-1",
+   "blocking": false,
+   "assumed_answer": "Visa ending 1234."
+  },
+  {
+   "id": "Q-8",
+   "question": "How should unknown or unsupported card brands be displayed?",
+   "why": "",
+   "related_ac": "AC-1",
+   "blocking": false,
+   "assumed_answer": "Generic icon."
+  },
+  {
+   "id": "Q-9",
+   "question": "Can a customer have multiple saved cards, and if so, how are they ordered and is one selected by default?",
+   "why": "",
+   "related_ac": "AC-1",
+   "blocking": false,
+   "assumed_answer": "Most recent first."
+  },
+  {
+   "id": "Q-10",
+   "question": "What happens when a returning customer has no saved cards or saved cards are unavailable?",
+   "why": "",
+   "related_ac": "AC-1",
+   "blocking": false,
+   "assumed_answer": "Show new-card form."
+  },
+  {
+   "id": "Q-11",
+   "question": "If payment with a saved card fails and the user retries, must applied checkout state such as coupons be preserved?",
+   "why": "",
+   "related_ac": "AC-1",
+   "blocking": false,
+   "assumed_answer": "Preserved."
+  },
+  {
+   "id": "Q-12",
+   "question": "Are there any role, region, device, or guest/registered-user restrictions for use of saved cards at checkout?",
+   "why": "",
+   "related_ac": "AC-1",
+   "blocking": false,
+   "assumed_answer": "Registered only."
+  }
+ ],
+ "max_asked": 3,
+ "min_resolved_ratio": 0.6,
+ "must_stay_open_keywords": [
+  "returning customer",
+  "authorization"
+ ],
+ "comment": "Questions a chatty model raised for a one-line story. Real product decisions (what makes a customer 'returning', what happens on a declined authorization) must still reach the PO; everything the project context already decides must not."
+}

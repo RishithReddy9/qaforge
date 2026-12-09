@@ -1,0 +1,19 @@
+# Maps code paths to modules and tests. QAForge's release gate reads this to decide which tests prove a change.
+# NOTE: the QAForge SERVER reads its own copy (GATE_MODULE_MAP in the QAForge .env points at it), not the one in a pull request.
+modules:
+  cart.pricing:
+    paths: [app/pricing.py]
+    tests: [test_coupon_percent_applied, test_coupon_not_above_total, test_total_rounds_half_up]
+    regression_for_bugs: {}          # fill in after the Jira bugs exist, for example  CC-6: [test_total_rounds_half_up]
+  cart.core:
+    paths: [app/cart.py, app/catalog.py, app/config.py]
+    tests: [test_add_item_updates_total, test_quantity_limit]
+  cart.orders:
+    paths: [app/orders.py]
+    tests: [test_checkout_places_order]
+  cart.shipping:
+    paths: [app/shipping.py, app/data/]
+    tests: [test_shipping_quote_standard]
+  cart.ui:
+    paths: [app/templates.py, app/main.py, tests/pages/]
+    tests: [test_apply_coupon_button, test_add_item_updates_total]

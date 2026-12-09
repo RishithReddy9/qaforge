@@ -1,0 +1,8 @@
+[
+  {"question": "Can a refund be issued after a chargeback?"},
+  {"question": "How does the refund rounding behave for amounts with more than two decimals?"},
+  {"question": "Which role should not see the refund button?"},
+  {"question": "What is the limit on partial refunds per order?"},
+  {"question": "How long do UPI collect requests stay valid?"},
+  {"question": "How do we test refunds in this project?"}
+]

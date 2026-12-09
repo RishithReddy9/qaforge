@@ -1,0 +1,21 @@
+agent: insights
+version: 1.0.0
+description: Sprint reports, coverage map, flaky trends and a release readiness score with its reasons.
+model_tier: fast
+input_schema: Metrics
+output_schema: InsightsReport
+rag_scopes: []
+mcp_tools:
+- jira.search
+- testrail.search_cases
+- ci.list_runs
+- slack.post_message
+limits:
+  max_steps: 3
+  max_tokens: 20000
+  timeout_s: 90
+guardrails:
+- schema_check
+evals:
+- report_accuracy
+autonomy: L3

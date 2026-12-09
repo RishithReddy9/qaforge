@@ -1,0 +1,82 @@
+# gate -> deploy (needs: gate) -> "production" environment (required reviewers) -> smoke test.
+# Runs on every push to main, or by hand ("Run workflow") on any branch to prove a red gate stops the deploy.
+# Secrets: QAFORGE_URL, QAFORGE_GATE_TOKEN (repository), AZURE_WEBAPP_PUBLISH_PROFILE (best in the "production" environment).
+# Variable: AZURE_WEBAPP_NAME.
+name: deploy
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: read
+  actions: read
+concurrency:
+  group: deploy
+  cancel-in-progress: false
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Wait for the UI tests of this commit, then give QAForge time to poll them
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GRACE_SECONDS: ${{ vars.QAFORGE_POLL_GRACE || '75' }}
+        run: |
+          status=none
+          for i in $(seq 1 60); do
+            status=$(gh run list --repo "$GITHUB_REPOSITORY" --workflow ui-tests.yml --commit "$GITHUB_SHA" --limit 1 --json status --jq '.[0].status // "none"')
+            echo "ui-tests status for $GITHUB_SHA: $status"
+            [ "$status" = "completed" ] && break
+            [ "$status" = "none" ] && [ "$i" -ge 8 ] && break      # no run appeared in 2 minutes: let the gate say so
+            sleep 15
+          done
+          sleep "$GRACE_SECONDS"
+      - name: QAForge release gate
+        env:
+          QAFORGE_URL: ${{ secrets.QAFORGE_URL }}
+          QAFORGE_GATE_TOKEN: ${{ secrets.QAFORGE_GATE_TOKEN }}
+          QAFORGE_USER: ${{ github.actor }}
+          BEFORE: ${{ github.event.before }}
+          EVENT: ${{ github.event_name }}
+        run: |
+          if [ "$EVENT" = "push" ] && [ -n "$BEFORE" ] && [ "$BEFORE" != "0000000000000000000000000000000000000000" ]; then
+            BASE="$BEFORE"
+          else
+            BASE="origin/main"
+          fi
+          python qaforge_gate.py --base "$BASE" --head HEAD
+  deploy:
+    needs: gate                       # runs only if the gate passed
+    runs-on: ubuntu-latest
+    environment:
+      name: production                # required reviewers are set on this environment: a person still approves
+      url: https://${{ vars.AZURE_WEBAPP_NAME }}.azurewebsites.net
+    steps:
+      - uses: actions/checkout@v4
+      - name: Stamp the commit into the app (the smoke test checks it)
+        run: echo "$GITHUB_SHA" > app/version.txt
+      - uses: azure/webapps-deploy@v3
+        with:
+          app-name: ${{ vars.AZURE_WEBAPP_NAME }}
+          publish-profile: ${{ secrets.AZURE_WEBAPP_PUBLISH_PROFILE }}
+          package: .
+  smoke:
+    needs: deploy
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Smoke test the live site
+        env:
+          SITE_URL: https://${{ vars.AZURE_WEBAPP_NAME }}.azurewebsites.net
+          EXPECT_SHA: ${{ github.sha }}
+        run: python tools/smoke_test.py

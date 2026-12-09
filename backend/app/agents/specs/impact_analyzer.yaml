@@ -1,0 +1,25 @@
+agent: impact_analyzer
+version: 1.0.0
+description: Maps a code change to affected modules and tests; adds high-risk tests from bug history; posts a suggested
+  regression set.
+model_tier: fast
+input_schema: Diff
+output_schema: ImpactResult
+rag_scopes:
+- test_case
+- bug
+- code
+mcp_tools:
+- code.get_diff
+- code.recent_commits
+- testrail.search_cases
+- slack.post_message
+limits:
+  max_steps: 4
+  max_tokens: 40000
+  timeout_s: 120
+guardrails:
+- schema_check
+evals:
+- missed_regression_rate
+autonomy: L3

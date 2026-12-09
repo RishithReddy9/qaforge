@@ -1,0 +1,122 @@
+{
+  "runs": {
+    "RUN-5520": {
+      "id": "RUN-5520",
+      "pipeline": "payments-ui-nightly",
+      "status": "passed",
+      "commit": "HEAD~1",
+      "started_at": "2026-11-29T21:00:00",
+      "results": [
+        {
+          "test": "test_partial_refund_valid_amount",
+          "status": "passed",
+          "duration_ms": 1800
+        },
+        {
+          "test": "test_partial_refund_rounding",
+          "status": "passed",
+          "duration_ms": 1800
+        },
+        {
+          "test": "test_submit_refund_button",
+          "status": "passed",
+          "duration_ms": 1800
+        },
+        {
+          "test": "test_refund_history_pagination",
+          "status": "passed",
+          "duration_ms": 1800
+        },
+        {
+          "test": "test_refund_blocked_after_chargeback",
+          "status": "passed",
+          "duration_ms": 1800
+        },
+        {
+          "test": "test_refund_exceeds_balance",
+          "status": "passed",
+          "duration_ms": 1800
+        }
+      ]
+    },
+    "RUN-5521": {
+      "id": "RUN-5521",
+      "pipeline": "payments-ui-nightly",
+      "status": "failed",
+      "commit": "HEAD",
+      "started_at": "2026-11-30T21:00:00",
+      "results": [
+        {
+          "test": "test_partial_refund_valid_amount",
+          "status": "passed",
+          "duration_ms": 1900
+        },
+        {
+          "test": "test_refund_blocked_after_chargeback",
+          "status": "passed",
+          "duration_ms": 1500
+        },
+        {
+          "test": "test_refund_exceeds_balance",
+          "status": "passed",
+          "duration_ms": 1600
+        },
+        {
+          "test": "test_partial_refund_rounding",
+          "status": "failed",
+          "duration_ms": 2100,
+          "error": "AssertionError: expected remaining balance '₹500.00' but got '₹500.01' (refund of 99.995 on ORD-1001)",
+          "log_tail": "tests/test_refunds.py:41: in test_partial_refund_rounding\n    assert refund.balance_text() == '₹500.00'\nE   AssertionError: assert '₹500.01' == '₹500.00'\nRetry 1/2: same failure\nRetry 2/2: same failure",
+          "history": [
+            "passed",
+            "passed",
+            "passed",
+            "failed"
+          ],
+          "retries": 3,
+          "dom_before": null,
+          "dom_after": null,
+          "screenshot": "evidence/RUN-5521/test_partial_refund_rounding.txt"
+        },
+        {
+          "test": "test_submit_refund_button",
+          "status": "failed",
+          "duration_ms": 30000,
+          "error": "TimeoutError: page.click: Timeout 30000ms exceeded. Call log: waiting for locator(\"#refund-btn\")",
+          "log_tail": "tests/pages/refund_page.py:22: in submit_refund\n    self.page.click('#refund-btn')\nE   playwright._impl._errors.TimeoutError: Timeout 30000ms exceeded.\n  waiting for locator(\"#refund-btn\")",
+          "history": [
+            "passed",
+            "passed",
+            "passed",
+            "failed"
+          ],
+          "retries": 1,
+          "dom_before": "<form id=\"refund-form\"><label for=\"amount\">Refund amount</label>\n<input id=\"amount\" name=\"amount\" type=\"text\"/>\n<button id=\"refund-btn\" type=\"submit\">Submit refund</button>\n<div id=\"message\" role=\"status\"></div></form>",
+          "dom_after": "<form id=\"refund-form\" class=\"refund-panel\"><label for=\"amount\">Refund amount</label>\n<input id=\"amount\" name=\"amount\" type=\"text\" data-testid=\"refund-amount\"/>\n<button id=\"submit-refund-btn\" data-testid=\"submit-refund\" class=\"btn btn-primary\" type=\"submit\">Submit refund</button>\n<div id=\"message\" role=\"status\" data-testid=\"refund-message\"></div></form>",
+          "screenshot": "evidence/RUN-5521/test_submit_refund_button.txt"
+        },
+        {
+          "test": "test_refund_history_pagination",
+          "status": "failed",
+          "duration_ms": 4200,
+          "error": "AssertionError: expected 10 rows on page 2, found 9",
+          "log_tail": "tests/test_refunds.py:77: in test_refund_history_pagination\nE   AssertionError: expected 10 rows on page 2, found 9",
+          "history": [
+            "passed",
+            "failed",
+            "passed",
+            "failed",
+            "passed",
+            "failed"
+          ],
+          "retries": 1,
+          "dom_before": null,
+          "dom_after": null,
+          "screenshot": null
+        }
+      ]
+    }
+  },
+  "quarantined": [],
+  "reruns": []
+}

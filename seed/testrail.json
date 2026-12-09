@@ -1,0 +1,487 @@
+{
+  "suites": {
+    "Payments": [
+      {
+        "id": "C8001",
+        "title": "Card payment with valid card succeeds",
+        "module": "payments.checkout",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8002",
+        "title": "Card payment with expired card is declined",
+        "module": "payments.checkout",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8003",
+        "title": "3-D Secure challenge success completes order",
+        "module": "payments.checkout",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8004",
+        "title": "3-D Secure challenge failure keeps order unpaid",
+        "module": "payments.checkout",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8005",
+        "title": "Coupon applied before payment reduces total",
+        "module": "payments.checkout",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8006",
+        "title": "Coupon kept after payment retry",
+        "module": "payments.checkout",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8007",
+        "title": "Saved card shows last 4 digits only",
+        "module": "payments.checkout",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8008",
+        "title": "Saved card requires CVV re-entry",
+        "module": "payments.checkout",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8009",
+        "title": "UPI collect request success marks order paid",
+        "module": "payments.upi",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8010",
+        "title": "UPI collect request expires after 10 minutes",
+        "module": "payments.upi",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8011",
+        "title": "Late UPI callback after expiry is reconciled",
+        "module": "payments.upi",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8012",
+        "title": "UPI refund goes to original payer VPA",
+        "module": "payments.upi",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8013",
+        "title": "Full refund of a paid order succeeds",
+        "module": "payments.refunds",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8014",
+        "title": "Full refund sets status to Fully refunded",
+        "module": "payments.refunds",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8015",
+        "title": "Refund button disabled for cancelled order",
+        "module": "payments.refunds",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8016",
+        "title": "Refund blocked for uncaptured order",
+        "module": "payments.refunds",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8017",
+        "title": "Refund blocked when order has chargeback",
+        "module": "payments.refunds",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8018",
+        "title": "Double submit of refund creates only one refund",
+        "module": "payments.refunds",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8019",
+        "title": "Viewer role cannot see refund button",
+        "module": "payments.refunds",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8020",
+        "title": "Viewer role gets 403 from refund API",
+        "module": "payments.refunds",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8021",
+        "title": "Refund history shows newest first",
+        "module": "payments.refunds",
+        "priority": "P3",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8022",
+        "title": "Refund history paginates by 10",
+        "module": "payments.refunds",
+        "priority": "P3",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8023",
+        "title": "Refund confirmation email has currency symbol",
+        "module": "payments.refunds",
+        "priority": "P3",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8024",
+        "title": "Refund amount rounded half-up to 2 decimals",
+        "module": "payments.refunds",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8025",
+        "title": "Credit note generated for full refund",
+        "module": "payments.invoices",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8026",
+        "title": "Credit note GST matches refunded amount",
+        "module": "payments.invoices",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8027",
+        "title": "Invoice PDF downloads for paid order",
+        "module": "payments.invoices",
+        "priority": "P3",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8028",
+        "title": "Partial capture with 2 decimals succeeds",
+        "module": "payments.capture",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8029",
+        "title": "Partial capture with 3 decimals is rejected",
+        "module": "payments.capture",
+        "priority": "P3",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8030",
+        "title": "Capture above authorised amount is rejected",
+        "module": "payments.capture",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8031",
+        "title": "Duplicate PSP webhook is ignored",
+        "module": "payments.webhooks",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8032",
+        "title": "Out-of-order webhooks keep final status",
+        "module": "payments.webhooks",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8033",
+        "title": "Webhook with bad signature is rejected",
+        "module": "payments.webhooks",
+        "priority": "P1",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8034",
+        "title": "Order search by id returns order",
+        "module": "payments.admin",
+        "priority": "P3",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8035",
+        "title": "Order search by date range paginates",
+        "module": "payments.admin",
+        "priority": "P3",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8036",
+        "title": "Export orders as CSV",
+        "module": "payments.admin",
+        "priority": "P3",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8037",
+        "title": "Payment receipt email sent",
+        "module": "payments.notifications",
+        "priority": "P3",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8038",
+        "title": "Refund SMS sent to customer",
+        "module": "payments.notifications",
+        "priority": "P3",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8039",
+        "title": "Payment page shows order summary",
+        "module": "payments.checkout",
+        "priority": "P3",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      },
+      {
+        "id": "C8040",
+        "title": "Payment timeout shows retry option",
+        "module": "payments.checkout",
+        "priority": "P2",
+        "steps": [
+          "See title"
+        ],
+        "expected": "As described in the title",
+        "refs": "",
+        "source": "human"
+      }
+    ]
+  },
+  "next_id": 9001
+}

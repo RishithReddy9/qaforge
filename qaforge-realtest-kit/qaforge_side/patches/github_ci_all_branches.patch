@@ -1,0 +1,35 @@
+--- a/mcp-servers/github_actions_ci.py
++++ b/mcp-servers/github_actions_ci.py
+@@ -34,6 +34,11 @@
+ REPO = os.getenv("GITHUB_REPO", "")
+ WORKFLOW = os.getenv("GITHUB_WORKFLOW", "ui-tests.yml")
+ BRANCH = os.getenv("GITHUB_BRANCH", "main")
++# KIT PATCH: by default only runs on BRANCH are listed, so runs of pull-request and feature branches are invisible to QAForge
++# and the release gate can never find CI evidence for a PR commit. GITHUB_RUNS_ALL_BRANCHES=true lists runs of every branch.
++# BRANCH is still the branch that quarantine.json is committed to and that "re-run" starts a run on.
++ALL_BRANCHES = os.getenv("GITHUB_RUNS_ALL_BRANCHES", "").strip().lower() in ("1", "true", "yes", "on")
++RUNS_WINDOW = int(os.getenv("GITHUB_RUNS_WINDOW", "8") or 8)       # how many of the newest runs one poll looks at
+ PIPELINE = WORKFLOW.rsplit(".", 1)[0]
+ CACHE = STATE_DIR / "gha_cache"
+ GH_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+@@ -76,7 +81,10 @@
+     c = _runs_cache
+     if time.time() - c["at"] < 15 and c["limit"] >= limit:
+         return c["runs"][:limit]
+-    res = gh(f"/actions/workflows/{WORKFLOW}/runs", params={"per_page": max(limit, 30), "branch": BRANCH})
++    params = {"per_page": max(limit, 30)}
++    if not ALL_BRANCHES:
++        params["branch"] = BRANCH
++    res = gh(f"/actions/workflows/{WORKFLOW}/runs", params=params)
+     c.update(at=time.time(), limit=max(limit, 30), runs=res.get("workflow_runs", []))
+     return c["runs"][:limit]
+ 
+@@ -140,7 +148,7 @@
+     """List recent workflow runs with pass/fail counts."""
+     try:
+         out = []
+-        for r in runs(8):
++        for r in runs(RUNS_WINDOW):
+             res = _results(r)
+             item = {"id": f"{PIPELINE}#{r['run_number']}", "pipeline": PIPELINE, "status": _status(r),
+                     "commit": (r.get("head_sha") or "")[:7], "started_at": _started(r), "total": len(res),

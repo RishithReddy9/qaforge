@@ -1,0 +1,64 @@
+# CartCraft copy of QAForge governance policy. Same as backend/app/governance/policy.yaml except: critical_modules and roles.assignments.
+# Point GOVERNANCE_POLICY_FILE at this file. Replace YOUR-GITHUB-LOGIN (your GitHub user name, as the pull request author).
+# QAForge governance policy (policy-as-code). Edit here; every edit is detected, diffed and needs an approval
+# (Admin -> Governance -> Changes). Override the location with GOVERNANCE_POLICY_FILE.
+version: "1.0"
+owner: "QA Platform Team"
+
+# Checked as BLOCKERS when GOV_ENVIRONMENT=production, shown as warnings otherwise.
+production_requirements:
+  llm_mode_live: true                         # evals that gate a release must have run on real models
+  roles_enforced: true                        # GOV_ENFORCE_ROLES=true
+  external_providers_allowed: false           # ALLOW_EXTERNAL_FALLBACK must be false
+  content_safety_configured: true             # CONTENT_SAFETY_ENDPOINT / CONTENT_SAFETY_KEY set
+  eval_max_age_days: 7                        # the last passing eval run must be this recent
+  require_eval_before_change_approval: true   # a prompt/model change can only be approved after a passing eval run
+
+approvals:
+  # Tools that change the outside world. The tool registry must keep them behind a human approval.
+  must_require_approval:
+    - jira.create_issue
+    - jira.transition
+    - testrail.add_cases
+    - code.create_branch_with_patch
+
+autonomy:
+  max_level: L3            # L1 suggest, L2 acts after approval, L3 acts alone on reversible actions
+  overrides: {}            # e.g.  bug_reporter: L2
+
+roles:
+  default_role: tester     # anyone not listed below. Order: tester < lead < admin
+  assignments: {YOUR-GITHUB-LOGIN: lead, priya-lead: lead, ravi-admin: admin}   # YOUR-GITHUB-LOGIN: replace. Listed as lead only so the four-eyes test (7g) can show its refusal
+  gate_permissions:
+    clarify: [tester, lead, admin]
+    review: [tester, lead, admin]
+    bug: [tester, lead, admin]
+    low_confidence: [tester, lead, admin]
+    heal: [lead, admin]
+    automation: [lead, admin]
+  admin_actions: [admin]                 # agent kill switch / autonomy, team-memory edits, retention, sealing
+  governance_approvers: [lead, admin]    # approve or reject registry changes, and approve AI test targets
+  onboarding_approvers: [lead, admin]    # confirm an application profile (one-time onboarding)
+  release_approvers: [lead, admin]       # override a blocked release gate (needs a written reason)
+  four_eyes_gates: [heal, automation]    # the decider must not be the person who started the run
+
+retention_days:            # null = keep forever. The audit log is never purged by default.
+  llm_calls: 90
+  llm_cache: 30
+  spans: 30
+  guardrail_events: 180
+  audit_events: null
+retention_autorun: false   # true = purge once a day in the background; otherwise run it from Admin -> Governance
+
+# Release gate (Release gate page, scripts/qaforge_gate.py). A change may go to production only when ALL of these hold.
+# Editing this section is a governed change like any other policy edit: it is diffed and needs an approval.
+release_gate:
+  min_score: 90                  # release confidence (0-100) must be at least this
+  max_impact_penalty: 12         # impact points allowed: size + blast radius + critical areas + risky files + coupling + hotspots
+  require_ci_evidence: true      # a finished CI run for this exact commit is mandatory
+  max_open_p1: 0                 # open P1 defects allowed in the project
+  critical_modules: ["cart.pricing"]       # CartCraft: the money rules
+  critical_paths: []             # file globs, for example "app/billing/*"
+  min_source_lines_for_tests: 30 # a source change this big must include a test change
+  allow_override: true           # a lead or admin may override a block with a written reason
+  override_four_eyes: true       # the person who overrides must not be the one who started the run

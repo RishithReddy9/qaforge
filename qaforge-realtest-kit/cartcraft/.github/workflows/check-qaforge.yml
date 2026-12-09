@@ -1,0 +1,21 @@
+# Run by hand (Actions > check-qaforge > Run workflow) to prove that GitHub's runners can reach your QAForge gate URL
+# and that the front door only lets the gate endpoints through.
+name: check-qaforge
+on: workflow_dispatch
+jobs:
+  reach:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Reach QAForge from GitHub
+        env:
+          QAFORGE_URL: ${{ secrets.QAFORGE_URL }}
+          TOKEN: ${{ secrets.QAFORGE_GATE_TOKEN }}
+        run: |
+          echo "health:"; curl -fsS --max-time 20 "$QAFORGE_URL/health"; echo
+          c1=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST "$QAFORGE_URL/api/gate/evaluate" -H 'Content-Type: application/json' -d '{}')
+          c2=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 -X POST "$QAFORGE_URL/api/gate/evaluate" -H 'Content-Type: application/json' -H "Authorization: Bearer $TOKEN" -d '{}')
+          c3=$(curl -s -o /dev/null -w '%{http_code}' --max-time 20 "$QAFORGE_URL/api/connections")
+          echo "evaluate without token  -> $c1 (expect 401)"
+          echo "evaluate with token     -> $c2 (expect 422: the token was accepted, the empty body was not)"
+          echo "other API path          -> $c3 (expect 404: the front door hides everything else)"
+          [ "$c1" = "401" ] && [ "$c2" = "422" ] && [ "$c3" = "404" ]

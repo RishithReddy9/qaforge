@@ -1,0 +1,5 @@
+[
+  {"test": "test_partial_refund_rounding", "expected": "product_bug"},
+  {"test": "test_submit_refund_button", "expected": "script_locator"},
+  {"test": "test_refund_history_pagination", "expected": "flaky"}
+]

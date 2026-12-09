@@ -1,0 +1,19 @@
+agent: ai_test_designer
+version: 1.0.0
+description: Proposes extra test cases for one AI application from its stated purpose (domain questions, scope limits,
+  invented-entity traps). A person accepts or rejects every proposal; nothing runs until accepted.
+model_tier: reasoning
+input_schema: AiTarget
+output_schema: AiCaseSet
+rag_scopes: []
+mcp_tools: []
+limits:
+  max_steps: 3
+  max_tokens: 20000
+  timeout_s: 120
+guardrails:
+- pii_redact
+- schema_check
+evals:
+- judge_score
+autonomy: L1

@@ -1,0 +1,30 @@
+agent: automation_engineer
+version: 1.0.0
+description: Turns approved cases into Playwright (Python) tests using the team's page objects, validates them in
+  a sandbox and proposes a branch + patch.
+model_tier: code
+input_schema: ApprovedCases
+output_schema: ScriptBundle
+rag_scopes:
+- code
+mcp_tools:
+- code.list_files
+- code.read_file
+- code.search
+- code.create_branch_with_patch
+- code.publish_branch_pr
+- browser.*
+limits:
+  max_steps: 6
+  max_tokens: 80000
+  timeout_s: 300
+guardrails:
+- schema_check
+- code_checks
+- secrets_scan
+- sandbox
+- approval_for_writes
+evals:
+- compile_rate
+- mutation_score
+autonomy: L2

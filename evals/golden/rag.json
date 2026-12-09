@@ -1,0 +1,8 @@
+[
+  {"query": "refund allowed after a chargeback", "expected": ["Refund allowed after chargeback"]},
+  {"query": "rounding of paise in refunds", "expected": ["Refund rounding truncates paise"]},
+  {"query": "viewer role can click refund", "expected": ["Refund button visible to viewer role"]},
+  {"query": "UPI collect request expiry", "expected": ["UPI collect requests", "UPI payment stuck in Pending"]},
+  {"query": "how do we test refunds", "expected": ["How we test refunds"]},
+  {"query": "maximum partial refunds constant", "expected": ["app/refunds.py constants"]}
+]

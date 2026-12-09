@@ -1,0 +1,27 @@
+agent: self_healing
+version: 1.0.0
+description: Finds a stable replacement for a broken locator using DOM snapshots and proposes the fix as a branch
+  + patch.
+model_tier: code
+input_schema: LocatorFailure
+output_schema: HealProposal
+rag_scopes:
+- code
+mcp_tools:
+- ci.get_test_evidence
+- code.read_file
+- code.search
+- code.create_branch_with_patch
+- code.publish_branch_pr
+- browser.*
+limits:
+  max_steps: 4
+  max_tokens: 40000
+  timeout_s: 180
+guardrails:
+- schema_check
+- code_checks
+- approval_for_writes
+evals:
+- heal_success_rate
+autonomy: L2

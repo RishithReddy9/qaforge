@@ -1,0 +1,28 @@
+agent: orchestrator
+version: 1.0.0
+description: Plans the task graph, assigns specialist agents, merges outputs, enforces budgets, publishes approved
+  work.
+model_tier: reasoning
+input_schema: Goal
+output_schema: RunPlan
+rag_scopes: []
+mcp_tools:
+- jira.get_issue
+- jira.add_comment
+- testrail.add_cases
+- ci.rerun_job
+- ci.quarantine_test
+- slack.post_message
+- jira.create_issue
+- code.create_branch_with_patch
+limits:
+  max_steps: 60
+  max_tokens: 400000
+  timeout_s: 900
+guardrails:
+- budget
+- approval_for_writes
+- audit
+evals:
+- end_to_end_demo
+autonomy: L2

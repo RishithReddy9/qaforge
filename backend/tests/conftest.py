@@ -1,0 +1,34 @@
+"""Tests run fully offline: mock LLM, temporary data dir, real MCP servers and SQLite."""
+import os
+import sys
+import tempfile
+from pathlib import Path
+
+_tmp = tempfile.mkdtemp(prefix="qaforge-test-")
+os.environ["QAFORGE_DATA_DIR"] = _tmp
+os.environ["QAFORGE_LLM_MODE"] = "mock"
+os.environ["LLM_CACHE_ENABLED"] = "false"
+os.environ["QAFORGE_SKIP_DOTENV"] = "1"          # never read the developer's real .env in tests
+os.environ["QAFORGE_AUTH"] = "off"                # most tests use the self-asserted name; test_auth.py switches sign-in on for itself
+os.environ["PYTHONUTF8"] = "1"                   # child processes print arrows/ticks: keep Windows consoles from breaking them
+# Variables that point at real systems must not leak in from the shell either.
+for _k in list(os.environ):
+    if _k.startswith(("ATLASSIAN_", "TESTRAIL_", "JENKINS_", "GITHUB_", "AZURE_", "LANGFUSE_", "CONTENT_SAFETY_",
+                      "GENAILAB_", "GROQ_", "GEMINI_", "CI_", "JIRA_", "CONFLUENCE_")):
+        del os.environ[_k]
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+import pytest  # noqa: E402
+
+
+@pytest.fixture(scope="session", autouse=True)
+def seeded():
+    from app.db.session import init_db
+    from app.rag.ingest import ingest_all
+    from app.services.ops import sync_ci
+    init_db()
+    ingest_all("PAY")
+    sync_ci("PAY")
+    yield
+    from app.mcp_client.gateway import mcp_gateway
+    mcp_gateway.shutdown()

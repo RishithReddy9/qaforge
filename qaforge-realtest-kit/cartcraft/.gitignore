@@ -1,0 +1,8 @@
+__pycache__/
+.pytest_cache/
+reports/
+test-results/
+app.log
+.venv/
+app/version.txt
+qaforge-gate.md

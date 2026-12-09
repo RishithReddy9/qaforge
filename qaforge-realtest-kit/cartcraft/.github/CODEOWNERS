@@ -1,0 +1,5 @@
+# Replace YOUR-GITHUB-LOGIN. With "Require review from Code Owners" on, nobody can change the gate, the workflows or the
+# gate script inside a pull request without the owner's approval (a pull request can otherwise edit its own gate).
+/.github/        @YOUR-GITHUB-LOGIN
+/qaforge_gate.py @YOUR-GITHUB-LOGIN
+/qaforge_map.yaml @YOUR-GITHUB-LOGIN

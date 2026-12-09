@@ -1,0 +1,101 @@
+# MCP server registry used by the QAForge MCP gateway (PDF 7.1).
+# Logical tool names are "<namespace>.<tool>", e.g. jira.get_issue. The actual MCP tool name is the logical
+# name with "." replaced by "_" (jira_get_issue) for QAForge's servers (mock AND real share the same names).
+#
+# approval_required: write tools that need a human approval id (autonomy L2)
+# auto_allowed_writes: reversible / low-risk writes allowed without approval (autonomy L3), still audited
+
+servers:
+  # ---- Jira + Confluence ------------------------------------------------------------------
+  atlassian:
+    enabled_if: "ATLASSIAN_MODE!=cloud"
+    transport: stdio
+    command: python
+    args: [mcp-servers/atlassian_mock.py]
+    namespaces: [jira, confluence]
+  atlassian_cloud:
+    # Real Atlassian Cloud (Jira REST + Confluence REST v2) with email + API token
+    enabled_if: "ATLASSIAN_MODE==cloud"
+    transport: stdio
+    command: python
+    args: [mcp-servers/atlassian_cloud.py]
+    namespaces: [jira, confluence]
+
+  # ---- Test management --------------------------------------------------------------------
+  testrail:
+    enabled_if: "TESTRAIL_MODE!=real"
+    transport: stdio
+    command: python
+    args: [mcp-servers/testrail_mock.py]
+    namespaces: [testrail]
+  testrail_real:
+    enabled_if: "TESTRAIL_MODE==real"
+    transport: stdio
+    command: python
+    args: [mcp-servers/testrail_real.py]
+    namespaces: [testrail]
+
+  # ---- CI -----------------------------------------------------------------------------------
+  ci:
+    enabled_if: "CI_MODE!=jenkins|github"
+    transport: stdio
+    command: python
+    args: [mcp-servers/ci_mock.py]
+    namespaces: [ci]
+  jenkins:
+    enabled_if: "CI_MODE==jenkins"
+    transport: stdio
+    command: python
+    args: [mcp-servers/jenkins_ci.py]
+    namespaces: [ci]
+  github_actions:
+    enabled_if: "CI_MODE==github"
+    transport: stdio
+    command: python
+    args: [mcp-servers/github_actions_ci.py]
+    namespaces: [ci]
+
+  # ---- Always local -------------------------------------------------------------------------
+  testdb:
+    transport: stdio
+    command: python
+    args: [mcp-servers/testdb_mock.py]
+    namespaces: [testdb]
+  code:
+    transport: stdio
+    command: python
+    args: [mcp-servers/code_local.py]
+    namespaces: [code]
+  design:
+    transport: stdio
+    command: python
+    args: [mcp-servers/design_mock.py]
+    namespaces: [figma, openapi]
+  notify:
+    transport: stdio
+    command: python
+    args: [mcp-servers/notify_mock.py]
+    namespaces: [slack]
+
+  # ---- Real browser: Microsoft Playwright MCP (official; needs Node.js + Google Chrome) -------
+  playwright:
+    enabled_if: "PLAYWRIGHT_MCP_ENABLED==true"
+    transport: stdio
+    command: npx
+    args_env: PLAYWRIGHT_MCP_ARGS          # optional override, space separated
+    args: ["-y", "@playwright/mcp@latest", "--headless", "--isolated"]
+    namespaces: [browser]
+    passthrough: true     # browser.browser_navigate -> browser_navigate
+
+approval_required:
+  - jira.create_issue
+  - jira.transition
+  - testrail.add_cases
+  - code.create_branch_with_patch
+  - code.publish_branch_pr        # pushes a qaforge/* branch and opens a PR: its own approval, never auto-allowed
+
+auto_allowed_writes:
+  - jira.add_comment
+  - ci.rerun_job
+  - ci.quarantine_test
+  - slack.post_message

@@ -1,0 +1,73 @@
+@import "tailwindcss";
+
+@theme {
+  --color-navy: #1b2540;
+  --color-ink: #2b3448;
+  --color-muted: #6b7385;
+  --color-teal: #0e8c7f;
+  --color-teal-soft: #e3f4f1;
+  --color-indigo: #3d4fb8;
+  --color-indigo-soft: #e8ebfa;
+  --color-amber: #c77700;
+  --color-amber-soft: #fff3dd;
+  --color-rose: #b83d5a;
+  --color-rose-soft: #fbe8ed;
+  --color-line: #e3e6ec;
+  --color-canvas: #f6f7fa;
+  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+html { scroll-behavior: smooth; }
+body { background: var(--color-canvas); color: var(--color-ink); -webkit-font-smoothing: antialiased; }
+pre { white-space: pre-wrap; word-break: break-word; }
+h1 { font-size: clamp(1.25rem, 1.05rem + 1vw, 1.75rem); }
+
+/* keyboard focus is always visible */
+:focus-visible { outline: 2px solid var(--color-indigo); outline-offset: 2px; border-radius: 6px; }
+button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
+@media (pointer: coarse) { button, .qf-tap { min-height: 40px; } }
+
+/* motion */
+@keyframes qf-pop { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
+@keyframes qf-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes qf-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
+@keyframes qf-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgb(61 79 184 / .45); } 70% { box-shadow: 0 0 0 8px rgb(61 79 184 / 0); } }
+.qf-pop { animation: qf-pop .18s ease-out; }
+.qf-fade { animation: qf-fade .2s ease-out; }
+.qf-skeleton { background: linear-gradient(90deg, var(--color-line) 25%, var(--color-canvas) 37%, var(--color-line) 63%); background-size: 200% 100%; animation: qf-shimmer 1.4s linear infinite; border-radius: 8px; }
+.qf-pulse { animation: qf-pulse 2s infinite; }
+@media (prefers-reduced-motion: reduce) {
+  html { scroll-behavior: auto; }
+  *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+/* tables turn into cards on phones (cells get data-label from the header, see Table in ui.tsx) */
+@media (max-width: 639px) {
+  .qf-stack thead { display: none; }
+  .qf-stack, .qf-stack tbody, .qf-stack tr, .qf-stack td { display: block; width: 100%; }
+  .qf-stack tr { border: 1px solid var(--color-line); border-radius: 12px; padding: 8px 12px; margin-bottom: 10px; background: var(--color-canvas); }
+  .qf-stack tbody { --tw-divide-y-reverse: 0; }
+  .qf-stack td { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0 !important; text-align: right; }
+  .qf-stack td::before { content: attr(data-label); color: var(--color-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; text-align: left; flex-shrink: 0; padding-top: 2px; }
+  .qf-stack td[data-label=""]::before { display: none; }
+}
+
+/* ------------------------------------------------------------------ dark mode */
+.dark { color-scheme: dark;
+  --color-canvas: #0d1220; --color-line: #29324e; --color-ink: #d9dfee; --color-muted: #98a1ba;
+  --color-teal: #3fd3c2; --color-teal-soft: #0e3a37; --color-indigo: #98a5ff; --color-indigo-soft: #1f2850;
+  --color-amber: #f2aa44; --color-amber-soft: #3b2b0d; --color-rose: #ff90aa; --color-rose-soft: #45202b; }
+.dark .bg-white { background-color: #151c30; }
+.dark .text-navy { color: #e9edf9; }
+.dark .bg-gray-50 { background-color: #101729; }
+.dark .border-gray-300, .dark .border-gray-200 { border-color: #3a4568; }
+.dark .bg-indigo { background-color: #4a5bd0; }
+.dark .bg-amber { background-color: #b86a00; }
+.dark .bg-teal { background-color: #0e8c7f; }
+.dark .hover\:bg-\[\#3343a0\]:hover { background-color: #5a6be0; }
+.dark input, .dark textarea, .dark select { background-color: #0d1220; color: var(--color-ink); }
+.dark ::placeholder { color: #6e7894; }
+.dark .shadow-lg { box-shadow: 0 10px 30px rgb(0 0 0 / .5); }
+
+/* approve/reject buttons disappear when the viewer's role may not decide (see RequestBar in GatePanel) */
+fieldset[disabled] .qf-decide { display: none; }

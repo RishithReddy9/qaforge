@@ -1,0 +1,30 @@
+agent: test_designer
+version: 1.0.0
+description: Builds the list of test conditions, then designs test cases per condition using equivalence classes,
+  boundary values, decision tables, state transitions and past bugs.
+model_tier: reasoning
+input_schema: StoryContext+Conditions
+output_schema: TestCaseSet
+rag_scopes:
+- test_case
+- bug
+- story
+- doc
+- code
+mcp_tools:
+- testrail.search_cases
+- jira.search
+limits:
+  max_steps: 8
+  max_tokens: 90000
+  timeout_s: 240
+guardrails:
+- pii_redact
+- schema_check
+- grounding_check
+evals:
+- coverage@golden_set
+- dup_rate
+- tester_acceptance
+- judge_score
+autonomy: L1

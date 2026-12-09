@@ -1,0 +1,72 @@
+# QAForge project context — the "project brain".
+#
+# Fill this in ONCE and QAForge stops asking the Product Owner things that are already decided.
+# Before any question is sent to the PO, the Requirements Analyst checks it against this file, past PO
+# decisions and the knowledge base. Anything found becomes a cited ASSUMPTION instead of a question.
+#
+# !! The values below are SAMPLE defaults for the demo "PAY" payments project. Replace them with the
+# !! real rules of your product — every statement here is treated as a decided requirement.
+#
+# Tip: `python scripts/dev.py context-draft` drafts extra facts from your ingested Confluence pages
+# into project_context.draft.yaml for you to review and paste in here.
+#
+# How matching works: a fact answers a question when ANY of its keyword groups has ALL its words in the
+# question (plurals ignored). The fact with the longest matching group wins. Keep groups specific.
+
+project: PAY
+product: Payments platform (checkout, refunds, UPI)
+
+# Definitions. Used only for "what is / what qualifies / define …" questions.
+glossary:
+  guest: A customer checking out without an account. Guests never see or use saved cards.
+  saved card: A tokenised card stored by the payment gateway. Only brand and last 4 digits are ever returned by our APIs.
+  agent: A support agent using the internal refund screen.
+
+facts:
+  - id: F-CVV-1
+    keywords: [[cvv, mandatory], [cvv, every], [cvv, required], [cvv, re-entry], [cvv, reentry]]
+    statement: CVV re-entry is mandatory on every payment with a saved card, for all card brands. The CVV is never stored.
+  - id: F-CVV-2
+    keywords: [[cvv, length], [cvv, digits], [cvv, numeric], [cvv, validation], [cvv, rules], [cvv, masked], [cvv, masking]]
+    statement: CVV is numeric only, 3 digits (4 for Amex), masked while typing. Invalid input is rejected client-side and server-side with the message "Enter a valid CVV".
+  - id: F-API-1
+    keywords: [[only, brand], [return, only], [api, only]]
+    statement: Card APIs return brand, last4 and an opaque token id only. PAN and CVV never appear in any response or log (PCI DSS).
+  - id: F-CARD-1
+    keywords: [[display, format], [brand, last4], [brand, last, 4], [ending], [format, saved, card]]
+    statement: A saved card is displayed as "<Brand> ending <last4>" (for example "Visa ending 4242"). In API responses brand and last4 are separate fields.
+  - id: F-CARD-2
+    keywords: [[unknown, brand], [unsupported, brand]]
+    statement: Supported brands are Visa, Mastercard, RuPay and Amex. A card of any other brand is shown as "Card ending <last4>" with a generic card icon.
+  - id: F-CARD-3
+    keywords: [[multiple, saved], [multiple, card], [many, card], [ordered], [default, selected], [selected, default]]
+    statement: A customer can save up to 5 cards. They are ordered by most recently used first, and the most recently used card is preselected.
+  - id: F-CARD-4
+    keywords: [[no, saved, card], [saved, card, unavailable], [saved, card, empty]]
+    statement: With no saved cards, or if the gateway cannot return them, the saved-card section is hidden and the normal new-card form is shown. Checkout is never blocked by this.
+  - id: F-CARD-5
+    keywords: [[saved, card, displayed], [saved, card, shown], [automatically, shown]]
+    statement: Saved cards are shown automatically at the top of the payment step for logged-in customers, above the new-card form.
+  - id: F-CHK-2
+    keywords: [[role], [region], [device], [guest], [registered], [restriction]]
+    statement: Saved cards are available to registered customers on web and mobile web, in all supported regions. Guests cannot use them. There are no role restrictions for customers.
+
+# NOTE: nothing here yet about "what happens when authorization fails", "what makes a customer
+# 'returning'", or "is checkout state kept on retry". Those are real product decisions — the PO gets asked
+# once, the answer is remembered, and you can promote it into this file.
+
+# Checks every story in these modules gets as extra test conditions (basics nobody should have to
+# remember, and the AI should not need to ask about).
+standard_checks:
+  - applies_to_modules: [payments.checkout]
+    applies_to_keywords: [card, cvv, checkout]
+    checks:
+      - name: Card data (PAN, full CVV) is never exposed in the UI, API responses, logs or URLs
+        type: security
+        risk: high
+      - name: Double submit of the pay button creates only one payment (idempotency)
+        type: rule
+        risk: high
+      - name: Session expiry or logout during checkout
+        type: state
+        risk: medium
