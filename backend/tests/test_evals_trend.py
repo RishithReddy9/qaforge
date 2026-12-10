@@ -4,6 +4,7 @@ import json
 from datetime import timedelta
 from pathlib import Path
 
+import pytest
 import yaml
 from fastapi.testclient import TestClient
 
@@ -38,6 +39,13 @@ def test_trend_endpoint_gives_series_direction_and_regression_flags():
     assert data["trendtest.steady"]["trend"] == "same"
     assert data["trendtest.single"]["trend"] == "new" and data["trendtest.single"]["delta"] is None
     assert len(TestClient(app).get("/api/admin/evals/trend?points=2").json()["metrics"][0]["series"]) <= 2
+
+
+@pytest.fixture(autouse=True)
+def _keep_shared_mcp_gateway(monkeypatch):
+    """run_evals.main() shuts the process-wide MCP gateway down at its end. In this file that would break the tests that run after it."""
+    from app.mcp_client.gateway import mcp_gateway
+    monkeypatch.setattr(mcp_gateway, "shutdown", lambda: None)
 
 
 def _load_evals():

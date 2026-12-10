@@ -1,17 +1,17 @@
 """Governance, safety and (in report_routes.py) reporting endpoints."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.core.config import settings
 from app.core.observability import audit
 from app.db.models import EvalResult
 from app.db.session import session_scope
-from app.governance import audit_seal, registry, retention
+from app.governance import audit_seal, registry, release, retention
 from app.governance.policy import is_production, policy
 from app.governance.readiness import compliance_checks, release_readiness
 from app.governance.roles import enforced, require_role, resolve_user, role_of
@@ -84,6 +84,29 @@ def decide_change(change_id: str, body: ChangeDecision, request: Request) -> dic
         raise HTTPException(403, str(e))
 
 
+@router.get("/governance/signoffs")
+def signoffs() -> list[dict]:
+    return release.list_signoffs()
+
+
+class SignoffIn(BaseModel):
+    release: str = Field(min_length=1, max_length=80)
+    decision: Literal["approved", "rejected"]
+    note: str = Field(default="", max_length=2000)
+    user: str = ""
+
+
+@router.post("/governance/signoffs")
+def sign_off(body: SignoffIn, request: Request) -> dict:
+    require_role(request, "release_approvers")
+    try:
+        return release.sign_off(body.release, body.decision, resolve_user(request, body.user), body.note)
+    except ValueError as e:
+        raise HTTPException(422, str(e))
+    except PermissionError as e:
+        raise HTTPException(409, str(e))
+
+
 @router.get("/governance/audit/verify")
 def audit_verify() -> dict:
     return audit_seal.verify()
@@ -107,6 +130,40 @@ def retention_run(body: RetentionReq, request: Request) -> dict:
 
 
 # ------------------------------------------------------------------------------------------------ safety
+@router.get("/safety/agents")
+def safety_agents() -> dict:
+    """Kill switch state and 24-hour token use for every agent."""
+    from app.agents.registry import list_specs
+    from app.safety import agent_limits
+    used = agent_limits.usage_by_agent()
+    rows = []
+    for sp in list_specs():
+        enabled, budget = agent_limits.settings_for(sp.agent)
+        rows.append({"agent": sp.agent, "description": sp.description, "enabled": enabled, "daily_token_budget": budget,
+                     "tokens_24h": used.get(sp.agent, 0), "over_budget": bool(budget and used.get(sp.agent, 0) >= budget)})
+    return {"agents": rows, "stopped": sum(not r["enabled"] for r in rows), "window_hours": agent_limits.WINDOW_HOURS}
+
+
+class AllAgentsIn(BaseModel):
+    enabled: bool
+
+
+@router.post("/safety/agents/all")
+def safety_all_agents(body: AllAgentsIn, request: Request) -> dict:
+    """The big switch: stop (or resume) every agent at once."""
+    from app.agents.registry import list_specs
+    from app.db.models import AgentSetting
+    user = require_role(request, "admin_actions")
+    names = [sp.agent for sp in list_specs()]
+    with session_scope() as s:
+        for name in names:
+            st = s.get(AgentSetting, name) or AgentSetting(agent=name)
+            st.enabled = body.enabled
+            s.merge(st)
+    audit(user, "all_agents_resumed" if body.enabled else "all_agents_stopped", "agents", {"count": len(names)})
+    return {"ok": True, "count": len(names), "enabled": body.enabled}
+
+
 @router.post("/safety/redteam")
 def run_redteam(request: Request) -> dict:
     """Runs the red-team suite now (guard layer always; model layer only with live models) and stores the result."""

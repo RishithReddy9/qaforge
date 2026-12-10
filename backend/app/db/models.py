@@ -437,6 +437,30 @@ class ChangeRecord(Base):
     eval_ok: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
 
 
+class ChangeEvidence(Base):
+    """The eval results a person had in front of them when they approved or rejected a change. Written once."""
+    __tablename__ = "gov_change_evidence"
+    id: Mapped[str] = _id("cev_")
+    change_id: Mapped[str] = mapped_column(String(40), index=True)
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class ReleaseSignoff(Base):
+    """A person's decision on a release, with a frozen copy of the evidence. Append-only: nothing updates these rows."""
+    __tablename__ = "release_signoffs"
+    id: Mapped[str] = _id("rel_")
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    release: Mapped[str] = mapped_column(String(80), index=True)
+    environment: Mapped[str] = mapped_column(String(30))
+    decision: Mapped[str] = mapped_column(String(20))                # approved | rejected
+    signed_by: Mapped[str] = mapped_column(String(80))
+    note: Mapped[str] = mapped_column(Text, default="")
+    ready: Mapped[bool] = mapped_column(Boolean, default=False)
+    evidence: Mapped[dict] = mapped_column(JSON, default=dict)
+    record_hash: Mapped[str] = mapped_column(String(64))             # also written to the hash-chained audit log
+
+
 class AuditSeal(Base):
     """Head hash of the audit-event hash chain at a point in time (tamper evidence)."""
     __tablename__ = "gov_audit_seals"

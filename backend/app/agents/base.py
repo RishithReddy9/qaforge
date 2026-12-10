@@ -15,6 +15,7 @@ from app.core.observability import current_run, current_run_id, guardrail_event,
 from app.db.base import utcnow
 from app.db.models import AgentRun, AgentSetting
 from app.db.session import session_scope
+from app.safety.agent_limits import AgentDisabled  # noqa: F401  (re-exported: callers import it from here)
 from app.guardrails.input_guards import UNTRUSTED_DATA_RULE
 from app.llm.gateway import gateway
 from app.mcp_client.gateway import ToolNotAllowed, mcp_gateway
@@ -22,10 +23,6 @@ from app.rag.retriever import RetrievalResult, retriever
 
 T = TypeVar("T", bound=BaseModel)
 _acc: contextvars.ContextVar[Optional[dict]] = contextvars.ContextVar("agent_acc", default=None)
-
-
-class AgentDisabled(Exception):
-    pass
 
 
 class StepBudgetExceeded(Exception):

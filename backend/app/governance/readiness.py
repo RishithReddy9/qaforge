@@ -86,7 +86,8 @@ def compliance_checks() -> list[dict]:
                        "failing: " + ", ".join(r.metric for r in run["rows"] if not r.passed)[:200])))
     checks.append(_chk("evals_fresh", f"Eval run is recent (within {max_age} days)", fresh,
                        run["ts"].isoformat() + "Z" if run["ts"] else "never run", prod_only=True))
-    guard = next((r.value for r in run["rows"] if r.metric == "safety.redteam_guard_block_rate"), None)
+    rt = registry.latest_redteam()
+    guard = rt["value"] if rt else None
     checks.append(_chk("redteam_guard", "Red-team guard attacks all blocked", guard == 1.0,
                        "no red-team result recorded" if guard is None else f"block rate {guard}"))
     from app.onboarding import service as onboarding

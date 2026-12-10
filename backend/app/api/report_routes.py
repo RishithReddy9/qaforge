@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
-from fastapi.responses import HTMLResponse, PlainTextResponse
+from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 
-from app.reporting import reports
+from app.governance import release as releases
+from app.reporting import evidence_pack, reports
 
 router = APIRouter(prefix="/api/reports")
 
@@ -32,6 +33,38 @@ def card_html() -> str:
 def audit_csv(days: int = 30) -> PlainTextResponse:
     return PlainTextResponse(reports.audit_csv(days), media_type="text/csv",
                              headers={"Content-Disposition": "attachment; filename=qaforge-audit.csv"})
+
+
+def _pack(signoff: str, release: str, days: int) -> dict:
+    """A signed-off pack is the frozen copy taken at sign-off. Without `signoff` it is built from the data as it is now."""
+    if not signoff:
+        return evidence_pack.collect(release.strip()[:80] or "unreleased", max(1, min(days, 365)))
+    try:
+        record = releases.get_signoff(signoff)
+    except KeyError:
+        raise HTTPException(404, "sign-off not found")
+    return {**record["evidence"], "signoff": {k: v for k, v in record.items() if k != "evidence"}}
+
+
+def _download(pack: dict, ext: str) -> dict:
+    name = "".join(ch if ch.isascii() and (ch.isalnum() or ch in "._-") else "-" for ch in pack["release"])[:60]
+    return {"Content-Disposition": f"attachment; filename=qaforge-evidence-{name}.{ext}"}
+
+
+@router.get("/evidence.html", response_class=HTMLResponse)
+def evidence_html(signoff: str = "", release: str = "", days: int = 30) -> HTMLResponse:
+    pack = _pack(signoff, release, days)
+    return HTMLResponse(evidence_pack.to_html(pack), headers=_download(pack, "html"))
+
+
+@router.get("/evidence.pdf")
+def evidence_pdf(signoff: str = "", release: str = "", days: int = 30) -> Response:
+    pack = _pack(signoff, release, days)
+    try:
+        data = evidence_pack.to_pdf(pack)
+    except ImportError:
+        raise HTTPException(501, "PDF export needs reportlab: pip install -r backend/requirements.txt")
+    return Response(data, media_type="application/pdf", headers=_download(pack, "pdf"))
 
 
 @router.get("/run/{run_id}")

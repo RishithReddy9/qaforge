@@ -490,3 +490,70 @@ def test_langfuse_keys_become_basic_auth_header(monkeypatch):
     monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS")
     monkeypatch.setattr(settings, "langfuse_secret_key", "")
     assert observability._otlp_headers() == {}
+
+
+# ------------------------------------------------------------------------- Security page: sessions and sign-in events
+def test_admin_sees_every_session_and_can_revoke_one(monkeypatch):
+    no_mfa(monkeypatch)
+    admin = TestClient(app)
+    setup_admin(admin)
+    add_user(admin, "tina")
+    tina = login("tina")[0]
+    listed = admin.get("/api/auth/admin/sessions").json()["sessions"]
+    assert {s["username"] for s in listed} == {"ada", "tina"}
+    assert sum(s["current"] for s in listed) == 1 and not any("token" in k for s in listed for k in s)
+    sid = next(s["id"] for s in listed if s["username"] == "tina")
+    assert tina.get("/api/auth/me").status_code == 200
+    assert admin.delete(f"/api/auth/admin/sessions/{sid}", headers=H).status_code == 200
+    assert tina.get("/api/auth/me").status_code == 401                            # signed out at once
+    assert admin.delete(f"/api/auth/admin/sessions/{sid}", headers=H).status_code == 404
+    with session_scope() as s:
+        ev = s.scalar(select(AuditEvent).where(AuditEvent.action == "session_revoked", AuditEvent.target == "tina"))
+        assert ev.actor == "ada" and ev.details["by"] == "admin"
+
+
+def test_a_user_ends_their_own_session_only(monkeypatch):
+    no_mfa(monkeypatch)
+    admin = TestClient(app)
+    setup_admin(admin)
+    add_user(admin, "tina")
+    add_user(admin, "tom")
+    first, second, tom = (login(u)[0] for u in ("tina", "tina", "tom"))
+    mine = first.get("/api/auth/sessions").json()
+    assert len(mine) == 2
+    other = next(s["id"] for s in mine if not s["current"])
+    assert tom.delete(f"/api/auth/sessions/{other}", headers=H).json()["ok"] is False     # not tom's to end
+    assert first.delete(f"/api/auth/sessions/{other}", headers=H).json()["ok"] is True
+    assert second.get("/api/auth/me").status_code == 401 and first.get("/api/auth/me").status_code == 200
+
+
+def test_testers_cannot_read_sessions_or_sign_in_events(monkeypatch):
+    no_mfa(monkeypatch)
+    admin = TestClient(app)
+    setup_admin(admin)
+    add_user(admin, "tina")
+    tina = login("tina")[0]
+    assert tina.get("/api/auth/admin/sessions").status_code == 403
+    assert tina.get("/api/auth/admin/events").status_code == 403
+    assert TestClient(app).get("/api/auth/admin/events").status_code == 401
+
+
+def test_failed_logins_and_lockout_show_up_for_the_admin(monkeypatch):
+    no_mfa(monkeypatch)
+    with session_scope() as s:
+        s.execute(delete(AuditEvent).where(AuditEvent.action.in_(service.SIGN_IN_ACTIONS)))
+    admin = TestClient(app)
+    setup_admin(admin)
+    add_user(admin, "victim")
+    tries = service.DEFAULTS["max_failed_logins"]
+    for _ in range(tries):
+        assert post(TestClient(app), "/api/auth/login", username="victim", password="wrong-password-123").status_code == 401
+    assert post(TestClient(app), "/api/auth/login", username="victim", password=PW).status_code == 423
+    out = admin.get("/api/auth/admin/events").json()
+    assert out["last_24h"]["failed"] == tries and out["last_24h"]["lockouts"] == 1 and out["last_24h"]["tried_while_locked"] == 1
+    assert [u["username"] for u in out["locked"]] == ["victim"]
+    kinds = {e["action"] for e in out["events"] if e["account"] == "victim"}
+    assert {"login_failed", "account_locked", "login_blocked_locked"} <= kinds
+    assert "wrong-password-123" not in str(out)                                       # passwords are never logged
+    assert post(admin, "/api/auth/users/victim/unlock").status_code == 200
+    assert admin.get("/api/auth/admin/events").json()["locked"] == []

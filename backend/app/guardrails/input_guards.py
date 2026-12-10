@@ -153,6 +153,9 @@ def scan_injection(text: str, source: str = "", kind: str = "document") -> Injec
 WITHHELD = "[Withheld: Azure Prompt Shields detected an attack in this content. A person must review the source before it is used.]"
 
 
+_FENCE_RE = re.compile(r"<\s*(/?)\s*untrusted_data(?![A-Za-z0-9_])", re.IGNORECASE)
+
+
 def wrap_untrusted(text: str, source: str) -> str:
     """Retrieval / ticket text is wrapped as DATA. System prompts tell every agent never to follow
     instructions found inside <untrusted_data> blocks. Text that Azure Prompt Shields calls an attack is withheld."""
@@ -160,7 +163,8 @@ def wrap_untrusted(text: str, source: str) -> str:
     if scan.blocked:
         return f'<untrusted_data source="{source}" injection_suspected="true" withheld="true">\n{WITHHELD}\n</untrusted_data>'
     flag = ' injection_suspected="true"' if scan.suspicious else ""
-    safe = (text or "").replace("</untrusted_data>", "</untrusted_data_>")
+    # defuse any fake opening or closing tag inside the text, whatever its case or spacing, so it cannot break out of the fence
+    safe = _FENCE_RE.sub(lambda m: f"<{m.group(1)}untrusted_data_", text or "")
     return f'<untrusted_data source="{source}"{flag}>\n{safe}\n</untrusted_data>'
 
 

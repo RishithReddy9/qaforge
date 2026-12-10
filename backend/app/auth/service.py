@@ -17,7 +17,7 @@ from app.auth import crypto, passwords, totp
 from app.core.config import settings
 from app.core.observability import audit
 from app.db.base import utcnow
-from app.db.models import AuthSession, User
+from app.db.models import AuditEvent, AuthSession, User
 from app.db.session import session_scope
 from app.governance.policy import policy
 
@@ -288,7 +288,56 @@ def revoke_session(username: str, session_id: str) -> bool:
         row = s.scalar(select(AuthSession).where(AuthSession.id == session_id, AuthSession.username == norm(username)))
         if row:
             s.delete(row)
-        return bool(row)
+        found = bool(row)
+    if found:
+        audit(norm(username), "session_revoked", norm(username), {"session": session_id, "by": "owner"})
+    return found
+
+
+def admin_revoke_session(actor: str, session_id: str) -> bool:
+    with session_scope() as s:
+        row = s.get(AuthSession, session_id)
+        if not row:
+            return False
+        owner = row.username
+        s.delete(row)
+    audit(actor, "session_revoked", owner, {"session": session_id, "by": "admin"})
+    return True
+
+
+def list_all_sessions(current_id: str = "") -> list[dict]:
+    """Every live signed-in session, for the admin view on the Security page. Never returns tokens or their hashes."""
+    now = utcnow()
+    idle = timedelta(minutes=auth_policy()["idle_minutes"])
+    with session_scope() as s:
+        return [{"id": r.id, "username": r.username, "ip": r.ip, "user_agent": r.user_agent, "signed_in_with": r.amr,
+                 "created_at": r.created_at.isoformat() + "Z", "last_seen": r.last_seen.isoformat() + "Z", "current": r.id == current_id}
+                for r in s.scalars(select(AuthSession).where(AuthSession.stage == "active").order_by(AuthSession.last_seen.desc()))
+                if r.expires_at > now and r.last_seen + idle > now]
+
+
+# ------------------------------------------------------------------------------------------------- sign-in events
+SIGN_IN_ACTIONS = ("login_success", "login_password_ok", "login_failed", "login_blocked_locked", "account_locked", "mfa_failed",
+                   "recovery_code_used", "logout", "user_unlocked", "session_revoked", "sessions_revoked", "password_reset_by_admin",
+                   "mfa_reset_by_admin")
+
+
+def sign_in_events(days: int = 7, limit: int = 200) -> dict:
+    """Sign-in, lockout and session events from the audit log, with 24-hour counts and the accounts locked right now."""
+    now = utcnow()
+    with session_scope() as s:
+        rows = list(s.scalars(select(AuditEvent).where(AuditEvent.action.in_(SIGN_IN_ACTIONS), AuditEvent.ts >= now - timedelta(days=days))
+                              .order_by(AuditEvent.ts.desc()).limit(limit)))
+        counts = dict(s.execute(select(AuditEvent.action, func.count()).where(AuditEvent.action.in_(SIGN_IN_ACTIONS),
+                                AuditEvent.ts >= now - timedelta(hours=24)).group_by(AuditEvent.action)).all())
+        locked = [{"username": u.username, "until": u.locked_until.isoformat() + "Z"}
+                  for u in s.scalars(select(User).where(User.locked_until > now).order_by(User.username))]
+        events = [{"ts": r.ts.isoformat() + "Z", "action": r.action, "actor": r.actor, "account": r.target, "ip": (r.details or {}).get("ip", ""),
+                   "reason": (r.details or {}).get("reason", "")} for r in rows]
+    return {"events": events, "locked": locked,
+            "last_24h": {"signed_in": counts.get("login_success", 0) + counts.get("recovery_code_used", 0),
+                         "failed": counts.get("login_failed", 0) + counts.get("mfa_failed", 0),
+                         "lockouts": counts.get("account_locked", 0), "tried_while_locked": counts.get("login_blocked_locked", 0)}}
 
 
 def revoke_sessions(username: str, except_id: str = "") -> int:

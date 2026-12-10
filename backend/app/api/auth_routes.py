@@ -197,6 +197,31 @@ def end_session(session_id: str, request: Request) -> dict:
     return {"ok": service.revoke_session(sess["username"], session_id)}
 
 
+# --------------------------------------------------------------------------- sessions and sign-in events (admin)
+@router.get("/admin/sessions")
+def all_sessions(request: Request) -> dict:
+    require_role(request, "admin_actions")
+    if not settings.auth_enabled:
+        return {"auth_enabled": False, "sessions": []}
+    current = (getattr(request.state, "auth_session", None) or {}).get("id", "")
+    return {"auth_enabled": True, "sessions": service.list_all_sessions(current)}
+
+
+@router.delete("/admin/sessions/{session_id}")
+def revoke_any_session(session_id: str, request: Request) -> dict:
+    _need_auth()
+    actor = require_role(request, "admin_actions")
+    if not service.admin_revoke_session(actor, session_id):
+        raise HTTPException(404, "That session has already ended.")
+    return {"ok": True}
+
+
+@router.get("/admin/events")
+def sign_in_events(request: Request, days: int = 7, limit: int = 200) -> dict:
+    require_role(request, "admin_actions")
+    return {"auth_enabled": settings.auth_enabled, **service.sign_in_events(max(1, min(days, 90)), max(1, min(limit, 500)))}
+
+
 # ------------------------------------------------------------------------------------ user administration (admin)
 @router.get("/users")
 def users(request: Request) -> dict:

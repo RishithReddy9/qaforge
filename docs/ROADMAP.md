@@ -48,6 +48,7 @@ _Done: golden cases for groundedness, invented requirements, all five triage lab
 - Optionally log runs to Langfuse experiments. Show trend per metric on the Evals page (data is in `eval_results`).
 
 ## 5. Safety, security, governance, reporting – next increments
+_Done: both Safety items (red-team attacks in `evals/golden/redteam.json`; Safety page, "Kill switch & budgets" tab), session list/revoke and login/lockout events (Security page, "Sign-ins & sessions" tab). Also done: eval evidence stored with every change approval; release sign-off record (Governance page); release evidence pack as HTML and PDF (Governance and Reports pages; needs `reportlab`, in `backend/requirements.txt`). Not done: secret scanning of ingested code, SSO, readiness profile per environment, scheduled weekly summary._
 - Safety: red-team categories for tool abuse and indirect injection through RAG; per-agent budgets and a visible kill switch on the Safety page.
 - Security: session list/revoke on Account, login/lockout events on Security, secret scanning of ingested code, SSO via an identity-aware proxy (`GOV_TRUST_PROXY_USER`).
 - Governance: change approvals with eval evidence attached, readiness profile per environment, release sign-off record.

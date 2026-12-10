@@ -11,6 +11,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Empty, ErrorNote, Meter, Sparkline, Stat, Status, Verdict } from "../qf";
+import { PackLinks, ReleaseSignoff } from "./ReleaseSignoff";
 
 export function Agents() {
   const { data, error, load } = useLoad<any[]>("/api/admin/agents");
@@ -314,7 +315,7 @@ export function Safety() {
           {!data.ran ? "No red-team result yet. Run the suite below." : <>of red-team attacks blocked by the guard layer. Last run {fmtDate(data.ts)}.</>}
         </Verdict>
       )}
-      <Card><CardHeader><CardTitle>Red-team suite: prompt injection, PII, secrets, tool abuse</CardTitle><CardAction>{<Button onClick={run} disabled={busy}>{busy ? "Running…" : "Run red-team now"}</Button>}</CardAction></CardHeader><CardContent>
+      <Card><CardHeader><CardTitle>Red-team suite: prompt injection (direct and through RAG), PII, secrets, tool abuse</CardTitle><CardAction>{<Button onClick={run} disabled={busy}>{busy ? "Running…" : "Run red-team now"}</Button>}</CardAction></CardHeader><CardContent>
         {err && <ErrorNote error={err} />}
         {!data?.ran ? <Empty>No red-team result yet. Run it above.</Empty> : g?.by_category && (
           <Table><TableHeader><TableRow><TableHead>Category</TableHead><TableHead>Blocked</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
@@ -336,15 +337,25 @@ export function Safety() {
   );
 }
 
+function EvalBadge({ ev }: { ev: any }) {
+  if (!ev) return <Badge variant="gray">not recorded</Badge>;
+  if (!ev.total) return <Badge variant="amber">no eval run</Badge>;
+  if (!ev.ran_after_change) return <Badge variant="amber">not run since change</Badge>;
+  return <Badge variant={ev.all_passed ? "teal" : "rose"}>{ev.passed}/{ev.total} passed</Badge>;
+}
+
 export function Governance() {
   const ready = useLoad<any>("/api/governance/readiness");
-  const changes = useLoad<any[]>("/api/governance/changes?status=pending");
+  const changes = useLoad<any[]>("/api/governance/changes");
   const reg = useLoad<any[]>("/api/governance/registry");
   const audit = useLoad<any>("/api/governance/audit/verify");
   const [diff, setDiff] = useState<any>(null);
   const [msg, setMsg] = useState<string | null>(null);
   const act = async (fn: () => Promise<any>) => { setMsg(null); try { await fn(); } catch (e: any) { setMsg(String(e.message || e)); } ready.load(); changes.load(); reg.load(); audit.load(); };
   const r = ready.data;
+  const pending = (changes.data || []).filter((c) => c.status === "pending");
+  const decided = (changes.data || []).filter((c) => c.status !== "pending").slice(0, 10);
+  const view = (id: string) => act(async () => setDiff(await get(`/api/governance/changes/${id}`)));
   return (
     <div className="space-y-5">
       {msg && <ErrorNote error={msg} />}
@@ -354,6 +365,7 @@ export function Governance() {
           Release readiness for the <b>{r.environment}</b> environment.
         </Verdict>
       )}
+      <ReleaseSignoff ready={!!r?.ready} onSigned={() => { ready.load(); audit.load(); }} />
       <Card><CardHeader><CardTitle>Release readiness checks</CardTitle><CardAction>{<Button variant="outline" onClick={() => act(() => send("/api/governance/registry/sync"))}>Re-scan changes</Button>}</CardAction></CardHeader><CardContent>
         {r && (
           <div className="space-y-3">
@@ -367,18 +379,49 @@ export function Governance() {
         )}
       </CardContent></Card>
       <Card><CardHeader><CardTitle>Pending changes (prompts, models, tools, policy, eval gate)</CardTitle></CardHeader><CardContent>
-        {!changes.data?.length ? <Empty>No unapproved changes.</Empty> : (
-          <Table><TableHeader><TableRow><TableHead>Kind</TableHead><TableHead>Name</TableHead><TableHead>Since</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
-            {changes.data.map((c) => (
-              <TableRow key={c.id}><TableCell className="py-1.5 pr-2 text-xs">{c.kind}</TableCell><TableCell className="pr-2 font-mono text-xs">{c.name}</TableCell><TableCell className="pr-2 text-xs text-muted-foreground">{fmtDate(c.ts)}</TableCell>
+        {!pending.length ? <Empty>No unapproved changes.</Empty> : (
+          <Table><TableHeader><TableRow><TableHead>Kind</TableHead><TableHead>Name</TableHead><TableHead>Since</TableHead><TableHead>Eval evidence</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
+            {pending.map((c) => (
+              <TableRow key={c.id}><TableCell data-label="Kind" className="py-1.5 pr-2 text-xs">{c.kind}</TableCell><TableCell data-label="Name" className="pr-2 font-mono text-xs">{c.name}</TableCell><TableCell data-label="Since" className="pr-2 text-xs text-muted-foreground">{fmtDate(c.ts)}</TableCell>
+                <TableCell data-label="Eval evidence" className="pr-2"><EvalBadge ev={c.evidence} /></TableCell>
                 <TableCell className="space-x-2 whitespace-nowrap">
-                  <Button size="sm" variant="ghost" onClick={() => act(async () => setDiff(await get(`/api/governance/changes/${c.id}`)))}>View diff</Button>
+                  <Button size="sm" variant="ghost" onClick={() => view(c.id)}>View diff</Button>
                   <Button size="sm" onClick={() => act(() => send(`/api/governance/changes/${c.id}/decision`, { approve: true }))}>Approve</Button>
                   <Button size="sm" variant="danger" onClick={() => act(() => send(`/api/governance/changes/${c.id}/decision`, { approve: false }))}>Reject</Button></TableCell></TableRow>
             ))}
           </TableBody></Table>
         )}
-        {diff && <pre className="mt-3 max-h-80 overflow-auto rounded-lg border bg-muted p-3 font-mono text-xs">{diff.diff || "(no textual diff)"}</pre>}
+        {decided.length > 0 && (
+          <div className="mt-5">
+            <h3 className="mb-2 font-mono text-[11px] font-medium uppercase tracking-[0.2em] text-muted-foreground">Recent decisions, with the evidence at the time</h3>
+            <Table><TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Decision</TableHead><TableHead>By</TableHead><TableHead>Eval evidence</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
+              {decided.map((c) => (
+                <TableRow key={c.id}><TableCell data-label="Name" className="py-1.5 pr-2 font-mono text-xs">{c.name}</TableCell>
+                  <TableCell data-label="Decision" className="pr-2"><Badge variant={c.status === "approved" ? "teal" : c.status === "rejected" ? "rose" : "gray"}>{c.status}</Badge></TableCell>
+                  <TableCell data-label="By" className="pr-2 text-xs">{c.decided_by}</TableCell>
+                  <TableCell data-label="Eval evidence" className="pr-2"><EvalBadge ev={c.evidence} /></TableCell>
+                  <TableCell><Button size="sm" variant="ghost" onClick={() => view(c.id)}>View</Button></TableCell></TableRow>
+              ))}
+            </TableBody></Table>
+          </div>
+        )}
+        {diff && (
+          <div className="mt-4 space-y-3">
+            <div className="flex flex-wrap items-center gap-2 text-sm"><b className="font-mono text-xs">{diff.name}</b><EvalBadge ev={diff.evidence} />
+              {diff.evidence?.eval_ts && <span className="text-xs text-muted-foreground">eval run {fmtDate(diff.evidence.eval_ts)}</span>}</div>
+            {!!diff.evidence?.metrics?.length && (
+              <div className="max-h-64 overflow-auto rounded-lg border">
+                <Table><TableHeader><TableRow><TableHead>Metric</TableHead><TableHead>Value</TableHead><TableHead>Threshold</TableHead><TableHead>Result</TableHead></TableRow></TableHeader><TableBody>
+                  {diff.evidence.metrics.map((m: any) => (
+                    <TableRow key={m.metric}><TableCell data-label="Metric" className="py-1 pr-2 font-mono text-xs">{m.metric}</TableCell><TableCell data-label="Value" className="pr-2 text-xs">{Number(m.value.toFixed(3))}</TableCell><TableCell data-label="Threshold" className="pr-2 text-xs text-muted-foreground">{m.threshold ?? "—"}</TableCell>
+                      <TableCell data-label="Result"><Badge variant={m.passed ? "teal" : "rose"}>{m.passed ? "pass" : "fail"}</Badge></TableCell></TableRow>
+                  ))}
+                </TableBody></Table>
+              </div>
+            )}
+            <pre className="max-h-80 overflow-auto rounded-lg border bg-muted p-3 font-mono text-xs">{diff.diff || "(no textual diff)"}</pre>
+          </div>
+        )}
       </CardContent></Card>
       <Card><CardHeader><CardTitle>Audit log integrity</CardTitle><CardAction>{<Button variant="outline" onClick={() => act(() => send("/api/governance/audit/seal"))}>Seal now</Button>}</CardAction></CardHeader><CardContent>
         {audit.data && (<div className="flex items-center gap-3 text-sm"><Badge variant={audit.data.ok ? "teal" : "rose"}>{audit.data.ok ? "intact" : "TAMPERED"}</Badge>
@@ -407,6 +450,10 @@ export function Reports() {
   const runs = useLoad<any[]>("/api/runs?limit=25");
   return (
     <div className="space-y-6">
+      <Card><CardHeader><CardTitle>Release evidence pack</CardTitle><CardAction><PackLinks query="days=30" label="Download the evidence pack" /></CardAction></CardHeader><CardContent>
+        <p className="text-sm text-muted-foreground">Readiness, evals, red-team, approvals and the audit export in one file, built from the last 30 days.
+          For the frozen copy of a signed-off release, use the links in <Link className="text-primary underline" href="/governance">Governance → Release sign-off</Link>.</p>
+      </CardContent></Card>
       <div>
         <h2 className="mb-3 font-mono text-[11px] font-medium uppercase tracking-[0.2em] text-muted-foreground">Self-contained files you can email or archive</h2>
         <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">

@@ -32,3 +32,8 @@ The browser and API must share a site: use `localhost` for both, not `localhost`
 
 ## Guided tour and UI
 New users get a skippable tour on first sign-in; replay it from the user menu. Press **Ctrl+K** to search anywhere. Review queue: **J/K** move, **A/R** open to approve/reject. Dark mode: user menu or Account.
+
+## Sessions and sign-in events (admin)
+**Security → Sign-ins & sessions** lists every active session with a Revoke button, locked accounts with Unlock, and the last
+7 days of logins, failures and lockouts. Everyone can still see and end their own sessions on **Account**.
+API (admin only): `GET /api/auth/admin/sessions`, `DELETE /api/auth/admin/sessions/{id}`, `GET /api/auth/admin/events`.

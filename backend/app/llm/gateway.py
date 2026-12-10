@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 from app.core.config import settings
 from app.core.observability import current_run, guardrail_event, span
+from app.safety import agent_limits
 from app.guardrails.input_guards import redactor
 from app.guardrails.output_guards import SchemaError, validate_schema
 from app.llm.providers import get_provider, is_content_filter, is_external, is_retriable, is_unavailable
@@ -46,6 +47,10 @@ class LLMError(Exception):
 
 class BudgetExceeded(LLMError):
     pass
+
+
+class AgentBudgetExceeded(BudgetExceeded):
+    """One agent used up its daily token budget (set on the Safety page)."""
 
 
 class ContentBlocked(LLMError):
@@ -145,6 +150,8 @@ class LLMGateway:
                  max_tokens: int = 6000, inputs: Optional[dict] = None) -> LLMResult:
         """`inputs` = the structured data behind the prompt. It is handed to the provider as call metadata (real providers
         ignore it; evaluation harnesses and test doubles can use it). It is never stored or sent to a model."""
+        if agent:
+            agent_limits.check(agent)              # admin kill switch and per-agent daily token budget
         ctx = current_run.get()
         if ctx and ctx.tokens_used > ctx.token_budget:
             guardrail_event("action", "token_budget", "blocked", {"used": ctx.tokens_used, "budget": ctx.token_budget})

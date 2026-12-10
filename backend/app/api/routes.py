@@ -6,7 +6,7 @@ from datetime import timedelta
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from sqlalchemy import case, func, select
 
 from app.agents.ops_agents import AskQA, BugReporter
@@ -458,6 +458,7 @@ def admin_agents() -> list[dict]:
 class AgentPatch(BaseModel):
     enabled: Optional[bool] = None
     autonomy: Optional[str] = None
+    daily_token_budget: Optional[int] = Field(default=None, ge=0, le=100_000_000)      # 0 removes the budget
 
 
 @router.patch("/admin/agents/{name}")
@@ -477,6 +478,8 @@ def patch_agent(name: str, body: AgentPatch, request: Request) -> dict:
             st.enabled = body.enabled
         if body.autonomy is not None:
             st.autonomy = body.autonomy
+        if body.daily_token_budget is not None:
+            st.max_tokens = body.daily_token_budget or None
         s.merge(st)
     audit(user, "agent_settings_changed", name, body.model_dump(exclude_none=True))
     return {"ok": True}
