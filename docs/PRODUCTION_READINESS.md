@@ -35,8 +35,8 @@ Admin > Reports, or directly:
 * `/api/reports/run/<run_id>.html`: per-run decisions, audit trail and model calls
 * `/api/reports/audit.csv`: audit export
 
-## AI applications under test
-See `docs/AI_TESTING_AND_ONBOARDING.md`. Readiness warns when an application has no confirmed profile or a registered AI app has no passing AI test run.
+## Application onboarding
+See `docs/ONBOARDING.md`. Readiness warns when an application has no confirmed profile.
 
 ## Go-live checklist
 1. Fill `.env` (Azure, optional Content Safety), set `GOV_ENVIRONMENT=production`, `GOV_ENFORCE_ROLES=true`, `GOV_TRUST_PROXY_USER=true` behind SSO.

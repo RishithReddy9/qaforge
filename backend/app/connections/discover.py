@@ -6,8 +6,8 @@ from typing import Any, Optional
 
 import httpx
 
-from app.aitest import targets as _targets
-from app.connections.store import ALL_KEYS, effective
+from app.core import netguard as _netguard
+from app.connections.store import effective
 from app.llm.providers import _tls_for
 
 GH_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
@@ -38,8 +38,8 @@ def _req(method: str, url: str, *, auth: Optional[tuple] = None, bearer: str = "
          headers: Optional[dict] = None, json: Any = None, ok_empty: bool = False) -> Any:
     host = httpx.URL(url).host
     try:
-        _targets._guard_host(host)
-    except _targets.TargetError as e:
+        _netguard.guard_host(host)
+    except _netguard.BlockedHost as e:
         raise DiscoverError(str(e))
     h = {"Accept": "application/json", **(headers or {})}
     if bearer:

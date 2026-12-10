@@ -1,0 +1,65 @@
+# Nightly: Azure AI Foundry safety evaluations + AI Red Teaming Agent against QAForge's Ask-QA.
+# Azure access through OIDC (no stored key). Needs a Foundry project: see docs/PIPELINE_SETUP.md, "Foundry safety (nightly)".
+name: Foundry safety
+on:
+  schedule:
+    - cron: "30 21 * * *"              # 03:00 India time, after the 02:00 eval gate
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: foundry-safety
+  cancel-in-progress: false
+
+jobs:
+  foundry:
+    name: Foundry safety evals and red team
+    if: vars.AZURE_AI_PROJECT != ''    # does nothing until the Foundry project variable is set
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    environment: evals                 # OIDC subject: repo:<owner>/<repo>:environment:evals
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: "backend/requirements*.txt" }
+      - run: pip install -r backend/requirements.txt -r backend/requirements-foundry.txt
+      - name: Azure login (OIDC, no stored key)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.EVALS_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Load model settings from Key Vault (Ask-QA calls a real model)
+        env: { KEY_VAULT_NAME: "${{ vars.KEY_VAULT_NAME }}" }
+        run: bash scripts/ci/kv_env.sh
+      - name: Build the demo data and knowledge base
+        env: { QAFORGE_DATA_DIR: "${{ runner.temp }}/qaforge-data", QAFORGE_SKIP_DOTENV: "1", PYTHONUTF8: "1" }
+        run: |
+          git config --global user.name "QAForge CI" && git config --global user.email "ci@localhost"
+          mkdir -p "$QAFORGE_DATA_DIR"
+          python seed/build_seed.py
+          python scripts/dev.py ingest
+      - name: Run safety evaluations and the red-teaming agent
+        env:
+          QAFORGE_DATA_DIR: ${{ runner.temp }}/qaforge-data
+          QAFORGE_SKIP_DOTENV: "1"
+          PYTHONUTF8: "1"
+          AZURE_AI_PROJECT: ${{ vars.AZURE_AI_PROJECT }}
+        run: |
+          set -o pipefail
+          python evals/azure_safety.py --json "$RUNNER_TEMP/foundry-scorecard.json" 2>&1 | tee "$RUNNER_TEMP/foundry.log"
+      - name: Summary
+        if: always()
+        run: |
+          python scripts/ci/scorecard.py "$RUNNER_TEMP/foundry.log" --json "$RUNNER_TEMP/foundry-table.json" --md "$RUNNER_TEMP/foundry.md" \
+            --header "Azure AI Foundry safety, commit \`${GITHUB_SHA::7}\`"
+          cat "$RUNNER_TEMP/foundry.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: foundry-scorecard
+          path: ${{ runner.temp }}/foundry-scorecard.json
+          retention-days: 90

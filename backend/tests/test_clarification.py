@@ -4,7 +4,7 @@ from sqlalchemy import select
 from app.agents import clarification as cl
 from app.db.models import Approval, Assumption, TeamMemory, TestCase
 from app.db.session import session_scope
-from app.llm import mock as mock_llm
+from tests.support import fake_llm as mock_llm
 from app.workflows import engine, story_to_tests  # noqa: F401
 
 

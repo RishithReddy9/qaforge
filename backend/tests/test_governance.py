@@ -10,7 +10,7 @@ from app.db.models import AuditEvent
 from app.db.session import init_db, session_scope
 from app.governance import audit_seal, registry, retention, roles
 from app.governance.policy import level_ok, max_autonomy_for
-from app.governance.readiness import compliance_checks, release_readiness
+from app.governance.readiness import release_readiness
 
 
 @pytest.fixture(autouse=True)

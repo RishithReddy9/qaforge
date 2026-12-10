@@ -1,0 +1,71 @@
+# Deploys one image tag to one environment (staging or production) and smoke-tests it.
+# Called by release.yml. Run it by hand (Actions → Deploy → Run workflow) to ROLL BACK: give an older commit tag.
+name: Deploy
+on:
+  workflow_call:
+    inputs:
+      environment: { type: string, required: true }
+      tag: { type: string, required: true }
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to deploy
+        type: choice
+        options: [staging, production]
+        required: true
+      tag:
+        description: Image tag = full git commit SHA (for a rollback, the previous good one)
+        type: string
+        required: true
+permissions:
+  contents: read
+
+jobs:
+  deploy:
+    name: Deploy ${{ inputs.environment }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    environment: ${{ inputs.environment }}        # required reviewers on "production" pause the job here
+    permissions:
+      contents: read
+      id-token: write                             # OIDC subject: repo:<owner>/<repo>:environment:<name>
+    concurrency:
+      group: deploy-${{ inputs.environment }}
+      cancel-in-progress: false
+    env:
+      TAG: ${{ inputs.tag }}
+      REGISTRY: ${{ vars.ACR_NAME }}.azurecr.io
+      DEPLOY_DIR: ${{ vars.VM_DEPLOY_DIR || '/home/azureuser/qaforge/deploy' }}
+    steps:
+      - name: Check the tag looks like a commit SHA
+        run: '[[ "$TAG" =~ ^[0-9a-f]{40}$ ]] || { echo "tag must be a 40-character commit SHA"; exit 1; }'
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12" }
+      - name: Azure login (OIDC, no stored key)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Check the image exists in the registry
+        run: az acr repository show --name "${{ vars.ACR_NAME }}" --image "qaforge-api:$TAG" -o none && az acr repository show --name "${{ vars.ACR_NAME }}" --image "qaforge-web:$TAG" -o none
+      - name: Deploy on the VM (Azure run-command, no SSH, no keys)
+        run: |
+          tar czf "$RUNNER_TEMP/deploy-files.tgz" -C deploy docker-compose.yml docker-compose.acr.yml Caddyfile
+          {
+            echo "export REGISTRY='$REGISTRY' TAG='$TAG' DEPLOY_DIR='$DEPLOY_DIR' ACR_NAME='${{ vars.ACR_NAME }}'"
+            echo 'mkdir -p "$DEPLOY_DIR" && base64 -d <<"QF_PAYLOAD" | tar xz -C "$DEPLOY_DIR"'
+            base64 -w0 "$RUNNER_TEMP/deploy-files.tgz"; echo
+            echo 'QF_PAYLOAD'
+            echo 'cat > /tmp/qf_remote_deploy.sh <<"QF_SCRIPT"'
+            cat scripts/ci/remote_deploy.sh
+            echo 'QF_SCRIPT'
+            echo 'bash /tmp/qf_remote_deploy.sh'      # run-command starts with sh; the script needs bash
+          } > "$RUNNER_TEMP/payload.sh"
+          az vm run-command invoke --resource-group "${{ vars.AZURE_RESOURCE_GROUP }}" --name "${{ vars.AZURE_VM_NAME }}" \
+            --command-id RunShellScript --scripts @"$RUNNER_TEMP/payload.sh" --query "value[0].message" -o tsv | tee "$RUNNER_TEMP/remote.log"
+          # run-command returns success even when the script failed: read the verdict from its output
+          grep -q "^Deployed $TAG" "$RUNNER_TEMP/remote.log"
+      - name: Smoke test
+        run: python scripts/ci/smoke_test.py "${{ vars.APP_URL }}" --wait 300

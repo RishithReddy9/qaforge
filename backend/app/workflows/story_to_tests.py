@@ -4,7 +4,7 @@ critic reflection loop → tester review → publish to TestRail → learn → o
 Human gates: (1) clarify the story, (2) review the cases, (3) review generated automation."""
 from __future__ import annotations
 
-from typing import Any, Optional, TypedDict
+from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
@@ -57,7 +57,7 @@ class StoryState(TypedDict, total=False):
 def plan(state: StoryState) -> dict:
     set_step(state["run_id"], "plan")
     res = gateway.complete(tier="fast", agent="orchestrator", schema=RunPlan,
-                           mock_hint={"goal": f"Prepare QA for {state['story_key']}"},
+                           inputs={"goal": f"Prepare QA for {state['story_key']}"},
                            messages=[{"role": "system", "content": "You are the QAForge orchestrator. Plan the steps to "
                                       "prepare QA for a story using these agents: requirements_analyst, test_designer, "
                                       "test_data, critic, human_gate, orchestrator(publish). Writes need a human gate first."},
@@ -371,7 +371,7 @@ def automation_gate(state: StoryState) -> dict:
         save_result(state["run_id"], automation={"branch": branch, "result": {k: res.get(k) for k in ("ok", "commit", "patch_file", "error")}})
         audit("automation_engineer", "branch_proposed", branch, {"commit": res.get("commit")})
         out["automation"] = {"ok": bool(res.get("ok")), "branch": branch, "files": [f["path"] for f in sc["files"]],
-                             "covers": len(sc["covers"])}
+                             "covers": len(sc["covers"]), "error": res.get("error")}
     else:
         with session_scope() as s:
             for scr in s.scalars(select(Script).where(Script.run_id == state["run_id"])):
@@ -383,6 +383,9 @@ def publish_gate(state: StoryState) -> dict:
     """Second gate: push the approved branch to GitHub and open a pull request (only when GitHub is configured)."""
     a = state.get("automation") or {}
     if not a.get("ok"):
+        err = ((state.get("automation") or {}).get("error")) or "the branch with the generated tests could not be created"
+        save_result(state["run_id"], pull_request={"status": "skipped", "branch": a.get("branch", ""),
+                                                   "detail": f"No pull request was attempted because the automation branch was not created: {err}"})
         return {}
     body = (f"QAForge generated {a['covers']} automated test(s) for {state['story_key']}.\n\nFiles:\n"
             + "\n".join(f"- `{f}`" for f in a["files"]))

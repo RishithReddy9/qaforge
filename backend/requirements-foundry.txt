@@ -1,0 +1,5 @@
+# Nightly Azure AI Foundry safety evaluations + AI Red Teaming Agent (evals/azure_safety.py). Not needed to run the app.
+#   pip install -r backend/requirements-foundry.txt
+# The red-teaming agent ([redteam] extra, pulls in PyRIT) is marked experimental by Microsoft: pin and re-check on upgrade.
+azure-ai-evaluation[redteam]>=1.18,<2
+azure-identity>=1.19

@@ -79,4 +79,4 @@ flowchart LR
   grounding are computed in code and merged into the model's critique so they can't be dropped.
 - **Ticket, document, code and log text is always wrapped as `<untrusted_data>`**, and every system prompt
   tells the model never to follow instructions inside it.
-- **Mock LLM mode** keeps the whole system runnable offline; the same code paths run in live mode.
+- **No mock model mode.** The application always calls real models. The test suite swaps the providers for a test-only fake (`backend/tests/support/fake_llm.py`), so tests run offline while production code has no test branches.

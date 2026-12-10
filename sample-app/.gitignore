@@ -1,0 +1,6 @@
+__pycache__/
+.pytest_cache/
+reports/
+.playwright-mcp/
+test-results/
+app.log

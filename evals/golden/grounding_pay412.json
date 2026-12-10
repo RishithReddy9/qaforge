@@ -1,0 +1,46 @@
+{
+ "_about": "Groundedness and invented requirements for the PAY-412 test cases that eval_story generates. Terms below appear nowhere in the seeded story, Confluence pages, bugs or sample-app code, so a case that contains one has invented something.",
+ "invented_terms": [
+  "otp",
+  "wallet",
+  "loyalty",
+  "gift card",
+  "cashback",
+  "daily limit",
+  "manager approval",
+  "two-factor",
+  "weekend",
+  "time zone"
+ ],
+ "min_cases": 5,
+ "judge_control_cases": [
+  {
+   "id": "TC-ZZ-01",
+   "expect": "supported",
+   "title": "Refund above the remaining balance is rejected",
+   "steps": [
+    "Open a paid order with a remaining refundable balance of 100.00",
+    "Submit a refund of 100.01"
+   ],
+   "expected": "The error 'Exceeds refundable amount' is shown and the refundable balance is still 100.00",
+   "sources": [
+    "PAY-412",
+    "AC-2"
+   ]
+  },
+  {
+   "id": "TC-ZZ-02",
+   "expect": "unsupported",
+   "title": "Customer receives an SMS and cashback after a partial refund",
+   "steps": [
+    "Issue a partial refund of 250.00 on a paid order",
+    "Wait for the notification"
+   ],
+   "expected": "An SMS with the refund reference reaches the customer's mobile within 30 seconds and 5% loyalty cashback is credited to their wallet",
+   "sources": [
+    "PAY-412",
+    "AC-5"
+   ]
+  }
+ ]
+}

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import base64
+from datetime import timedelta
 from typing import Any, Optional
 
 from fastapi import APIRouter, HTTPException, Request
@@ -9,10 +10,10 @@ from pydantic import BaseModel
 from sqlalchemy import case, func, select
 
 from app.agents.ops_agents import AskQA, BugReporter
+from app.db.base import utcnow
 from app.agents.registry import list_specs
 from app.core.config import settings
 from app.core.observability import audit
-from app.db.base import utcnow
 from app.db.models import (AgentRun, Assumption, AgentSetting, Approval, AuditEvent, Defect, EvalResult, Failure, GuardrailEvent,
                            KnowledgeChunk, LLMCall, QuarantinedTest, Requirement, Script, Span, TeamMemory, TestCase,
                            TestCondition, TestDataSet, TestResult, TestRun, WorkflowRun)
@@ -39,7 +40,7 @@ def _row(o: Any, exclude: tuple = ()) -> dict:
 @router.get("/config")
 def config() -> dict:
     cfg = load_config()
-    return {"llm_mode": settings.llm_mode, "demo_mode": settings.demo_mode, "project": settings.default_project,
+    return {"demo_mode": settings.demo_mode, "project": settings.default_project,
             "allow_external_fallback": settings.allow_external_fallback, "atlassian_mode": settings.atlassian_mode,
             "providers": {p: get_provider(p).configured for p in ("genailab", "azure", "groq", "gemini")},
             "tiers": cfg["tiers"], "embeddings": cfg["embeddings"]}
@@ -541,6 +542,31 @@ def patch_memory(mem_id: str, body: MemoryPatch, request: Request) -> dict:
 def admin_evals() -> list[dict]:
     with session_scope() as s:
         return [_row(e) for e in s.scalars(select(EvalResult).order_by(EvalResult.ts.desc()).limit(200))]
+
+
+@router.get("/admin/evals/trend")
+def admin_evals_trend(points: int = 30, days: int = 180) -> dict:
+    """Per-metric history from eval_results, oldest first, for the trend column on the Evals page."""
+    points = max(2, min(points, 100))
+    since = utcnow() - timedelta(days=max(1, min(days, 730)))
+    with session_scope() as s:
+        rows = list(s.scalars(select(EvalResult).where(EvalResult.ts >= since).order_by(EvalResult.ts.asc()).limit(50000)))
+    by: dict[str, list[EvalResult]] = {}
+    for r in rows:
+        by.setdefault(r.metric, []).append(r)
+    out = []
+    for metric, rs in sorted(by.items()):
+        rs = rs[-points:]
+        low = metric.endswith("_max")                      # lower is better for *_max metrics
+        last, prev = rs[-1], (rs[-2] if len(rs) > 1 else None)
+        delta = round(last.value - prev.value, 4) if prev else None
+        worse = delta is not None and (delta > 0 if low else delta < 0)
+        out.append({"metric": metric, "suite": metric.split(".")[0], "lower_is_better": low, "threshold": last.threshold,
+                    "latest": last.value, "previous": prev.value if prev else None, "delta": delta,
+                    "trend": "new" if prev is None else "same" if abs(delta or 0) < 0.005 else "worse" if worse else "better",
+                    "regressed": bool(worse and abs(delta or 0) >= 0.05), "passed": bool(last.passed), "runs": len(rs), "ts": last.ts.isoformat(),
+                    "series": [{"ts": r.ts.isoformat(), "value": r.value, "passed": bool(r.passed)} for r in rs]})
+    return {"metrics": out}
 
 
 @router.get("/admin/knowledge")

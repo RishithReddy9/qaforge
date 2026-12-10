@@ -5,7 +5,6 @@ owner: "QA Platform Team"
 
 # Checked as BLOCKERS when GOV_ENVIRONMENT=production, shown as warnings otherwise.
 production_requirements:
-  llm_mode_live: true                         # evals that gate a release must have run on real models
   roles_enforced: true                        # GOV_ENFORCE_ROLES=true
   external_providers_allowed: false           # ALLOW_EXTERNAL_FALLBACK must be false
   content_safety_configured: true             # CONTENT_SAFETY_ENDPOINT / CONTENT_SAFETY_KEY set
@@ -37,7 +36,7 @@ roles:
     automation: [lead, admin]
     publish_pr: [lead, admin]            # push the branch to GitHub and open the pull request
   admin_actions: [admin]                 # agent kill switch / autonomy, team-memory edits, retention, sealing
-  governance_approvers: [lead, admin]    # approve or reject registry changes, and approve AI test targets
+  governance_approvers: [lead, admin]    # approve or reject registry changes
   onboarding_approvers: [lead, admin]    # confirm an application profile (one-time onboarding)
   release_approvers: [lead, admin]       # override a blocked release gate (needs a written reason)
   four_eyes_gates: [heal, automation, publish_pr]    # the decider must not be the person who started the run

@@ -1,11 +1,16 @@
 "use client";
-import Link from "next/link";
+import { LogOut, Menu, Moon, Search, ShieldCheck, Sparkles, Sun } from "lucide-react";
 import { usePathname, useRouter } from "next/navigation";
-import { ReactNode, useEffect, useRef, useState } from "react";
+import { ReactNode, useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
+import { Skeleton } from "@/components/ui/skeleton";
+import { cn } from "@/lib/utils";
 import { useAuth } from "../lib/auth";
 import { useTheme } from "../lib/theme";
 import { ToastProvider } from "../lib/toast";
 import CommandPalette from "./CommandPalette";
+import PageReveal from "./PageReveal";
 import Sidebar from "./Sidebar";
 import { TourProvider, useTour } from "./Tour";
 
@@ -16,37 +21,41 @@ function UserMenu() {
   const { theme, setTheme, dark } = useTheme();
   const { start } = useTour();
   const router = useRouter();
-  const [open, setOpen] = useState(false);
-  const box = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    const on = (e: MouseEvent) => { if (box.current && !box.current.contains(e.target as Node)) setOpen(false); };
-    document.addEventListener("mousedown", on);
-    return () => document.removeEventListener("mousedown", on);
-  }, []);
   if (!me) return null;
-  const tone = me.role === "admin" ? "bg-rose-soft text-rose" : me.role === "lead" ? "bg-indigo-soft text-indigo" : "bg-teal-soft text-teal";
-  const item = "w-full text-left px-3 py-2 text-sm hover:bg-canvas text-ink";
+  const tone = me.role === "admin" ? "bg-rose-soft text-rose" : me.role === "lead" ? "bg-primary-soft text-primary" : "bg-teal-soft text-teal";
   return (
-    <div className="relative" ref={box} data-tour="user-menu">
-      <button onClick={() => setOpen(!open)} aria-haspopup="menu" aria-expanded={open} className="flex items-center gap-2 rounded-full border border-line bg-white pl-1 pr-3 py-1 hover:bg-canvas">
-        <span className="h-7 w-7 rounded-full bg-indigo text-white grid place-items-center text-xs font-semibold">{(me.display_name || me.username).slice(0, 1).toUpperCase()}</span>
-        <span className="hidden sm:block text-sm text-navy max-w-[140px] truncate">{me.display_name || me.username}</span>
-        <span className={`text-[10px] font-semibold uppercase rounded-full px-1.5 py-0.5 ${tone}`}>{me.role}</span>
-      </button>
-      {open && (
-        <div role="menu" className="qf-pop absolute right-0 mt-2 w-60 bg-white border border-line rounded-xl shadow-lg overflow-hidden z-50">
-          <div className="px-3 py-2.5 border-b border-line"><div className="text-sm font-medium text-navy">{me.display_name || me.username}</div><div className="text-xs text-muted">@{me.username} · {me.role}{me.mfa_enabled ? " · MFA on" : ""}</div></div>
-          <button className={item} role="menuitem" onClick={() => { setOpen(false); router.push("/account"); }}>Account and security</button>
-          <button className={item} role="menuitem" onClick={() => { setOpen(false); start("main"); }}>Take the tour</button>
-          <button className={item} role="menuitem" onClick={() => setTheme(dark ? "light" : "dark")}>{dark ? "Light mode" : "Dark mode"}{theme === "system" ? " (now following system)" : ""}</button>
-          {me.auth_enabled && <button className={`${item} text-rose border-t border-line`} role="menuitem" onClick={async () => { await logout(); router.push("/login"); }}>Sign out</button>}
-        </div>
-      )}
+    <div data-tour="user-menu">
+      <DropdownMenu>
+        <DropdownMenuTrigger className="flex items-center gap-2 rounded-full border bg-card py-1 pr-3 pl-1 transition-colors hover:bg-muted" aria-label="Account menu">
+          <span className="grid size-7 place-items-center rounded-full bg-primary text-xs font-extrabold text-primary-foreground">{(me.display_name || me.username).slice(0, 1).toUpperCase()}</span>
+          <span className="hidden max-w-[140px] truncate text-sm font-semibold sm:block">{me.display_name || me.username}</span>
+          <span className={cn("rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase", tone)}>{me.role}</span>
+        </DropdownMenuTrigger>
+        <DropdownMenuContent align="end" sideOffset={8} className="w-60">
+          <div className="px-2 py-2">
+            <div className="text-sm font-bold">{me.display_name || me.username}</div>
+            <div className="text-xs text-muted-foreground">@{me.username} · {me.role}{me.mfa_enabled ? " · MFA on" : ""}</div>
+          </div>
+          <DropdownMenuSeparator />
+          <DropdownMenuItem className="px-2 py-1.5" onClick={() => router.push("/account")}><ShieldCheck />Account and security</DropdownMenuItem>
+          <DropdownMenuItem className="px-2 py-1.5" onClick={() => start("main")}><Sparkles />Take the tour</DropdownMenuItem>
+          <DropdownMenuItem className="px-2 py-1.5" onClick={() => setTheme(dark ? "light" : "dark")}>
+            {dark ? <Sun /> : <Moon />}{dark ? "Light mode" : "Dark mode"}{theme === "system" ? " (now following system)" : ""}
+          </DropdownMenuItem>
+          {me.auth_enabled && (
+            <>
+              <DropdownMenuSeparator />
+              <DropdownMenuItem variant="destructive" className="px-2 py-1.5" onClick={async () => { await logout(); router.push("/login"); }}><LogOut />Sign out</DropdownMenuItem>
+            </>
+          )}
+        </DropdownMenuContent>
+      </DropdownMenu>
     </div>
   );
 }
 
 function Frame({ children }: { children: ReactNode }) {
+  const path = usePathname();
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
   useEffect(() => {
@@ -56,18 +65,21 @@ function Frame({ children }: { children: ReactNode }) {
   }, []);
   return (
     <div className="flex min-h-screen">
-      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[100] focus:bg-white focus:p-2 focus:rounded">Skip to content</a>
+      <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[100] focus:rounded focus:bg-card focus:p-2">Skip to content</a>
       <Sidebar open={drawer} onClose={() => setDrawer(false)} />
-      <div className="flex-1 min-w-0 flex flex-col">
-        <header className="sticky top-0 z-30 flex items-center gap-3 px-4 sm:px-6 lg:px-8 h-14 bg-canvas/85 backdrop-blur border-b border-line">
-          <button className="lg:hidden h-9 w-9 grid place-items-center rounded-lg border border-line bg-white" aria-label="Open menu" onClick={() => setDrawer(true)}>☰</button>
-          <button onClick={() => setPalette(true)} className="flex-1 max-w-md flex items-center gap-2 rounded-lg border border-line bg-white px-3 py-1.5 text-sm text-muted hover:border-indigo/50">
-            <span aria-hidden>⌕</span><span className="flex-1 text-left truncate">Search or jump to…</span><kbd className="hidden sm:block text-[10px] border border-line rounded px-1.5 py-0.5">Ctrl K</kbd>
-          </button>
+      <div className="flex min-w-0 flex-1 flex-col">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur sm:px-6 lg:px-8">
+          <Button variant="outline" size="icon" className="bg-card lg:hidden" aria-label="Open menu" onClick={() => setDrawer(true)}><Menu /></Button>
+          <Button variant="outline" onClick={() => setPalette(true)} className="h-9 max-w-md flex-1 justify-start gap-2 bg-card px-3 font-normal text-muted-foreground hover:border-ember/60">
+            <Search aria-hidden /><span className="flex-1 truncate text-left">Search or jump to…</span>
+            <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] sm:block">Ctrl K</kbd>
+          </Button>
           <div className="flex-1" />
           <UserMenu />
         </header>
-        <main id="main" className="flex-1 min-w-0 px-4 sm:px-6 lg:px-8 py-5 sm:py-7 max-w-[1400px] w-full mx-auto qf-fade">{children}</main>
+        <main id="main" className="mx-auto w-full max-w-[1400px] min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-9 lg:px-8">
+          <PageReveal key={path}>{children}</PageReveal>
+        </main>
       </div>
       <CommandPalette open={palette} onClose={() => setPalette(false)} />
     </div>
@@ -89,9 +101,9 @@ export default function AppShell({ children }: { children: ReactNode }) {
     else if (isPublic) router.replace("/");
   }, [ready, status, me, path, isPublic, router]);
 
-  if (!ready) return <div className="min-h-screen grid place-items-center"><div className="qf-skeleton h-10 w-40" /></div>;
+  if (!ready) return <div className="grid min-h-screen place-items-center"><Skeleton className="h-10 w-40" /></div>;
   if (isPublic) return <ToastProvider>{children}</ToastProvider>;
-  if (status?.auth_enabled && (!me || me.stage !== "active")) return <div className="min-h-screen grid place-items-center text-sm text-muted">Redirecting to sign in…</div>;
+  if (status?.auth_enabled && (!me || me.stage !== "active")) return <div className="grid min-h-screen place-items-center text-sm text-muted-foreground">Redirecting to sign in…</div>;
   return (
     <ToastProvider>
       <TourProvider><Frame>{children}</Frame></TourProvider>

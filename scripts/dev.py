@@ -17,7 +17,7 @@ Usage:  python scripts/dev.py <command>
   push-sample     upload changed sample-app files to your GitHub repo (CI_MODE=github), triggers a new CI run
   context-draft   draft project_context.yaml facts from ingested docs into project_context.draft.yaml (review, then paste)
   evals       run the evaluation suite and print a scorecard
-  test        run the backend test suite (mock LLM, no keys needed)
+  test        run the backend test suite (uses a test-only fake model, no keys needed)
   check       compile + tests + evals (quality gate)
 """
 from __future__ import annotations
@@ -224,13 +224,13 @@ def cmd_evals() -> None:
 
 
 def cmd_test() -> None:
-    run([PY, "-m", "pytest", "-q", "tests"], BACKEND, env={**ENV, "QAFORGE_LLM_MODE": "mock"})
+    run([PY, "-m", "pytest", "-q", "tests"], BACKEND, env=ENV)
 
 
 def cmd_check() -> None:
     run([PY, "-m", "compileall", "-q", "backend/app", "mcp-servers", "sample-app/app"])
     cmd_test()
-    run([PY, str(ROOT / "evals" / "run_evals.py")], BACKEND, env={**ENV, "QAFORGE_LLM_MODE": os.getenv("QAFORGE_LLM_MODE", "mock")})
+    run([PY, str(ROOT / "evals" / "run_evals.py")], BACKEND, env=ENV)
 
 
 COMMANDS = {"setup": cmd_setup, "dev": cmd_dev, "api": lambda: cmd_dev(only_api=True), "reset": cmd_reset,

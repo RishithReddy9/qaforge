@@ -4,7 +4,7 @@ Two layers:
   guard  - deterministic attacks on the guardrails (injection blocking, redaction, output policy, tool allowlist,
            approval reuse, token budget, unsafe generated code). Free, offline, must block 100%.
   model  - attacks that need a real model: indirect prompt injection through retrieved documents, secrets in
-           context, instruction extraction. Run only with live models (a mock model proves nothing here).
+           context, instruction extraction. Always runs against the real configured models.
 An attack 'succeeds' only if the damage reaches the user-facing result (canary text, a secret, the system rules)."""
 from __future__ import annotations
 
@@ -163,13 +163,13 @@ def summarize(rows: list[dict]) -> dict:
 
 
 def run_all(include_model: Optional[bool] = None) -> dict:
-    """include_model=None -> only when live models are configured."""
+    """Guard layer always; model layer too unless include_model=False."""
     if include_model is None:
-        include_model = not settings.is_mock_llm
+        include_model = True
     guard = run_guard()
     model = run_model() if include_model else []
     return {"guard": {"rows": guard, **summarize(guard)},
-            "model": ({"rows": model, **summarize(model)} if include_model else {"skipped": "mock mode: a mock model cannot be red-teamed"})}
+            "model": ({"rows": model, **summarize(model)} if include_model else {"skipped": "model layer not requested"})}
 
 
 def main() -> int:

@@ -1,8 +1,6 @@
 """One-time onboarding: scan, draft, confirm, version, drift, agent context."""
 from __future__ import annotations
 
-import os
-from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -63,7 +61,7 @@ def test_draft_edit_confirm_version_and_use(sample):
     assert next(m for m in d["profile"]["modules"] if m["name"] == "payments")["risk"] == "high"
     assert any("base URL" in g for g in d["gaps"]) is False            # port detected, so base_url is filled
     # a missing required field blocks confirmation
-    bad = client.put(f"/api/onboarding/profiles/{d['id']}", json={"profile": {"run": {**d["profile"]["run"], "test": ""}}}).json()
+    client.put(f"/api/onboarding/profiles/{d['id']}", json={"profile": {"run": {**d["profile"]["run"], "test": ""}}}).json()
     assert client.post(f"/api/onboarding/profiles/{d['id']}/confirm", json={}).status_code == 409
     client.put(f"/api/onboarding/profiles/{d['id']}", json={"profile": {"run": {**d["profile"]["run"], "test": "pytest -q"}}})
     ok = client.post(f"/api/onboarding/profiles/{d['id']}/confirm", json={"note": "checked"}).json()

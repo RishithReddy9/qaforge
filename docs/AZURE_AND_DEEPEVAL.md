@@ -65,7 +65,7 @@ DeepEval telemetry is off (`DEEPEVAL_TELEMETRY_OPT_OUT=YES`); nothing is sent to
 pip install -r backend/requirements-eval.txt        # deepeval >= 4.3.7
 ```
 
-What is scored (live models only; skipped in mock mode, **required** in live mode by the quality gate):
+What is scored (real models, **required** by the quality gate):
 
 | Metric | On what | Meaning (1 = pass) |
 |---|---|---|
@@ -77,10 +77,10 @@ What is scored (live models only; skipped in mock mode, **required** in live mod
 | bug_report_quality (G-Eval) | drafted bug reports | reproducible from the report alone |
 
 Thresholds are in `evals/thresholds.yaml` (`deepeval.*`). `deepeval.error_rate_max` fails the gate when the judge
-itself keeps erroring, so an outage cannot hide as a pass. A metric that did not run in live mode is reported as MISSING
+itself keeps erroring, so an outage cannot hide as a pass. A metric that did not run is reported as MISSING
 and fails the gate.
 
-Run: `QAFORGE_LLM_MODE=live python scripts/dev.py check` (or `python evals/run_evals.py` from `backend/`).
+Run: `python scripts/dev.py check` (or `python evals/run_evals.py` from `backend/`).
 Per-case scores and reasons are stored in the `eval_results` table (`details`) and shown on the Admin evals page.
 
 Offline tests (`backend/tests/test_deepeval.py`) run real DeepEval metrics against a scripted judge. They prove the

@@ -24,7 +24,7 @@ from typing import Any, Optional
 import yaml
 
 from app.core.config import ROOT_DIR, settings
-from app.core.observability import audit, current_run_id, guardrail_event, span
+from app.core.observability import audit, guardrail_event, span
 
 log = logging.getLogger("qaforge.mcp")
 REGISTRY_FILE = Path(__file__).with_name("servers.yaml")

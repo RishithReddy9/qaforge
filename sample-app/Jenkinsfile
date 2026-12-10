@@ -1,0 +1,39 @@
+// Reference pipeline for the ShopPay UI tests. `python scripts/dev.py seed-real` creates the Jenkins job
+// "shoppay-ui-tests" with this script inline and the right paths filled in for your machine.
+pipeline {
+  agent any
+  environment {
+    SAMPLE_APP_DIR = '__SAMPLE_APP_DIR__'
+    QAFORGE_PYTHON = '__PYTHON__'
+    QAFORGE_API    = 'http://localhost:8000'
+    QAFORGE_QUARANTINE_FILE = '__QUARANTINE_FILE__'
+  }
+  stages {
+    stage('UI tests (Playwright)') {
+      steps {
+        script {
+          def cmd = "\"${env.QAFORGE_PYTHON}\" -m pytest tests -p no:cacheprovider --browser chromium --junitxml=\"${env.WORKSPACE}/junit.xml\""
+          withEnv(["QAFORGE_DOM_DIR=${env.WORKSPACE}/reports/dom"]) {
+            dir(env.SAMPLE_APP_DIR) {
+              if (isUnix()) { sh(returnStatus: true, script: cmd) } else { bat(returnStatus: true, script: cmd) }
+            }
+          }
+        }
+      }
+    }
+  }
+  post {
+    always {
+      junit allowEmptyResults: true, testResults: 'junit.xml'
+      archiveArtifacts artifacts: 'reports/**', allowEmptyArchive: true
+      script {
+        // Tell QAForge the build finished: it syncs results and triages every failure automatically.
+        def status = currentBuild.currentResult == 'SUCCESS' ? 'passed' : 'failed'
+        def body = "{\"run_id\": \"${env.JOB_NAME}#${env.BUILD_NUMBER}\", \"status\": \"${status}\"}"
+        writeFile file: 'qaforge.json', text: body
+        def hook = "curl -s -X POST -H \"Content-Type: application/json\" --data @qaforge.json ${env.QAFORGE_API}/api/webhooks/ci"
+        try { if (isUnix()) { sh hook } else { bat hook } } catch (err) { echo "QAForge webhook failed: ${err}" }
+      }
+    }
+  }
+}

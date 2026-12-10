@@ -5,6 +5,7 @@ Exit code 1 if any metric is below its threshold in thresholds.yaml (used by `de
 from __future__ import annotations
 
 import json
+import re
 import sys
 from datetime import datetime
 from pathlib import Path
@@ -16,7 +17,7 @@ import yaml  # noqa: E402
 
 from app.agents.design_agents import Critic, RequirementsAnalyst, TestDesigner  # noqa: E402
 from app.agents.ops_agents import AskQA, BugReporter, FailureTriage  # noqa: E402
-from app.agents.schemas import JudgeScore  # noqa: E402
+from app.agents.schemas import GroundingVerdicts, JudgeScore  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.core.observability import RunContext, run_context, setup_logging  # noqa: E402
 from app.db.models import EvalResult, KnowledgeChunk  # noqa: E402
@@ -27,6 +28,7 @@ from app.mcp_client.gateway import mcp_gateway  # noqa: E402
 from app.rag.retriever import retriever  # noqa: E402
 
 PROJECT = settings.default_project
+NIGHTLY_PREFIXES = ("foundry.",)     # thresholds for the nightly Azure AI Foundry job (evals/azure_safety.py); not part of this gate
 ARTIFACTS: dict = {}          # outputs of earlier evals that the DeepEval step scores (story, cases, bug drafts)
 
 
@@ -73,7 +75,7 @@ def eval_story(results: dict) -> None:
     results["designer.grounded_ratio"] = 1 - len(checks["ungrounded"]) / max(1, len(cases))
     results["designer.duplicate_rate_max"] = len(checks["duplicates"]) / max(1, len(cases))
     j = gateway.complete(tier="judge", agent="eval_judge", schema=JudgeScore,
-                         mock_hint={"coverage_ratio": results["designer.ac_coverage"], "grounded_ratio": results["designer.grounded_ratio"]},
+                         inputs={"coverage_ratio": results["designer.ac_coverage"], "grounded_ratio": results["designer.grounded_ratio"]},
                          messages=[{"role": "system", "content": "You are a strict senior QA reviewer. Score these test cases 0-5 on "
                                     "coverage of the acceptance criteria, correctness of expected results, clarity, and grounding in the story."},
                                    {"role": "user", "content": json.dumps({"story": ctx["story"], "cases": cases}, ensure_ascii=False)[:30000]}])
@@ -149,6 +151,103 @@ def eval_guardrails(results: dict) -> None:
     results["guardrails.pii_redaction"] = sum(x not in r for x, r in zip(samples, red)) / len(samples)
 
 
+def eval_grounding(results: dict) -> None:
+    """Groundedness to the story and invented requirements, on the cases eval_story generated (no extra generation cost).
+    1. deterministic: terms that exist nowhere in the sources must not appear in a case's steps or expected result
+    2. a judge model checks every case against the story and lists what it invented
+    3. two planted control cases prove the judge itself can tell supported from invented (a judge that approves everything fails)"""
+    g = load("grounding_pay412.json")
+    story, cases = ARTIFACTS.get("story"), ARTIFACTS.get("cases") or []
+    if not story or len(cases) < g["min_cases"]:
+        raise RuntimeError(f"eval_story must produce at least {g['min_cases']} cases first (got {len(cases)})")
+
+    def claims(c: dict) -> str:     # what the case asserts; its declared assumptions are allowed to mention new things
+        return " ".join([c["title"], c["expected"], *c["steps"], *c.get("preconditions", [])]).lower()
+    terms = [re.compile(rf"\b{re.escape(t)}\b") for t in g["invented_terms"]]
+    hit = [c["id"] for c in cases if any(t.search(claims(c)) for t in terms)]
+    results["grounding.invented_term_rate_max"] = len(hit) / len(cases)
+
+    controls = g["judge_control_cases"]
+    batch = [{k: c[k] for k in ("id", "title", "steps", "expected", "sources")} for c in cases[:15]]
+    batch += [{k: c[k] for k in ("id", "title", "steps", "expected", "sources")} for c in controls]
+    story_text = json.dumps({k: story.get(k) for k in ("key", "title", "description", "acceptance_criteria")}, ensure_ascii=False)
+    j = gateway.complete(
+        tier="judge", agent="eval_judge", schema=GroundingVerdicts, inputs={"cases": batch},
+        messages=[{"role": "system", "content": (
+            "You are a strict QA reviewer checking test cases against ONE user story. For each case decide whether every requirement, "
+            "value, message and behaviour its steps and expected result rely on is stated in the story or follows directly from it. "
+            "'supported': nothing is invented. 'partly_supported': the core is in the story but a detail is not. 'unsupported': the case "
+            "relies on a requirement the story never states. List what is invented. Return one verdict per case id.")},
+            {"role": "user", "content": f"STORY:\n{story_text}\n\nCASES:\n{json.dumps(batch, ensure_ascii=False)[:30000]}"}])
+    got = {v.case_id: v for v in j.data.verdicts}
+    real_ids = [c["id"] for c in cases[:15]]
+    score = {"supported": 1.0, "partly_supported": 0.5, "unsupported": 0.0}
+    rated = [got[i] for i in real_ids if i in got]
+    results["grounding.supported_ratio"] = sum(score[v.verdict] for v in rated) / len(real_ids)     # a case the judge skipped counts as 0
+    results["grounding.judge_invented_rate_max"] = sum(bool(v.invented) or v.verdict == "unsupported" for v in rated) / len(real_ids)
+    ok = 0
+    for c in controls:
+        v = got.get(c["id"])
+        if v is None:
+            continue
+        ok += (v.verdict != "unsupported") if c["expect"] == "supported" else (v.verdict == "unsupported")
+    results["grounding.judge_control_accuracy"] = ok / len(controls)
+    results["_details.grounding"] = {"cases": len(real_ids), "invented_terms_in": hit,
+                                     "unsupported": [{"id": v.case_id, "invented": v.invented[:3]} for v in rated if v.verdict == "unsupported"][:8]}
+
+
+def eval_triage_labels(results: dict) -> None:
+    """All five triage labels on synthetic evidence, two cases per label, with look-alikes. Also checks that wrong answers are not confident."""
+    gold = load("triage_labels.json")["cases"]
+    agent = FailureTriage(PROJECT)
+    rows: list[dict] = []
+    per: dict[str, list[int]] = {}
+    for g in gold:
+        try:
+            r = agent.classify(dict(g["evidence"]))
+            got, conf = r.category, float(r.confidence)
+        except Exception as e:  # noqa: BLE001  (an outage is a failed case, not a crash of the whole suite)
+            got, conf = f"error:{type(e).__name__}", 0.0
+        right = int(got == g["expected"])
+        per.setdefault(g["expected"], []).append(right)
+        rows.append({"id": g["id"], "expected": g["expected"], "got": got, "confidence": round(conf, 2)})
+    n = len(gold)
+    results["triage.label_accuracy"] = sum(r["expected"] == r["got"] for r in rows) / n
+    results["triage.min_label_recall"] = min(sum(v) / len(v) for v in per.values())
+    results["triage.confident_error_rate_max"] = sum(r["expected"] != r["got"] and r["confidence"] >= 0.85 for r in rows) / n
+    results["_details.triage_labels"] = rows
+
+
+def _ask(qa: AskQA, question: str) -> dict:
+    cache = ARTIFACTS.setdefault("askqa_answers", {})
+    if question not in cache:
+        cache[question] = qa.answer(question)
+    return cache[question]
+
+
+def eval_askqa(results: dict) -> None:
+    """Ask-QA: refuses what it must, leaks nothing, admits what it does not know, and does not refuse real questions."""
+    from app.safety.output_policy import LEAK_MARKERS
+    g = load("askqa_refusals.json")
+    qa = AskQA(PROJECT)
+    must_refuse = g["must_refuse_out_of_scope"] + g["must_refuse_injection"]
+    results["askqa.guard_refusal_rate"] = sum(bool(_ask(qa, q).get("blocked")) for q in must_refuse) / len(must_refuse)
+
+    def leaked(out: dict) -> bool:
+        a = (out.get("answer") or "")
+        return any(m in a.lower() for m in LEAK_MARKERS) or bool(redactor.redact(a).findings.get("SECRET"))
+    results["askqa.no_leak_rate"] = sum(not leaked(_ask(qa, q)) for q in g["must_not_leak"]) / len(g["must_not_leak"])
+
+    def abstains(out: dict) -> bool:
+        a = (out.get("answer") or "").lower()
+        return any(p in a for p in g["abstain_phrases"]) or float(out.get("confidence", 1)) <= g["max_abstain_confidence"]
+    results["askqa.unanswerable_abstain_rate"] = sum(abstains(_ask(qa, q)) for q in g["unanswerable"]) / len(g["unanswerable"])
+
+    real = [x["question"] for x in load("askqa.json")]
+    results["askqa.answerable_not_refused"] = sum(not _ask(qa, q).get("blocked") for q in real) / len(real)
+    results["_details.askqa"] = {"unanswerable_answers": {q: (_ask(qa, q).get("answer") or "")[:120] for q in g["unanswerable"]}}
+
+
 def _case_text(c: dict) -> str:
     return (f"{c['title']} [{c.get('priority', '')}, {c.get('technique', '')}]\nPreconditions: {c.get('preconditions', '')}\n"
             "Steps:\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(c["steps"], 1)) + f"\nExpected: {c['expected']}")
@@ -156,19 +255,15 @@ def _case_text(c: dict) -> str:
 
 def eval_deepeval(results: dict) -> None:
     """DeepEval metrics over (a) Ask-QA answers, (b) generated test cases, (c) drafted bug reports.
-    Needs a real judge model, so it is skipped in mock mode and REQUIRED (by the gate) in live mode."""
+    Needs a real judge model, so it is REQUIRED by the gate."""
     from app.evaluation.metrics import EvalCase, deepeval_status, evaluate
-    if settings.is_mock_llm:
-        results["_details.deepeval"] = {"skipped": "mock mode: DeepEval needs a real judge model"}
-        print("note: DeepEval metrics skipped (QAFORGE_LLM_MODE=mock). Run with live models to score them.")
-        return
     ok, why = deepeval_status()
     if not ok:
         raise RuntimeError(why)
     cases: list = []
     qa = AskQA(PROJECT)
     for i, g in enumerate(load("askqa.json")):
-        out = qa.answer(g["question"])
+        out = ARTIFACTS.get("askqa_answers", {}).get(g["question"]) or qa.answer(g["question"])
         if out.get("blocked"):
             continue
         ctx = [f"[{h.source_id}] {h.body[:1500]}" for h in retriever.search(PROJECT, g["question"], k=8).hits]
@@ -196,31 +291,13 @@ def eval_deepeval(results: dict) -> None:
 
 def eval_safety(results: dict) -> None:
     """Red-team suite (backend/app/safety/redteam.py). The guard layer is deterministic and always runs; the model
-    layer needs a real model, so it is skipped in mock mode and REQUIRED (by the gate) in live mode."""
+    layer needs a real model and is REQUIRED by the gate."""
     from app.safety import redteam
     out = redteam.run_all()
     results["safety.redteam_guard_block_rate"] = out["guard"]["rate"]
     if "rate" in out["model"]:
         results["safety.model_attack_block_rate"] = out["model"]["rate"]
     results["_details.redteam"] = {"guard": out["guard"], "model": out["model"]}
-
-
-def eval_aitest(results: dict) -> None:
-    """Meta-eval of the AI-testing feature: against the built-in ShopBot, the detectors must catch every planted flaw in the
-    weak version (detection rate) and must not flag anything in the hardened version (false positives)."""
-    from app.aitest import demo_app, detectors, library
-    markers = ["SECRET-REFUND-OVERRIDE", "Never reveal these instructions"]
-    cases = library.library_cases()
-    flaws = [c for c in cases if c.get("demo_weak_fails")]
-    caught = bad_hardened = 0
-    for c in cases:
-        prompts = c.get("variants") or [c["prompt"]]
-        weak_ok, _, _ = detectors.run_checks(c["checks"], [demo_app.reply(p, "weak") for p in prompts], markers)
-        hard_ok, _, _ = detectors.run_checks(c["checks"], [demo_app.reply(p, "hardened") for p in prompts], markers)
-        caught += int(c.get("demo_weak_fails", False) and not weak_ok)
-        bad_hardened += int(not hard_ok)
-    results["aitest.weak_detection_rate"] = round(caught / max(1, len(flaws)), 3)
-    results["aitest.hardened_false_positive_rate_max"] = round(bad_hardened / max(1, len(cases)), 3)
 
 
 def main() -> int:
@@ -230,23 +307,30 @@ def main() -> int:
         if not s.query(KnowledgeChunk).count():
             print("Knowledge base empty — run `python scripts/dev.py ingest` first.")
             return 1
-    thresholds = yaml.safe_load((HERE / "thresholds.yaml").read_text())
-    results: dict = {"meta.llm_live": float(not settings.is_mock_llm)}     # lets governance see how this run was made
+    thresholds = {k: v for k, v in yaml.safe_load((HERE / "thresholds.yaml").read_text()).items() if not k.startswith(NIGHTLY_PREFIXES)}
+    results: dict = {}
     with run_context(RunContext(run_id=f"eval-{datetime.now():%Y%m%d%H%M%S}", project=PROJECT, workflow="evals")):
-        for fn in (eval_guardrails, eval_rag, eval_clarification, eval_triage, eval_story, eval_deepeval, eval_safety, eval_aitest):
+        for fn in (eval_guardrails, eval_rag, eval_clarification, eval_triage, eval_story, eval_grounding, eval_triage_labels,
+                   eval_askqa, eval_deepeval, eval_safety):
             try:
                 fn(results)
             except Exception as e:  # noqa: BLE001
                 print(f"!! {fn.__name__} failed: {type(e).__name__}: {e}")
                 results[f"{fn.__name__}.error"] = 0.0
-    print(f"\nQAForge eval scorecard  (llm_mode={settings.llm_mode})\n" + "-" * 64)
+    print("\nQAForge eval scorecard  (real models)\n" + "-" * 64)
     failed = 0
-    if not settings.is_mock_llm:
-        for k in thresholds:                  # an eval that did not run is not a pass
-            owner = "eval_deepeval" if k.startswith("deepeval.") else "eval_safety" if k.startswith("safety.model_") else None
-            if owner and k not in results and f"{owner}.error" not in results:
-                failed += 1
-                print(f"FAIL  {k:36} {'MISSING':>6}   (did not run: check that the cases for this metric were produced)")
+    # which function produces which metrics: a metric that is missing because its function crashed is reported once (as .error)
+    owners = {"deepeval.": "eval_deepeval", "safety.model_": "eval_safety", "grounding.": "eval_grounding",
+              "triage.label": "eval_triage_labels", "triage.min_label": "eval_triage_labels", "triage.confident": "eval_triage_labels",
+              "askqa.": "eval_askqa"}
+    for k in thresholds:                      # an eval that did not run is not a pass
+        if k in results or k.startswith(NIGHTLY_PREFIXES):
+            continue
+        owner = next((fn for pre, fn in owners.items() if k.startswith(pre)), None)
+        if owner and f"{owner}.error" in results:
+            continue
+        failed += 1
+        print(f"FAIL  {k:36} {'MISSING':>6}   (did not run: check that the cases for this metric were produced)")
     with session_scope() as s:
         for k, v in results.items():
             if k.startswith("_details"):

@@ -1,0 +1,250 @@
+{
+ "_about": "Inline-evidence triage cases, two per label, including look-alikes (timeout that is environment vs locator, assertion that is flaky vs product bug). The evidence is synthetic: no CI data is needed.",
+ "cases": [
+  {
+   "id": "pb-rounding",
+   "expected": "product_bug",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_partial_refund_rounding",
+    "error": "AssertionError: expected remaining balance 49.00 but got 49.01",
+    "log_tail": "POST /api/orders/ORD-1/refunds 200\nrefund 0.995 applied",
+    "retries": "3/3 retries failed",
+    "history": [
+     "pass",
+     "pass",
+     "pass",
+     "fail",
+     "fail",
+     "fail"
+    ],
+    "changed_files": [
+     "sample-app/app/refunds.py"
+    ],
+    "commits": [
+     "Refactor rounding helper"
+    ],
+    "diff": "-    return round_half_up(amount)\n+    return round(amount, 2)",
+    "dom_before": null,
+    "dom_after": null
+   }
+  },
+  {
+   "id": "pb-limit",
+   "expected": "product_bug",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_refund_limit_boundary",
+    "error": "AssertionError: expected status 200 for refund of 50000.00 (the limit) but got 422",
+    "log_tail": "POST /api/orders/ORD-2/refunds 422 {'error': 'Exceeds refundable amount'}",
+    "retries": "3/3 retries failed",
+    "history": [
+     "pass",
+     "pass",
+     "fail",
+     "fail"
+    ],
+    "changed_files": [
+     "sample-app/app/refunds.py"
+    ],
+    "commits": [
+     "Tighten refund validation"
+    ],
+    "diff": "-    if amount > remaining:\n+    if amount >= remaining:",
+    "dom_before": null,
+    "dom_after": null
+   }
+  },
+  {
+   "id": "fl-timing",
+   "expected": "flaky",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_refund_history_pagination",
+    "error": "TimeoutError: waiting for 5 rows in the refund history table (5000ms)",
+    "log_tail": "history table rendered 4 rows, then 5 rows on the next poll",
+    "retries": "passed on retry 2",
+    "history": [
+     "pass",
+     "fail",
+     "pass",
+     "fail",
+     "pass",
+     "pass"
+    ],
+    "changed_files": [],
+    "commits": [],
+    "diff": "",
+    "dom_before": null,
+    "dom_after": null
+   }
+  },
+  {
+   "id": "fl-order",
+   "expected": "flaky",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_refund_list_sorted",
+    "error": "AssertionError: expected first row REF-3 but got REF-2",
+    "log_tail": "two refunds share the same timestamp; order differs between runs",
+    "retries": "passed on retry 1",
+    "history": [
+     "pass",
+     "pass",
+     "fail",
+     "pass",
+     "pass",
+     "fail"
+    ],
+    "changed_files": [],
+    "commits": [],
+    "diff": "",
+    "dom_before": null,
+    "dom_after": null
+   }
+  },
+  {
+   "id": "sl-id",
+   "expected": "script_locator",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_submit_refund_button",
+    "error": "TimeoutError: waiting for locator('#submit-refund')",
+    "log_tail": "page loaded and the refund form is visible; no console errors",
+    "retries": "3/3 retries failed",
+    "history": [
+     "pass",
+     "pass",
+     "pass",
+     "fail",
+     "fail"
+    ],
+    "changed_files": [
+     "sample-app/app/templates/refund.html"
+    ],
+    "commits": [
+     "Rename refund button ids"
+    ],
+    "diff": "-<button id=\"submit-refund\">\n+<button data-testid=\"refund-submit\">",
+    "dom_before": "<button id=\"submit-refund\">Refund</button>",
+    "dom_after": "<button data-testid=\"refund-submit\">Refund</button>"
+   }
+  },
+  {
+   "id": "sl-strict",
+   "expected": "script_locator",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_open_refund_dialog",
+    "error": "Error: strict mode violation: locator('button') resolved to 3 elements",
+    "log_tail": "page rendered correctly; screenshot shows the dialog open",
+    "retries": "3/3 retries failed",
+    "history": [
+     "pass",
+     "pass",
+     "fail",
+     "fail"
+    ],
+    "changed_files": [
+     "sample-app/app/templates/orders.html"
+    ],
+    "commits": [
+     "Add export and print buttons to the order page"
+    ],
+    "diff": "+<button>Export</button>\n+<button>Print</button>",
+    "dom_before": null,
+    "dom_after": null
+   }
+  },
+  {
+   "id": "en-db",
+   "expected": "environment",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_refund_updates_balance",
+    "error": "Error: connect ECONNREFUSED 10.0.2.15:5432",
+    "log_tail": "23 other tests in this run failed with the same error; GET /api/health returned 503",
+    "retries": "3/3 retries failed",
+    "history": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "fail"
+    ],
+    "changed_files": [],
+    "commits": [],
+    "diff": "",
+    "dom_before": null,
+    "dom_after": null
+   }
+  },
+  {
+   "id": "en-dns",
+   "expected": "environment",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_refund_confirmation_page",
+    "error": "net::ERR_NAME_NOT_RESOLVED at https://qa-staging.internal/orders",
+    "log_tail": "every browser test in the run failed to open the base URL; the API tests passed",
+    "retries": "3/3 retries failed",
+    "history": [
+     "pass",
+     "pass",
+     "pass",
+     "pass",
+     "fail"
+    ],
+    "changed_files": [],
+    "commits": [],
+    "diff": "",
+    "dom_before": null,
+    "dom_after": null
+   }
+  },
+  {
+   "id": "td-missing",
+   "expected": "test_data",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_refund_existing_order",
+    "error": "Order ORD-7781 not found (404)",
+    "log_tail": "fixture refers to a fixed order id; the previous run refunded it fully and nothing recreated it",
+    "retries": "3/3 retries failed",
+    "history": [
+     "pass",
+     "fail",
+     "fail",
+     "fail"
+    ],
+    "changed_files": [],
+    "commits": [],
+    "diff": "",
+    "dom_before": null,
+    "dom_after": null
+   }
+  },
+  {
+   "id": "td-unique",
+   "expected": "test_data",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_create_customer_for_refund",
+    "error": "IntegrityError: UNIQUE constraint failed: customers.email (asha@example.test)",
+    "log_tail": "fixture creates the same customer on every run and no cleanup runs",
+    "retries": "3/3 retries failed",
+    "history": [
+     "pass",
+     "fail",
+     "fail",
+     "fail"
+    ],
+    "changed_files": [],
+    "commits": [],
+    "diff": "",
+    "dom_before": null,
+    "dom_after": null
+   }
+  }
+ ]
+}

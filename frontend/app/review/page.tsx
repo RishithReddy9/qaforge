@@ -1,10 +1,14 @@
 "use client";
+import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { fmtDate } from "../lib/api";
 import { usePoll } from "../lib/usePoll";
-import { Badge, Card, Empty, ErrorNote, PageHeader, SkeletonRows, Status, Table } from "../components/ui";
+import { Badge } from "@/components/ui/badge";
+import { Card, CardContent } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Empty, ErrorNote, PageHeader, SkeletonRows, Stat, Status, Verdict } from "../components/qf";
 
 const GATE_HELP: Record<string, string> = {
   clarify: "Answer the PO questions",
@@ -38,28 +42,38 @@ export default function ReviewQueue() {
     <div>
       <PageHeader title="Review queue" kicker="Human-in-the-loop">
         {["pending", "for me", "all"].map((s) => (
-          <button key={s} onClick={() => setStatus(s)} className={`px-3 py-1.5 rounded-lg text-sm ${status === s ? "bg-navy text-white" : "bg-white border border-line"}`}>{s}</button>
+          <Button key={s} variant={status === s ? "default" : "outline"} aria-pressed={status === s} onClick={() => setStatus(s)}>{s}</Button>
         ))}
       </PageHeader>
       <ErrorNote error={error} />
-      <Card tour="review-list">
+      {data && (() => {
+        const waiting = data.filter((a) => a.status === "pending");
+        const mine = waiting.filter((a) => a.can_decide !== false).length;
+        return (
+          <Verdict tone={waiting.length ? "warn" : "ok"} word={waiting.length ? `${waiting.length} waiting` : "All clear"}
+            aside={waiting.length > 0 && <Stat label="You can decide" value={mine} tone={mine ? "amber" : "navy"} hint="the rest need a lead or admin" />}>
+            {waiting.length ? "Agents are paused here. Nothing is published, filed or changed until a person decides." : "Agents pause here before anything is published, filed or changed. Nothing is waiting."}
+          </Verdict>
+        );
+      })()}
+      <Card data-tour="review-list"><CardContent>
         {!data && !error ? <SkeletonRows rows={4} /> : !data?.length ? <Empty>Nothing waiting. Agents pause here before anything is published, filed or changed.</Empty> : (
-          <Table head={["Gate", "What", "Workflow", "Subject", "Status", "Created", ""]}>
+          <Table><TableHeader><TableRow><TableHead>Gate</TableHead><TableHead>What</TableHead><TableHead>Workflow</TableHead><TableHead>Subject</TableHead><TableHead>Status</TableHead><TableHead>Created</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
             {data.map((a) => (
-              <tr key={a.id} className={data.indexOf(a) === cur ? "bg-indigo-soft/60" : ""} onMouseEnter={() => setCur(data.indexOf(a))}>
-                <td className="py-2.5 pr-3"><Badge tone="amber">{a.gate}</Badge></td>
-                <td className="pr-3"><div className="text-navy">{a.title}</div><div className="text-xs text-muted">{GATE_HELP[a.gate]}</div>{a.request && a.status === "pending" && <div className="mt-1"><Badge tone="indigo">{a.request.by} asked a lead{a.request.note ? `: ${a.request.note}` : ""}</Badge></div>}{a.status === "pending" && a.can_decide === false && !a.request && <div className="mt-1 text-xs text-amber">Needs a lead or admin</div>}</td>
-                <td className="pr-3 text-xs">{a.workflow}</td>
-                <td className="pr-3 text-xs">{a.subject}</td>
-                <td className="pr-3"><Status s={a.status} /></td>
-                <td className="pr-3 text-xs text-muted">{fmtDate(a.created_at)}</td>
-                <td><Link className="text-indigo text-sm font-medium" href={`/runs/${a.run_id}`}>{a.status === "pending" ? (a.can_decide === false ? "Open →" : "Review →") : "Open →"}</Link></td>
-              </tr>
+              <TableRow key={a.id} className={data.indexOf(a) === cur ? "bg-primary-soft/60" : ""} onMouseEnter={() => setCur(data.indexOf(a))}>
+                <TableCell className="py-2.5 pr-3"><Badge variant="amber">{a.gate}</Badge></TableCell>
+                <TableCell className="pr-3"><div className="text-heading">{a.title}</div><div className="text-xs text-muted-foreground">{GATE_HELP[a.gate]}</div>{a.request && a.status === "pending" && <div className="mt-1"><Badge variant="indigo">{a.request.by} asked a lead{a.request.note ? `: ${a.request.note}` : ""}</Badge></div>}{a.status === "pending" && a.can_decide === false && !a.request && <div className="mt-1 text-xs text-amber">Needs a lead or admin</div>}</TableCell>
+                <TableCell className="pr-3 text-xs">{a.workflow}</TableCell>
+                <TableCell className="pr-3 text-xs">{a.subject}</TableCell>
+                <TableCell className="pr-3"><Status s={a.status} /></TableCell>
+                <TableCell className="pr-3 text-xs text-muted-foreground">{fmtDate(a.created_at)}</TableCell>
+                <TableCell><Link className="text-primary text-sm font-medium" href={`/runs/${a.run_id}`}>{a.status === "pending" ? (a.can_decide === false ? "Open →" : "Review →") : "Open →"}</Link></TableCell>
+              </TableRow>
             ))}
-          </Table>
+          </TableBody></Table>
         )}
-      </Card>
-      <p className="text-xs text-muted mt-3 hidden sm:block">Keyboard: <kbd className="border border-line rounded px-1">J</kbd> / <kbd className="border border-line rounded px-1">K</kbd> move, <kbd className="border border-line rounded px-1">Enter</kbd> or <kbd className="border border-line rounded px-1">A</kbd> open to approve, <kbd className="border border-line rounded px-1">R</kbd> open to reject. You always see the evidence first.</p>
+      </CardContent></Card>
+      <p className="text-xs text-muted-foreground mt-3 hidden sm:block">Keyboard: <kbd className="border border-border rounded px-1">J</kbd> / <kbd className="border border-border rounded px-1">K</kbd> move, <kbd className="border border-border rounded px-1">Enter</kbd> or <kbd className="border border-border rounded px-1">A</kbd> open to approve, <kbd className="border border-border rounded px-1">R</kbd> open to reject. You always see the evidence first.</p>
     </div>
   );
 }

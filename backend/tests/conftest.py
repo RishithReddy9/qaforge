@@ -1,4 +1,4 @@
-"""Tests run fully offline: mock LLM, temporary data dir, real MCP servers and SQLite."""
+"""Tests run fully offline: a test-only fake model (tests/support/fake_llm.py), temporary data dir, real MCP servers and SQLite."""
 import os
 import sys
 import tempfile
@@ -6,7 +6,6 @@ from pathlib import Path
 
 _tmp = tempfile.mkdtemp(prefix="qaforge-test-")
 os.environ["QAFORGE_DATA_DIR"] = _tmp
-os.environ["QAFORGE_LLM_MODE"] = "mock"
 os.environ["LLM_CACHE_ENABLED"] = "false"
 os.environ["QAFORGE_SKIP_DOTENV"] = "1"          # never read the developer's real .env in tests
 os.environ["QAFORGE_AUTH"] = "off"                # most tests use the self-asserted name; test_auth.py switches sign-in on for itself
@@ -14,11 +13,15 @@ os.environ["PYTHONUTF8"] = "1"                   # child processes print arrows/
 # Variables that point at real systems must not leak in from the shell either.
 for _k in list(os.environ):
     if _k.startswith(("ATLASSIAN_", "TESTRAIL_", "JENKINS_", "GITHUB_", "AZURE_", "LANGFUSE_", "CONTENT_SAFETY_",
-                      "GENAILAB_", "GROQ_", "GEMINI_", "CI_", "JIRA_", "CONFLUENCE_")):
+                      "GUARDRAIL_", "GENAILAB_", "GROQ_", "GEMINI_", "CI_", "JIRA_", "CONFLUENCE_")):
         del os.environ[_k]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest  # noqa: E402
+
+from tests.support import fake_llm  # noqa: E402
+
+fake_llm.install()                                # the application itself has no mock mode; tests swap the provider
 
 
 @pytest.fixture(scope="session", autouse=True)

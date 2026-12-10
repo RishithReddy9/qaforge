@@ -10,6 +10,7 @@ from typing import Iterable, Optional, Type, TypeVar
 from pydantic import BaseModel, ValidationError
 
 from app.core.observability import guardrail_event
+from app.safety import azure_guardrails
 
 T = TypeVar("T", bound=BaseModel)
 
@@ -84,6 +85,9 @@ def check_generated_python(code: str, filename: str = "<generated>") -> dict:
     for f in _FORBIDDEN_CALLS:
         if f in code:
             issues.append(f"Forbidden call: {f}")
+    pm = azure_guardrails.protected_material(code, filename)         # GUARDRAIL_PROVIDER=azure|both
+    if pm and pm.detected:
+        issues.append("Protected material: matches public code" + (f" ({', '.join(pm.citations[:2])})" if pm.citations else ""))
     is_test_file = filename.rsplit("/", 1)[-1].startswith("test_")
     if is_test_file and "page." in code and "expect(" not in code and "assert" not in code:
         issues.append("No assertions found")

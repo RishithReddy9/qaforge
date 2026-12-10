@@ -1,7 +1,14 @@
 "use client";
+import { Input } from "@/components/ui/input";
+import { Textarea } from "@/components/ui/textarea";
+import { NativeSelect } from "@/components/ui/native-select";
 import { useEffect, useState } from "react";
 import { fmtDate, get, send } from "../lib/api";
-import { Badge, Btn, Card, Empty, ErrorNote, PageHeader, Table } from "../components/ui";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Empty, ErrorNote, PageHeader } from "../components/qf";
 
 export default function Onboarding() {
   const [apps, setApps] = useState<any[]>([]);
@@ -30,8 +37,8 @@ export default function Onboarding() {
 
   const Field = ({ label, path, mono = false }: { label: string; path: string[]; mono?: boolean }) => {
     const v = path.reduce((o: any, k) => o?.[k], p) ?? "";
-    return (<label className="block text-xs text-muted">{label}
-      <input disabled={!editable} className={`mt-0.5 w-full border border-line rounded px-2 py-1.5 text-sm text-navy disabled:bg-canvas ${mono ? "font-mono" : ""}`} value={v} onChange={(e) => set(path, e.target.value)} /></label>);
+    return (<label className="block text-xs text-muted-foreground">{label}
+      <Input disabled={!editable} className={`mt-0.5 w-full border border-border rounded px-2 py-1.5 text-sm text-heading disabled:bg-muted ${mono ? "font-mono" : ""}`} value={v} onChange={(e) => set(path, e.target.value)} /></label>);
   };
 
   return (
@@ -40,42 +47,42 @@ export default function Onboarding() {
       <ErrorNote error={err} />
       <div className="grid grid-cols-3 gap-5">
         <div className="space-y-5">
-          <Card title="Applications">
+          <Card><CardHeader><CardTitle>Applications</CardTitle></CardHeader><CardContent>
             {!apps.length ? <Empty>No application onboarded yet.</Empty> : (
               <div className="space-y-1">{apps.map((a) => (
-                <div key={a.app_key} className="border border-line rounded-lg px-3 py-2 text-sm">
+                <div key={a.app_key} className="border border-border rounded-lg px-3 py-2 text-sm">
                   <div className="flex items-center gap-2"><span className="font-medium flex-1">{a.app_key}</span>
-                    <Badge tone={a.state === "confirmed" ? "teal" : "amber"}>{a.state === "confirmed" ? `confirmed v${a.active_version}` : "draft"}</Badge></div>
-                  <div className="text-[11px] text-muted">{a.confirmed_by ? `confirmed by ${a.confirmed_by} · ${fmtDate(a.confirmed_at)}` : "not confirmed yet"}</div>
+                    <Badge variant={a.state === "confirmed" ? "teal" : "amber"}>{a.state === "confirmed" ? `confirmed v${a.active_version}` : "draft"}</Badge></div>
+                  <div className="text-[11px] text-muted-foreground">{a.confirmed_by ? `confirmed by ${a.confirmed_by} · ${fmtDate(a.confirmed_at)}` : "not confirmed yet"}</div>
                   <div className="flex gap-1.5 mt-1.5">
-                    {a.draft_id && <Btn small kind="secondary" onClick={() => open(a.draft_id)}>Open draft v{a.draft_version}</Btn>}
-                    {a.active_id && <Btn small kind="ghost" onClick={() => open(a.active_id)}>View confirmed</Btn>}
-                    {a.active_id && !a.draft_id && <Btn small kind="ghost" onClick={() => act(async () => { const d = await send(`/api/onboarding/apps/${a.app_key}/revise`); await load(); setCur(d); })}>Revise</Btn>}
-                    {a.active_id && <Btn small kind="ghost" onClick={() => act(async () => setDrift(await get(`/api/onboarding/apps/${a.app_key}/drift`)))}>Check drift</Btn>}
+                    {a.draft_id && <Button size="sm" variant="outline" onClick={() => open(a.draft_id)}>Open draft v{a.draft_version}</Button>}
+                    {a.active_id && <Button size="sm" variant="ghost" onClick={() => open(a.active_id)}>View confirmed</Button>}
+                    {a.active_id && !a.draft_id && <Button size="sm" variant="ghost" onClick={() => act(async () => { const d = await send(`/api/onboarding/apps/${a.app_key}/revise`); await load(); setCur(d); })}>Revise</Button>}
+                    {a.active_id && <Button size="sm" variant="ghost" onClick={() => act(async () => setDrift(await get(`/api/onboarding/apps/${a.app_key}/drift`)))}>Check drift</Button>}
                   </div>
                 </div>))}
               </div>
             )}
-            {drift && (<div className="mt-3 text-sm"><Badge tone={drift.drifted ? "amber" : "teal"}>{drift.drifted ? "code has changed since onboarding" : "no drift"}</Badge>
-              <ul className="mt-1 text-xs text-muted list-disc pl-4">{drift.changes.map((c: string) => <li key={c}>{c}</li>)}</ul></div>)}
-          </Card>
-          <Card title="Onboard a new application">
+            {drift && (<div className="mt-3 text-sm"><Badge variant={drift.drifted ? "amber" : "teal"}>{drift.drifted ? "code has changed since onboarding" : "no drift"}</Badge>
+              <ul className="mt-1 text-xs text-muted-foreground list-disc pl-4">{drift.changes.map((c: string) => <li key={c}>{c}</li>)}</ul></div>)}
+          </CardContent></Card>
+          <Card><CardHeader><CardTitle>Onboard a new application</CardTitle></CardHeader><CardContent>
             <div className="space-y-2 text-sm">
-              <input className="w-full border border-line rounded px-2 py-1.5" placeholder="Short key, e.g. PAY" value={form.app_key} onChange={(e) => setForm({ ...form, app_key: e.target.value })} />
-              <input className="w-full border border-line rounded px-2 py-1.5" placeholder="Name (optional)" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
-              <input className="w-full border border-line rounded px-2 py-1.5 font-mono text-xs" placeholder="Folder with the source code" value={form.path} onChange={(e) => setForm({ ...form, path: e.target.value })} />
-              <input className="w-full border border-line rounded px-2 py-1.5" placeholder="Base URL of the running app (optional)" value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} />
-              <Btn disabled={busy || !form.app_key || !form.path} onClick={() => act(async () => { const d = await send("/api/onboarding/apps/draft", form); await load(); setCur(d); })}>Scan and draft profile</Btn>
-              <div className="text-[11px] text-muted">QAForge reads file names, manifests and route declarations only. It never reads .env files, keys or certificates. Allowed folders: {roots.join(", ") || "…"}</div>
+              <Input className="w-full border border-border rounded px-2 py-1.5" placeholder="Short key, e.g. PAY" value={form.app_key} onChange={(e) => setForm({ ...form, app_key: e.target.value })} />
+              <Input className="w-full border border-border rounded px-2 py-1.5" placeholder="Name (optional)" value={form.name} onChange={(e) => setForm({ ...form, name: e.target.value })} />
+              <Input className="w-full border border-border rounded px-2 py-1.5 font-mono text-xs" placeholder="Folder with the source code" value={form.path} onChange={(e) => setForm({ ...form, path: e.target.value })} />
+              <Input className="w-full border border-border rounded px-2 py-1.5" placeholder="Base URL of the running app (optional)" value={form.base_url} onChange={(e) => setForm({ ...form, base_url: e.target.value })} />
+              <Button disabled={busy || !form.app_key || !form.path} onClick={() => act(async () => { const d = await send("/api/onboarding/apps/draft", form); await load(); setCur(d); })}>Scan and draft profile</Button>
+              <div className="text-[11px] text-muted-foreground">QAForge reads file names, manifests and route declarations only. It never reads .env files, keys or certificates. Allowed folders: {roots.join(", ") || "…"}</div>
             </div>
-          </Card>
+          </CardContent></Card>
         </div>
 
         <div className="col-span-2">
-          {!cur ? <Card><Empty>Open a draft or onboard an application.</Empty></Card> : (
-            <Card title={`${cur.app_key}: version ${cur.version} (${cur.status})`} actions={editable && <div className="flex gap-2">
-              <Btn kind="secondary" onClick={save} disabled={busy}>Save</Btn>
-              <Btn kind="secondary" onClick={() => act(async () => setChecks(await send(`/api/onboarding/profiles/${cur.id}/verify`, { check_url: true })))}>Verify</Btn></div>}>
+          {!cur ? <Card><CardContent><Empty>Open a draft or onboard an application.</Empty></CardContent></Card> : (
+            <Card><CardHeader><CardTitle>{`${cur.app_key}: version ${cur.version} (${cur.status})`}</CardTitle><CardAction>{editable && <div className="flex gap-2">
+              <Button variant="outline" onClick={save} disabled={busy}>Save</Button>
+              <Button variant="outline" onClick={() => act(async () => setChecks(await send(`/api/onboarding/profiles/${cur.id}/verify`, { check_url: true })))}>Verify</Button></div>}</CardAction></CardHeader><CardContent>
               {cur.gaps.length > 0 && editable && <div className="text-sm text-amber mb-3">Still needed before you can confirm: {cur.gaps.join("; ")}</div>}
               <div className="grid grid-cols-2 gap-3">
                 {Field({ label: "Name", path: ["name"] })}{Field({ label: "Source folder", path: ["repo", "local_path"], mono: true })}
@@ -84,28 +91,28 @@ export default function Onboarding() {
                 {Field({ label: "Install command", path: ["run", "install"], mono: true })}{Field({ label: "Build command", path: ["run", "build"], mono: true })}
                 {Field({ label: "Start command", path: ["run", "start"], mono: true })}{Field({ label: "Test command", path: ["run", "test"], mono: true })}
               </div>
-              <label className="block text-xs text-muted mt-3">Description
-                <textarea disabled={!editable} rows={2} className="mt-0.5 w-full border border-line rounded px-2 py-1.5 text-sm text-navy disabled:bg-canvas" value={p.description || ""} onChange={(e) => set(["description"], e.target.value)} /></label>
-              <div className="text-xs text-muted mt-3">Stack: {[...(p.stack.languages || []), ...(p.stack.frameworks || []), ...(p.stack.test_frameworks || [])].join(", ") || "not detected"}</div>
+              <label className="block text-xs text-muted-foreground mt-3">Description
+                <Textarea disabled={!editable} rows={2} className="mt-0.5 w-full border border-border rounded px-2 py-1.5 text-sm text-heading disabled:bg-muted" value={p.description || ""} onChange={(e) => set(["description"], e.target.value)} /></label>
+              <div className="text-xs text-muted-foreground mt-3">Stack: {[...(p.stack.languages || []), ...(p.stack.frameworks || []), ...(p.stack.test_frameworks || [])].join(", ") || "not detected"}</div>
               <div className="mt-3 text-sm font-medium">Modules</div>
-              <Table head={["Module", "Description", "Risk"]}>
+              <Table><TableHeader><TableRow><TableHead>Module</TableHead><TableHead>Description</TableHead><TableHead>Risk</TableHead></TableRow></TableHeader><TableBody>
                 {(p.modules || []).map((m: any, i: number) => (
-                  <tr key={m.name}><td className="py-1 pr-2 font-mono text-xs">{m.name}</td>
-                    <td className="pr-2"><input disabled={!editable} className="w-full border border-line rounded px-1.5 py-1 text-xs disabled:bg-canvas" value={m.description} onChange={(e) => set(["modules", String(i), "description"], e.target.value)} /></td>
-                    <td><select disabled={!editable} className="border border-line rounded px-1 py-1 text-xs" value={m.risk} onChange={(e) => set(["modules", String(i), "risk"], e.target.value)}><option>low</option><option>medium</option><option>high</option></select></td></tr>
+                  <TableRow key={m.name}><TableCell className="py-1 pr-2 font-mono text-xs">{m.name}</TableCell>
+                    <TableCell className="pr-2"><Input disabled={!editable} className="w-full border border-border rounded px-1.5 py-1 text-xs disabled:bg-muted" value={m.description} onChange={(e) => set(["modules", String(i), "description"], e.target.value)} /></TableCell>
+                    <TableCell><NativeSelect disabled={!editable} className="border border-border rounded px-1 py-1 text-xs" value={m.risk} onChange={(e) => set(["modules", String(i), "risk"], e.target.value)}><option>low</option><option>medium</option><option>high</option></NativeSelect></TableCell></TableRow>
                 ))}
-              </Table>
-              {(p.open_questions || []).length > 0 && (<div className="mt-3 text-xs"><div className="font-medium text-sm">Open questions for you</div><ul className="list-disc pl-4 text-muted">{p.open_questions.map((q: string) => <li key={q}>{q}</li>)}</ul></div>)}
-              {(p.risks || []).length > 0 && (<div className="mt-3 text-xs"><div className="font-medium text-sm">Risks spotted</div><ul className="list-disc pl-4 text-muted">{p.risks.map((q: string) => <li key={q}>{q}</li>)}</ul></div>)}
-              {checks && (<div className="mt-3 text-xs space-y-1">{checks.map((c) => <div key={c.check}><Badge tone={c.ok ? "teal" : "rose"}>{c.ok ? "ok" : "fix"}</Badge> {c.check}: <span className="text-muted">{c.detail}</span></div>)}</div>)}
+              </TableBody></Table>
+              {(p.open_questions || []).length > 0 && (<div className="mt-3 text-xs"><div className="font-medium text-sm">Open questions for you</div><ul className="list-disc pl-4 text-muted-foreground">{p.open_questions.map((q: string) => <li key={q}>{q}</li>)}</ul></div>)}
+              {(p.risks || []).length > 0 && (<div className="mt-3 text-xs"><div className="font-medium text-sm">Risks spotted</div><ul className="list-disc pl-4 text-muted-foreground">{p.risks.map((q: string) => <li key={q}>{q}</li>)}</ul></div>)}
+              {checks && (<div className="mt-3 text-xs space-y-1">{checks.map((c) => <div key={c.check}><Badge variant={c.ok ? "teal" : "rose"}>{c.ok ? "ok" : "fix"}</Badge> {c.check}: <span className="text-muted-foreground">{c.detail}</span></div>)}</div>)}
               {editable && (
-                <div className="mt-4 border-t border-line pt-3 flex items-center gap-2">
-                  <input className="flex-1 border border-line rounded px-2 py-1.5 text-sm" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-                  <Btn onClick={confirm} disabled={busy || cur.gaps.length > 0}>Confirm profile</Btn>
+                <div className="mt-4 border-t border-border pt-3 flex items-center gap-2">
+                  <Input className="flex-1 border border-border rounded px-2 py-1.5 text-sm" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+                  <Button onClick={confirm} disabled={busy || cur.gaps.length > 0}>Confirm profile</Button>
                 </div>
               )}
-              {cur.status === "confirmed" && <div className="mt-3 text-xs text-muted">Confirmed by {cur.confirmed_by} on {fmtDate(cur.confirmed_at)}. Agents now use this profile. To change it, use Revise: a new version needs a new confirmation.</div>}
-            </Card>
+              {cur.status === "confirmed" && <div className="mt-3 text-xs text-muted-foreground">Confirmed by {cur.confirmed_by} on {fmtDate(cur.confirmed_at)}. Agents now use this profile. To change it, use Revise: a new version needs a new confirmation.</div>}
+            </CardContent></Card>
           )}
         </div>
       </div>

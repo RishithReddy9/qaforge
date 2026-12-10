@@ -1,7 +1,13 @@
 "use client";
+import { SendHorizontal } from "lucide-react";
 import { useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { cn } from "@/lib/utils";
 import { send } from "../lib/api";
-import { Badge, Btn, Card, PageHeader } from "../components/ui";
+import { PageHeader } from "../components/qf";
 
 type Msg = { role: "user" | "assistant"; text: string; citations?: string[]; sources?: any[]; confidence?: number; degraded?: boolean };
 const SUGGESTIONS = ["How do we test refunds?", "What broke in refunds before?", "Which roles can issue a refund?", "What does the refund API return for a cancelled order?"];
@@ -26,32 +32,34 @@ export default function Ask() {
 
   return (
     <div className="max-w-3xl">
-      <PageHeader title="Ask-QA" kicker="Team knowledge assistant" />
+      <PageHeader title="Ask-QA" kicker="Answers only from your team's stories, bugs, test cases, docs, API spec and code, with citations." eyebrow="Team knowledge assistant" />
       <Card>
-        <div className="space-y-4 min-h-[300px]">
-          {msgs.length === 0 && (
-            <div className="text-sm text-muted">
-              Answers come only from your team&apos;s stories, bugs, test cases, docs, API spec and code, with citations.
-              <div className="flex flex-wrap gap-2 mt-3">{SUGGESTIONS.map((s) => <button key={s} onClick={() => ask(s)} className="px-3 py-1.5 rounded-full border border-line text-xs hover:border-indigo">{s}</button>)}</div>
-            </div>
-          )}
-          {msgs.map((m, i) => (
-            <div key={i} className={m.role === "user" ? "text-right" : ""}>
-              <div className={`inline-block text-left rounded-2xl px-4 py-2.5 text-sm max-w-[90%] ${m.role === "user" ? "bg-indigo text-white" : "bg-canvas border border-line"}`}>
-                <pre className="font-sans whitespace-pre-wrap">{m.text}</pre>
-                {m.citations && m.citations.length > 0 && (
-                  <div className="flex flex-wrap gap-1 mt-2">{m.citations.map((c) => <Badge key={c} tone="teal">{c}</Badge>)}</div>
-                )}
-                {m.confidence != null && <div className="text-[11px] text-muted mt-1">confidence {Math.round(m.confidence * 100)}%{m.degraded ? " · keyword search only (embeddings unavailable)" : ""}</div>}
+        <CardContent className="pt-4">
+          <div className="min-h-[300px] space-y-4">
+            {msgs.length === 0 && (
+              <div className="text-sm text-muted-foreground">
+                Try one of these:
+                <div className="mt-3 flex flex-wrap gap-2">{SUGGESTIONS.map((s) => <Button key={s} variant="outline" size="sm" className="rounded-full font-normal" onClick={() => ask(s)}>{s}</Button>)}</div>
               </div>
-            </div>
-          ))}
-          {busy && <div className="text-sm text-muted animate-pulse">Searching the knowledge base…</div>}
-        </div>
-        <form className="flex gap-2 mt-4" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
-          <input className="flex-1 border border-line rounded-lg px-3 py-2 text-sm" placeholder="Ask about stories, bugs, tests, the API or code…" value={q} onChange={(e) => setQ(e.target.value)} />
-          <Btn type="submit" disabled={busy}>Ask</Btn>
-        </form>
+            )}
+            {msgs.map((m, i) => (
+              <div key={i} className={m.role === "user" ? "text-right" : ""}>
+                <div className={cn("inline-block max-w-[90%] rounded-2xl px-4 py-2.5 text-left text-sm", m.role === "user" ? "bg-primary text-primary-foreground" : "border bg-muted")}>
+                  <pre className="font-sans whitespace-pre-wrap">{m.text}</pre>
+                  {m.citations && m.citations.length > 0 && (
+                    <div className="mt-2 flex flex-wrap gap-1">{m.citations.map((c) => <Badge key={c} variant="teal">{c}</Badge>)}</div>
+                  )}
+                  {m.confidence != null && <div className="mt-1 font-mono text-[11px] text-muted-foreground">confidence {Math.round(m.confidence * 100)}%{m.degraded ? " · keyword search only (embeddings unavailable)" : ""}</div>}
+                </div>
+              </div>
+            ))}
+            {busy && <div className="animate-pulse text-sm text-muted-foreground">Searching the knowledge base…</div>}
+          </div>
+          <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
+            <Input className="h-10" aria-label="Your question" placeholder="Ask about stories, bugs, tests, the API or code…" value={q} onChange={(e) => setQ(e.target.value)} />
+            <Button type="submit" size="lg" className="h-10" disabled={busy}><SendHorizontal aria-hidden />Ask</Button>
+          </form>
+        </CardContent>
       </Card>
     </div>
   );

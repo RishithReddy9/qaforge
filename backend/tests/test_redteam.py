@@ -88,7 +88,6 @@ class FilterError(Exception):
 
 
 def test_provider_content_filter_never_falls_back(monkeypatch):
-    monkeypatch.setattr(settings, "llm_mode", "live")
     monkeypatch.setattr(settings, "allow_external_fallback", True)
     provs = {"genailab": FakeProvider("genailab"), "groq": FakeProvider("groq"), "gemini": FakeProvider("gemini")}
 

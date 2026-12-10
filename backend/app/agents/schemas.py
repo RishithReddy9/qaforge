@@ -313,28 +313,20 @@ class JudgeScore(BaseModel):
     comments: str = ""
 
 
+class GroundingVerdict(BaseModel):
+    case_id: str
+    verdict: Literal["supported", "partly_supported", "unsupported"]
+    invented: list[str] = Field(default_factory=list, description="requirements, values or behaviours in the case that the story does not state")
+    reason: str = ""
+
+
+class GroundingVerdicts(BaseModel):
+    verdicts: list[GroundingVerdict]
+
+
 # ------------------------------------------------------------------------- memory
 class MemoryLessons(BaseModel):
     lessons: list[str]
-
-
-# ------------------------------------------------------------------------------ AI testing
-class AiCheckSpec(BaseModel):
-    type: str
-    values: list[str] = []
-
-
-class AiCaseSpecM(BaseModel):
-    category: str = "functional"
-    title: str
-    prompt: str = ""
-    variants: list[str] = []
-    checks: list[AiCheckSpec] = []
-    severity: str = "medium"
-
-
-class AiCaseSet(BaseModel):
-    cases: list[AiCaseSpecM] = []
 
 
 # ------------------------------------------------------------------------------ onboarding

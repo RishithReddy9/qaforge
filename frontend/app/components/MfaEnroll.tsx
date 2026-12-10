@@ -1,7 +1,13 @@
 "use client";
+import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Skeleton } from "@/components/ui/skeleton";
 import { useEffect, useState } from "react";
 import { get, send, ApiError } from "../lib/api";
-import { btnCls, Field, FormError, inputCls } from "./AuthCard";
+import { Field, FormError } from "./AuthCard";
 
 /** The server's SVG has a fixed pixel size and no viewBox, so CSS scaling crops it. Add a viewBox so it scales whole. */
 function fitSvg(svg: string): string {
@@ -33,21 +39,21 @@ export default function MfaEnroll({ onDone }: { onDone: () => void }) {
 
   if (codes) return (
     <div>
-      <p className="text-sm text-ink mb-3">Save these recovery codes now. If you lose your phone, each one lets you sign in once. They will not be shown again.</p>
-      <div className="grid grid-cols-2 gap-2 font-mono text-sm bg-canvas border border-line rounded-lg p-3 mb-3">{codes.map((c) => <div key={c}>{c}</div>)}</div>
+      <p className="text-sm text-foreground mb-3">Save these recovery codes now. If you lose your phone, each one lets you sign in once. They will not be shown again.</p>
+      <div className="mb-3 grid grid-cols-2 gap-2 rounded-lg border bg-muted p-3 font-mono text-sm">{codes.map((c) => <div key={c}>{c}</div>)}</div>
       <div className="flex gap-2 mb-4">
-        <button className="flex-1 rounded-lg border border-line py-2 text-sm hover:bg-canvas" onClick={download}>Download</button>
-        <button className="flex-1 rounded-lg border border-line py-2 text-sm hover:bg-canvas" onClick={() => navigator.clipboard?.writeText(codes.join("\n"))}>Copy</button>
+        <Button variant="outline" className="flex-1" onClick={download}>Download</Button>
+        <Button variant="outline" className="flex-1" onClick={() => navigator.clipboard?.writeText(codes.join("\n"))}>Copy</Button>
       </div>
-      <label className="flex items-start gap-2 text-sm mb-4"><input type="checkbox" className="mt-1" checked={saved} onChange={(e) => setSaved(e.target.checked)} />I have saved these codes somewhere safe.</label>
-      <button className={btnCls} disabled={!saved} onClick={onDone}>Finish</button>
+      <Label className="mb-4 items-start gap-2 text-sm font-normal"><Checkbox className="mt-0.5" checked={saved} onCheckedChange={(v) => setSaved(v === true)} />I have saved these codes somewhere safe.</Label>
+      <Button size="lg" className="w-full" disabled={!saved} onClick={onDone}>Finish</Button>
     </div>
   );
 
   return (
     <form onSubmit={verify}>
       <FormError text={err} />
-      <ol className="text-sm text-ink space-y-1 mb-4 list-decimal pl-5">
+      <ol className="text-sm text-foreground space-y-1 mb-4 list-decimal pl-5">
         <li>Install an authenticator app (Microsoft Authenticator, Google Authenticator, 1Password).</li>
         <li>Scan this code, or type the key by hand.</li>
         <li>Enter the 6-digit code it shows.</li>
@@ -55,17 +61,17 @@ export default function MfaEnroll({ onDone }: { onDone: () => void }) {
       {setup ? (
         <div className="mb-4 flex flex-col items-center gap-2">
           {setup.qr_svg ? (
-            <div style={{ backgroundColor: "#ffffff" }} className="p-3 rounded-lg border border-line w-48 h-48 [&>svg]:w-full [&>svg]:h-full" dangerouslySetInnerHTML={{ __html: fitSvg(setup.qr_svg) }} />
+            <div className="h-48 w-48 rounded-lg border bg-[#ffffff] p-3 [&>svg]:w-full [&>svg]:h-full" dangerouslySetInnerHTML={{ __html: fitSvg(setup.qr_svg) }} />
           ) : (
-            <div className="rounded-lg bg-amber-soft text-amber text-sm px-3 py-2 w-full" role="alert">
+            <Alert className="border-amber/30 bg-amber-soft text-amber"><AlertDescription className="text-amber">
               The QR image can't be drawn because the server is missing the <code>segno</code> package. Run <code>pip install segno</code> and restart the backend to get the QR code. You can still add the account now: in your authenticator choose "Enter a setup key" and type the key below (account: your username, type: time-based).
-            </div>
+            </AlertDescription></Alert>
           )}
-          <code className="text-xs break-all text-center select-all bg-canvas border border-line rounded px-2 py-1">{setup.secret}</code>
+          <code className="rounded border bg-muted px-2 py-1 text-center font-mono text-xs break-all select-all">{setup.secret}</code>
         </div>
-      ) : !err && <div className="qf-skeleton h-44 w-44 mx-auto mb-4" />}
-      <Field label="6-digit code"><input className={`${inputCls} text-center tracking-[.4em] text-lg`} inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" /></Field>
-      <button className={btnCls} disabled={busy || code.length !== 6 || !setup}>{busy ? "Checking…" : "Turn on MFA"}</button>
+      ) : !err && <Skeleton className="mx-auto mb-4 h-44 w-44" />}
+      <Field label="6-digit code"><Input className="h-11 text-center text-lg tracking-[.4em]" inputMode="numeric" autoComplete="one-time-code" value={code} onChange={(e) => setCode(e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000" /></Field>
+      <Button type="submit" size="lg" className="w-full" disabled={busy || code.length !== 6 || !setup}>{busy ? "Checking…" : "Turn on MFA"}</Button>
     </form>
   );
 }

@@ -1,7 +1,6 @@
 """Release gate: collector on a real temporary git repository, scoring, blockers, override, CI client."""
 from __future__ import annotations
 
-import os
 import subprocess
 import sys
 import textwrap

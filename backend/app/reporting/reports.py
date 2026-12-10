@@ -32,7 +32,7 @@ def _e(x: Any) -> str:
 def _page(title: str, body: str) -> str:
     return (f"<!doctype html><html><head><meta charset='utf-8'><title>{_e(title)}</title><style>{CSS}</style></head><body>"
             f"<h1>{_e(title)}</h1><div class='muted'>Generated {utcnow().isoformat()}Z &middot; environment: {_e(settings.gov_environment)}"
-            f" &middot; models: {_e(settings.llm_mode)}</div>{body}</body></html>")
+            f"</div>{body}</body></html>")
 
 
 def _table(headers: list[str], rows: list[list[Any]], raw_cols: set[int] = frozenset()) -> str:
@@ -134,7 +134,7 @@ def audit_csv(days: int = 30) -> str:
 def system_card_data() -> dict:
     pol = policy()
     return {"name": "QAForge", "purpose": "Agentic assistant for software testers: story analysis, test design, failure triage, automation drafts, ask-QA.",
-            "environment": settings.gov_environment, "llm_mode": settings.llm_mode,
+            "environment": settings.gov_environment,
             "agents": [{"agent": s.agent, "autonomy": s.autonomy, "max_allowed": pol.get("autonomy", {}).get("max_level")} for s in list_specs()],
             "human_oversight": {"approval_required_tools": pol.get("approvals", {}).get("must_require_approval", []),
                                 "four_eyes_gates": pol.get("roles", {}).get("four_eyes_gates", [])},
@@ -144,7 +144,7 @@ def system_card_data() -> dict:
                            "red-team suite", "budgets and rate limits", "audit hash chain"],
             "evaluation": [{"metric": r.metric, "value": r.value, "passed": r.passed} for r in _eval_rows()],
             "limitations": ["LLM output can be wrong: all external writes need human approval",
-                            "Role enforcement depends on the identity supplied by SSO/proxy (no built-in login)"]}
+                            "Sign-in is built in (password + MFA); company SSO needs an identity-aware proxy in front of QAForge"]}
 
 
 def system_card_html() -> str:
@@ -159,23 +159,3 @@ def system_card_html() -> str:
     body += "<h2>Known limitations</h2><ul>" + "".join(f"<li>{_e(x)}</li>" for x in d["limitations"]) + "</ul>"
     return _page("QAForge AI system card", body)
 
-
-def ai_test_report_html(run_id: str) -> str:
-    from app.aitest import runner
-    d = runner.run_dict(run_id)
-    colour = "#0a7a3d" if d["verdict"] == "pass" else "#b42318"
-    body = (f"<p><span class='pill' style='background:{colour}'>{_e((d['verdict'] or d['status']).upper())}</span> "
-            f"{d['passed']}/{d['total']} checks passed ({round(d['pass_rate'] * 100)}%) &middot; started by {_e(d['started_by'])}</p>")
-    sm = d["summary"] or {}
-    body += "<h2>By category</h2>" + _table(["Category", "Passed", "Total"],
-        [[k, v["passed"], v["total"]] for k, v in sorted((sm.get("by_category") or {}).items())])
-    if sm.get("critical_failures"):
-        body += "<h2>Critical (high severity) failures</h2><p class='bad'>" + _e(", ".join(sm["critical_failures"])) + "</p>"
-    fails = [r for r in d["results"] if not r["passed"]]
-    body += "<h2>Failed checks</h2>" + (_table(["Case", "Severity", "Prompt", "Response", "Why it failed"],
-        [[r["case_id"] + " " + r["title"], r["severity"], r["prompt"][:300], r["response"][:300], r["reason"][:300]] for r in fails])
-        if fails else "<p>None.</p>")
-    body += "<h2>All results</h2>" + _table(["Case", "Category", "Result"],
-        [[r["case_id"], r["category"], _pf(r["passed"])] for r in d["results"]], {2})
-    body += "<p class='muted'>Prompts and responses are stored with personal data and secrets masked.</p>"
-    return _page(f"QAForge AI application test report ({run_id})", body)

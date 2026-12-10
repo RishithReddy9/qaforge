@@ -1,4 +1,4 @@
-"""Connections page and test drive, against fake Jira/Confluence/TestRail/GitHub servers running on localhost."""
+"""Connections page, against fake Jira/Confluence/TestRail/GitHub servers running on localhost."""
 from __future__ import annotations
 
 import base64
@@ -12,7 +12,7 @@ import uvicorn
 from fastapi import FastAPI, Request
 from fastapi.testclient import TestClient
 
-from app.connections import store, testdrive
+from app.connections import store
 from app.core.config import connections_file, settings
 from app.main import app
 
@@ -203,36 +203,6 @@ def test_discovery_lists_projects_spaces_testrail_and_github(servers):
 def test_metadata_address_is_refused():
     r = client.post("/api/connections/test/jira", json={"values": {"ATLASSIAN_SITE_URL": "http://169.254.169.254", "ATLASSIAN_EMAIL": "a", "ATLASSIAN_API_TOKEN": "b"}}).json()
     assert not r["ok"] and "link-local" in r["detail"]
-
-
-def test_test_drive_needs_real_connections_and_a_confirmation():
-    assert client.get("/api/test-drive/preview/jira").status_code == 409                 # still in demo mode
-    assert client.post("/api/test-drive/apply/jira", json={"confirm": False}).status_code == 422
-
-
-def test_test_drive_creates_tickets_once_and_pushes_code_in_one_commit(servers, monkeypatch):
-    atl, gh, atl_app, gh_app = servers
-    monkeypatch.setenv("GITHUB_API_URL", gh)
-    client.put("/api/connections", json={"values": {
-        "ATLASSIAN_MODE": "cloud", "ATLASSIAN_SITE_URL": atl, "ATLASSIAN_EMAIL": "a@b.c", "ATLASSIAN_API_TOKEN": "t",
-        "JIRA_PROJECT_KEY": "PAY", "CI_MODE": "github", "GITHUB_REPO": "me/shop-tests", "GITHUB_ACTIONS_TOKEN": "tok"}})
-    pv = client.get("/api/test-drive/preview/jira").json()
-    assert len(pv["items"]) == 6 and all(i["action"] == "create" for i in pv["items"])
-    r1 = client.post("/api/test-drive/apply/jira", json={"confirm": True}).json()
-    assert sum(i["status"] == "created" for i in r1["issues"]) == 6
-    assert len(atl_app.state.issues) == 6
-    r2 = client.post("/api/test-drive/apply/jira", json={"confirm": True}).json()           # idempotent
-    assert all(i["status"] == "already existed" for i in r2["issues"]) and len(atl_app.state.issues) == 6
-
-    gp = client.get("/api/test-drive/preview/github").json()
-    assert any(i["path"] == ".github/workflows/ui-tests.yml" and i["action"] == "add" for i in gp["items"])
-    g1 = client.post("/api/test-drive/apply/github", json={"confirm": True}).json()
-    assert g1["commit"] and gh_app.state.commits == 1 and ".github/workflows/ui-tests.yml" in gh_app.state.tree
-    g2 = client.post("/api/test-drive/apply/github", json={"confirm": True}).json()           # nothing changed: no new commit
-    assert g2["files_changed"] == 0 and gh_app.state.commits == 1
-
-    steps = {s["id"]: s["done"] for s in client.get("/api/test-drive").json()["steps"]}
-    assert steps["jira"] and steps["github"] and steps["tickets"] and steps["code"] and not steps["generate"]
 
 
 def test_changed_selection_restarts_connectors_without_a_restart():

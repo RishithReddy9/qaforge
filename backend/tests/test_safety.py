@@ -35,7 +35,6 @@ def live(monkeypatch):
     for k in ("AZURE_DEPLOYMENT", "AZURE_DEPLOYMENT_REASONING", "AZURE_DEPLOYMENT_CODE", "AZURE_DEPLOYMENT_FAST",
               "AZURE_DEPLOYMENT_NANO", "AZURE_DEPLOYMENT_JUDGE"):
         monkeypatch.delenv(k, raising=False)
-    monkeypatch.setattr(settings, "llm_mode", "live")
     monkeypatch.setattr(settings, "allow_external_fallback", True)
     monkeypatch.setattr(gw_mod.time, "sleep", lambda *_: None)
     provs = {"genailab": FakeProvider("genailab", fail=True), "groq": FakeProvider("groq"), "gemini": FakeProvider("gemini")}

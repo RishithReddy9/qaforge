@@ -1,0 +1,16 @@
+# Maps code paths to modules and tests (used by QAForge's Impact Analyzer and RAG module tags).
+modules:
+  payments.refunds:
+    paths: [app/refunds.py, app/main.py]
+    tests: [test_partial_refund_valid_amount, test_partial_refund_rounding, test_refund_exceeds_balance,
+            test_refund_blocked_after_chargeback]
+    regression_for_bugs:
+      BUG-231: [test_refund_blocked_after_chargeback]
+      BUG-305: [test_partial_refund_rounding]
+      BUG-244: [test_refund_exceeds_balance]
+  payments.refunds.ui:
+    paths: [app/templates.py, tests/pages/]
+    tests: [test_submit_refund_button, test_partial_refund_valid_amount]
+  payments.refunds.history:
+    paths: [app/history.py]
+    tests: [test_refund_history_pagination]

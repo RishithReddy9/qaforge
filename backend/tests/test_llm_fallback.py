@@ -14,9 +14,8 @@ def _err(cls, status):
 
 @pytest.fixture()
 def chain(monkeypatch):
-    monkeypatch.setattr(gw, "tier_chain", lambda tier: ["genailab/m1", "azure/m2", "mock/m3"])
+    monkeypatch.setattr(gw, "tier_chain", lambda tier: ["genailab/m1", "azure/m2", "groq/m3"])
     monkeypatch.setattr(gw, "get_provider", lambda name: type("P", (), {"configured": True})())
-    monkeypatch.setattr(type(gw.settings), "is_mock_llm", property(lambda self: False))
     monkeypatch.setattr(gw.settings, "allow_external_fallback", True)
     monkeypatch.setattr(gw.settings, "llm_cache_enabled", False)
 
@@ -47,7 +46,7 @@ def test_400_on_primary_still_stops(chain, monkeypatch):
 
 
 def test_all_failing_message_says_why(chain, monkeypatch):
-    run(monkeypatch, {r: _err(openai.PermissionDeniedError, 403) for r in ("genailab/m1", "azure/m2", "mock/m3")})
+    run(monkeypatch, {r: _err(openai.PermissionDeniedError, 403) for r in ("genailab/m1", "azure/m2", "groq/m3")})
     with pytest.raises(LLMError) as e:
         gw.gateway.complete(tier="fast", messages=[{"role": "user", "content": "hi"}], agent="t")
     assert "genailab/m1" in str(e.value) and "azure/m2" in str(e.value)

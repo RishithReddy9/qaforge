@@ -100,7 +100,7 @@ def test_eval_suite_scores_deepeval_metrics_and_keys_match_the_gate(scripted, mo
     ev.eval_triage(results)
     ev.eval_story(results)
     assert ev.ARTIFACTS["cases"] and ev.ARTIFACTS.get("bugs"), "earlier evals must leave artifacts for DeepEval"
-    monkeypatch.setattr(ev, "settings", types.SimpleNamespace(is_mock_llm=False, default_project=ev.PROJECT))
+    monkeypatch.setattr(ev, "settings", types.SimpleNamespace(default_project=ev.PROJECT))
     out: dict = {}
     ev.eval_deepeval(out)
     gate = yaml.safe_load((Path(ev.HERE) / "thresholds.yaml").read_text())
@@ -110,13 +110,3 @@ def test_eval_suite_scores_deepeval_metrics_and_keys_match_the_gate(scripted, mo
     assert {"deepeval.answer_relevancy", "deepeval.test_case_quality", "deepeval.error_rate_max"} <= produced
     assert out["deepeval.error_rate_max"] == 0, out["_details.deepeval"]["rows"][:3]
 
-
-def test_eval_deepeval_is_skipped_in_mock_mode():
-    import importlib.util
-    from pathlib import Path
-    spec = importlib.util.spec_from_file_location("run_evals2", Path(__file__).resolve().parents[2] / "evals" / "run_evals.py")
-    ev = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(ev)
-    out: dict = {}
-    ev.eval_deepeval(out)
-    assert not [k for k in out if k.startswith("deepeval.")] and "skipped" in out["_details.deepeval"]

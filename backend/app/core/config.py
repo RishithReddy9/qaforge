@@ -55,8 +55,6 @@ class Settings:
     app_name: str = "QAForge"
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("QAFORGE_DATA_DIR", ROOT_DIR / "data")))
     demo_mode: bool = field(default_factory=lambda: _bool("QAFORGE_DEMO_MODE", True))
-    # live = call real models; mock = deterministic offline responses (no keys needed)
-    llm_mode: str = field(default_factory=lambda: os.getenv("QAFORGE_LLM_MODE", "live").lower())
     default_project: str = field(default_factory=lambda: os.getenv("QAFORGE_DEFAULT_PROJECT", "PAY"))
     api_port: int = field(default_factory=lambda: _int("QAFORGE_API_PORT", 8000))
     sample_app_port: int = field(default_factory=lambda: _int("SAMPLE_APP_PORT", 8100))
@@ -96,6 +94,19 @@ class Settings:
     content_safety_key: str = field(default_factory=lambda: os.getenv("CONTENT_SAFETY_KEY", ""))
     content_safety_threshold: int = field(default_factory=lambda: _int("CONTENT_SAFETY_THRESHOLD", 4))
     content_safety_fail_closed: bool = field(default_factory=lambda: _bool("CONTENT_SAFETY_FAIL_CLOSED", False))
+    # GUARDRAIL_PROVIDER: local = regex guards only (default) | azure = Azure services decide where they cover the same
+    # ground (injection); local regex stays the PII baseline | both = local AND Azure, block if either objects.
+    # Azure being unreachable always falls back to the local guards. See docs/AZURE_GUARDRAILS.md.
+    guardrail_provider: str = field(default_factory=lambda: os.getenv("GUARDRAIL_PROVIDER", "local").strip().lower() or "local")
+    guardrail_timeout_s: int = field(default_factory=lambda: _int("GUARDRAIL_TIMEOUT_S", 8))
+    content_safety_api_version: str = field(default_factory=lambda: os.getenv("CONTENT_SAFETY_API_VERSION", "2024-09-01"))
+    content_safety_preview_api_version: str = field(default_factory=lambda: os.getenv("CONTENT_SAFETY_PREVIEW_API_VERSION", "2024-09-15-preview"))
+    language_endpoint: str = field(default_factory=lambda: os.getenv("AZURE_LANGUAGE_ENDPOINT", ""))
+    language_key: str = field(default_factory=lambda: os.getenv("AZURE_LANGUAGE_KEY", ""))
+    language_api_version: str = field(default_factory=lambda: os.getenv("AZURE_LANGUAGE_API_VERSION", "2023-04-01"))
+    azure_pii_categories: str = field(default_factory=lambda: os.getenv(
+        "AZURE_PII_CATEGORIES", "Person,PhoneNumber,Email,Address,CreditCardNumber,InternationalBankingAccountNumber,IPAddress,Password"))
+    azure_pii_min_confidence: float = field(default_factory=lambda: float(os.getenv("AZURE_PII_MIN_CONFIDENCE", "0.6") or 0.6))
     pii_engine: str = field(default_factory=lambda: os.getenv("PII_ENGINE", "regex"))  # regex | presidio
     injection_llm_check: bool = field(default_factory=lambda: _bool("INJECTION_LLM_CHECK", False))
     run_token_budget: int = field(default_factory=lambda: _int("RUN_TOKEN_BUDGET", 400_000))
@@ -157,10 +168,6 @@ class Settings:
     @property
     def sample_app_dir(self) -> Path:
         return ROOT_DIR / "sample-app"
-
-    @property
-    def is_mock_llm(self) -> bool:
-        return self.llm_mode == "mock"
 
 
 settings = Settings()

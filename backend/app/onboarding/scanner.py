@@ -87,7 +87,6 @@ def scan(path: str) -> dict:
     for f in files:
         if f.suffix in LANG:
             langs[LANG[f.suffix]] += 1
-    names = {f.name for f in files}
     rel = lambda f: str(f.relative_to(root)).replace("\\", "/")  # noqa: E731
 
     frameworks: list[str] = []

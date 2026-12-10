@@ -36,7 +36,6 @@ def main(argv: list[str] | None = None) -> int:
         sub.add_parser(name).add_argument("username")
     sub.add_parser("list")
     a = ap.parse_args(argv)
-    from app.db.session import init_db
     init_db()
     try:
         if a.cmd == "create-user":

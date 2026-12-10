@@ -385,3 +385,108 @@ def test_lead_who_started_the_run_may_ask_another_lead(monkeypatch):
     apr = _pending_gate("publish_pr", "lena")
     assert lead.get(f"/api/approvals/{apr}").json()["can_decide"] is False       # four-eyes
     assert lead.post(f"/api/approvals/{apr}/request-approval", json={"note": "second pair of eyes"}, headers=H).status_code == 200
+
+
+def test_otlp_session_uses_os_trust_store_with_verification_on():
+    from app.core import observability
+    sess = observability._os_trust_session()
+    assert sess is not None and sess.verify is True
+    assert type(sess.get_adapter("https://cloud.langfuse.com")).__name__ == "_Adapter"
+
+
+def test_otlp_skip_verify_really_ignores_a_bad_certificate(tmp_path, monkeypatch):
+    """The exporter sends verify=True on each request; the skip option must still win (opt-in, trace exporter only)."""
+    import ssl
+    import subprocess
+    import threading
+    import http.server
+    key, crt = tmp_path / "k.pem", tmp_path / "c.pem"
+    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(crt),
+                    "-days", "1", "-subj", "/CN=localhost"], check=True, capture_output=True)
+    srv = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(str(crt), str(key))
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    import requests
+    from app.core import observability
+    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
+    url = f"https://127.0.0.1:{srv.server_address[1]}/"
+    with pytest.raises(requests.exceptions.SSLError):
+        requests.get(url, verify=True, timeout=5)
+    # same flow the exporter uses: build via the module's code path
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_INSECURE_SKIP_VERIFY", "true")
+    monkeypatch.setattr(observability.settings, "otel_endpoint", "https://127.0.0.1:1/v1/traces", raising=False)
+    captured = {}
+    import opentelemetry.exporter.otlp.proto.http.trace_exporter as te
+    class Spy:
+        def __init__(self, endpoint=None, session=None, **k): captured["session"] = session
+        def export(self, spans): return None
+        def shutdown(self): return None
+        def force_flush(self, timeout_millis=0): return True
+    monkeypatch.setattr(te, "OTLPSpanExporter", Spy)
+    monkeypatch.setattr(observability, "_otel_tracer", None)
+    observability._get_otel()
+    try:
+        assert captured["session"].get(url, verify=True, timeout=5).status_code in (200, 404)
+    finally:
+        srv.shutdown()
+
+
+def test_otlp_skip_verify_survives_exporter_resetting_verify(tmp_path):
+    """The OpenTelemetry exporter sets session.verify=True at start-up; the skip option must still work."""
+    import datetime
+    import ssl
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+    from cryptography.x509.oid import NameOID
+    from app.core import observability
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
+    now = datetime.datetime.now(datetime.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
+            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
+            .not_valid_after(now + datetime.timedelta(days=1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+            .sign(key, hashes.SHA256()))
+    (tmp_path / "c.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+    (tmp_path / "k.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
+                                                       serialization.NoEncryption()))
+
+    class H(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
+        def log_message(self, *a): pass
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(tmp_path / "c.pem", tmp_path / "k.pem")
+    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    url = f"https://localhost:{srv.server_address[1]}/"
+    try:
+        import requests
+        with pytest.raises(requests.exceptions.SSLError):
+            requests.get(url, timeout=5)                                    # control: a self-signed cert is refused
+        sess = observability._no_verify_session()
+        sess.verify = True                                                  # what the exporter does at start-up
+        assert sess.get(url, timeout=5).status_code == 200
+    finally:
+        srv.shutdown()
+
+
+def test_langfuse_keys_become_basic_auth_header(monkeypatch):
+    import base64
+    from app.core import observability
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS", raising=False)
+    monkeypatch.setattr(settings, "langfuse_public_key", "pk-lf-abc")
+    monkeypatch.setattr(settings, "langfuse_secret_key", "sk-lf-xyz")
+    h = observability._otlp_headers()
+    assert base64.b64decode(h["Authorization"].split()[1]).decode() == "pk-lf-abc:sk-lf-xyz"
+    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Basic custom")
+    assert observability._otlp_headers() == {}                      # the standard setting wins
+    monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS")
+    monkeypatch.setattr(settings, "langfuse_secret_key", "")
+    assert observability._otlp_headers() == {}

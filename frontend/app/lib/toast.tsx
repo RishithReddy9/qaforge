@@ -1,37 +1,21 @@
 "use client";
-import { createContext, ReactNode, useCallback, useContext, useRef, useState } from "react";
+import { createContext, ReactNode, useCallback, useContext } from "react";
+import { toast as sonner } from "sonner";
+import { Toaster } from "@/components/ui/sonner";
 
-type Toast = { id: number; kind: "success" | "error" | "info"; text: string; action?: { label: string; run: () => void } };
-type Ctx = { toast: (text: string, kind?: Toast["kind"], action?: Toast["action"]) => void };
+type Kind = "success" | "error" | "info";
+type Ctx = { toast: (text: string, kind?: Kind, action?: { label: string; run: () => void }) => void };
 const ToastCtx = createContext<Ctx>({ toast: () => {} });
 
+/** useToast() keeps its old shape; the toasts themselves are shadcn's Sonner. */
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [items, setItems] = useState<Toast[]>([]);
-  const n = useRef(0);
-  const dismiss = (id: number) => setItems((l) => l.filter((t) => t.id !== id));
-  const toast = useCallback((text: string, kind: Toast["kind"] = "info", action?: Toast["action"]) => {
-    const id = ++n.current;
-    setItems((l) => [...l.slice(-3), { id, kind, text, action }]);
-    setTimeout(() => dismiss(id), action ? 12000 : kind === "error" ? 9000 : 4500);
+  const toast = useCallback<Ctx["toast"]>((text, kind = "info", action) => {
+    sonner[kind](text, { duration: action ? 12000 : kind === "error" ? 9000 : 4500, action: action && { label: action.label, onClick: action.run } });
   }, []);
-  const tone = { success: "border-teal/40", error: "border-rose/50", info: "border-indigo/40" };
-  const icon = { success: "✓", error: "!", info: "i" };
-  const iconTone = { success: "bg-teal-soft text-teal", error: "bg-rose-soft text-rose", info: "bg-indigo-soft text-indigo" };
   return (
     <ToastCtx.Provider value={{ toast }}>
       {children}
-      <div className="fixed z-[80] bottom-4 right-4 left-4 sm:left-auto sm:w-96 space-y-2 pointer-events-none" aria-live="polite">
-        {items.map((t) => (
-          <div key={t.id} role="status" className={`qf-pop pointer-events-auto bg-white border ${tone[t.kind]} rounded-xl shadow-lg px-3.5 py-3 flex items-start gap-3`}>
-            <span className={`mt-0.5 h-5 w-5 shrink-0 rounded-full text-xs font-bold grid place-items-center ${iconTone[t.kind]}`}>{icon[t.kind]}</span>
-            <div className="flex-1 text-sm text-ink">
-              {t.text}
-              {t.action && <button className="ml-2 font-medium text-indigo underline" onClick={() => { t.action!.run(); dismiss(t.id); }}>{t.action.label}</button>}
-            </div>
-            <button aria-label="Dismiss" className="text-muted hover:text-ink leading-none text-lg" onClick={() => dismiss(t.id)}>×</button>
-          </div>
-        ))}
-      </div>
+      <Toaster position="bottom-right" visibleToasts={4} />
     </ToastCtx.Provider>
   );
 }

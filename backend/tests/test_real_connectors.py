@@ -5,7 +5,6 @@ import os
 import socket
 import subprocess
 import sys
-import tempfile
 import textwrap
 import threading
 import time
@@ -40,6 +39,7 @@ def fake_url():
 
 
 FLOW = textwrap.dedent('''
+    from tests.support import fake_llm; fake_llm.install()
     import json, subprocess, sys
     from pathlib import Path
     ROOT = Path(sys.argv[1])
@@ -96,7 +96,7 @@ FLOW = textwrap.dedent('''
 
 def test_real_connectors_end_to_end(fake_url, tmp_path):
     data = tmp_path / "data"
-    env = {**os.environ, "QAFORGE_DATA_DIR": str(data), "QAFORGE_LLM_MODE": "mock", "LLM_CACHE_ENABLED": "false",
+    env = {**os.environ, "QAFORGE_DATA_DIR": str(data), "LLM_CACHE_ENABLED": "false",
            "ATLASSIAN_MODE": "cloud", "ATLASSIAN_SITE_URL": fake_url, "ATLASSIAN_EMAIL": "demo@example.com",
            "ATLASSIAN_API_TOKEN": "x", "JIRA_PROJECT_KEY": "PAY", "CONFLUENCE_SPACE_KEY": "QA",
            "TESTRAIL_MODE": "real", "TESTRAIL_URL": fake_url, "TESTRAIL_USER": "demo@example.com", "TESTRAIL_API_KEY": "x",
@@ -110,6 +110,7 @@ def test_real_connectors_end_to_end(fake_url, tmp_path):
 
 
 GH_FLOW = textwrap.dedent('''
+    from tests.support import fake_llm; fake_llm.install()
     import json, subprocess, sys, time, urllib.request
     from pathlib import Path
     ROOT = Path(sys.argv[1]); BASE = sys.argv[2]
@@ -157,7 +158,7 @@ GH_FLOW = textwrap.dedent('''
 
 
 def test_github_actions_cloud_ci(fake_url, tmp_path):
-    env = {**os.environ, "QAFORGE_DATA_DIR": str(tmp_path / "data"), "QAFORGE_LLM_MODE": "mock", "LLM_CACHE_ENABLED": "false",
+    env = {**os.environ, "QAFORGE_DATA_DIR": str(tmp_path / "data"), "LLM_CACHE_ENABLED": "false",
            "CI_MODE": "github", "GITHUB_REPO": "demo/shoppay-ui-tests", "GITHUB_ACTIONS_TOKEN": "x", "GITHUB_API_URL": fake_url,
            "GITHUB_WORKFLOW": "ui-tests.yml", "GITHUB_BRANCH": "main", "CI_AUTO_TRIAGE_HOURS": "2",
            "PYTHONPATH": str(ROOT / "backend"), "PYTHONUTF8": "1", "QAFORGE_SKIP_DOTENV": "1"}
@@ -179,7 +180,7 @@ def test_network_failures_name_the_cause(tmp_path):
         assert "error" in j and "cannot connect" in j["error"], j
         mcp_gateway.shutdown(); print("ERRORS-OK")
     ''')
-    env = {**os.environ, "QAFORGE_DATA_DIR": str(tmp_path / "d"), "QAFORGE_LLM_MODE": "mock", "CI_MODE": "github",
+    env = {**os.environ, "QAFORGE_DATA_DIR": str(tmp_path / "d"), "CI_MODE": "github",
            "GITHUB_REPO": "o/r", "GITHUB_ACTIONS_TOKEN": "x", "GITHUB_API_URL": "https://127.0.0.1:9",
            "ATLASSIAN_MODE": "cloud", "ATLASSIAN_SITE_URL": "https://127.0.0.1:9", "ATLASSIAN_EMAIL": "a@b.c",
            "ATLASSIAN_API_TOKEN": "x", "JIRA_PROJECT_KEY": "PAY", "PYTHONPATH": str(ROOT / "backend"), "PYTHONUTF8": "1", "QAFORGE_SKIP_DOTENV": "1"}

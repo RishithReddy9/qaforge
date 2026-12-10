@@ -1,7 +1,10 @@
 "use client";
+import { ChevronDown, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { cn } from "@/lib/utils";
 import { get } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { NAV_GROUPS } from "../lib/nav";
@@ -35,36 +38,43 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
     <>
       {open && <div className="fixed inset-0 z-40 bg-black/50 lg:hidden qf-fade" onClick={onClose} aria-hidden />}
       <aside data-tour="sidebar" aria-label="Main"
-        className={`fixed lg:sticky top-0 left-0 z-50 h-screen w-64 lg:w-60 shrink-0 bg-navy text-white flex flex-col transition-transform duration-200
-                    ${open ? "translate-x-0" : "-translate-x-full lg:translate-x-0"}`}>
-        <div className="px-5 py-5 flex items-start justify-between">
+        className={cn("qf-sidebar fixed top-0 left-0 z-50 flex h-screen w-64 shrink-0 flex-col text-sidebar-foreground transition-transform duration-200 lg:sticky lg:w-60",
+          open ? "translate-x-0" : "-translate-x-full lg:translate-x-0")}>
+        <div className="flex items-start justify-between px-5 pt-6 pb-5">
           <div>
-            <div className="text-xl font-bold tracking-tight">QA<span className="text-[#26c2ae]">Forge</span></div>
-            <div className="text-[11px] text-white/50 mt-0.5">Agentic QA platform</div>
+            <div className="font-display text-[1.7rem] leading-none tracking-tight text-sidebar-accent-foreground">
+              <span className="font-extralight">QA</span><span className="font-black">Forge</span><span className="text-ember">.</span>
+            </div>
+            <div className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-sidebar-foreground/55">Agentic QA platform</div>
           </div>
-          <button className="lg:hidden text-white/70 text-2xl leading-none" onClick={onClose} aria-label="Close menu">×</button>
+          <Button variant="ghost" size="icon-sm" className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground lg:hidden" onClick={onClose} aria-label="Close menu"><X /></Button>
         </div>
-        <nav className="flex-1 overflow-y-auto px-3 pb-3 space-y-3">
+        <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-3">
           {NAV_GROUPS.map((g) => {
             const items = g.items.filter((n) => !n.adminOnly || me?.permissions?.manage_users);
             if (!items.length) return null;
             const hide = closed[g.id] && !items.some((n) => (n.href === "/" ? path === "/" : path.startsWith(n.href)));
+            const trust = g.id === "trust";
             return (
-              <div key={g.id}>
+              <div key={g.id} className={cn(trust && "rounded-xl bg-sidebar-accent/50 p-1.5 ring-1 ring-sidebar-border")}>
                 <button onClick={() => toggle(g.id)} aria-expanded={!hide}
-                  className="w-full flex items-center justify-between px-3 py-1 text-[10px] font-semibold uppercase tracking-widest text-white/40 hover:text-white/70">
-                  {g.label}<span className={`transition-transform ${hide ? "-rotate-90" : ""}`} aria-hidden>▾</span>
+                  className={cn("flex w-full items-center justify-between px-2.5 py-1.5 font-mono text-[10px] font-medium uppercase tracking-[0.2em] hover:text-sidebar-accent-foreground",
+                    trust ? "text-ember" : "text-sidebar-foreground/50")}>
+                  {g.label}<ChevronDown className={cn("size-3 transition-transform", hide && "-rotate-90")} aria-hidden />
                 </button>
                 {!hide && (
                   <div className="mt-0.5 space-y-0.5">
                     {items.map((n) => {
                       const active = n.href === "/" ? path === "/" : path.startsWith(n.href);
+                      const Icon = n.icon;
                       return (
                         <Link key={n.href} href={n.href} title={n.hint} data-tour={n.tour} aria-current={active ? "page" : undefined}
-                          className={`flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${active ? "bg-white/12 text-white" : "text-white/70 hover:bg-white/5 hover:text-white"}`}>
-                          <span className="w-4 text-center opacity-80" aria-hidden>{n.icon}</span>
+                          className={cn("relative flex items-center gap-3 rounded-lg px-2.5 py-2 text-sm transition-colors",
+                            active ? "bg-sidebar-accent font-bold text-sidebar-accent-foreground" : "text-sidebar-foreground/70 hover:bg-sidebar-accent/60 hover:text-sidebar-accent-foreground")}>
+                          {active && <span className="absolute inset-y-1.5 -left-1.5 w-1 rounded-full bg-ember" aria-hidden />}
+                          <Icon className="size-4 shrink-0 opacity-90" aria-hidden />
                           <span className="flex-1">{n.label}</span>
-                          {n.badge && pending > 0 && <span className="text-[10px] font-semibold bg-amber text-white rounded-full px-1.5 py-0.5" aria-label={`${pending} waiting`}>{pending}</span>}
+                          {n.badge && pending > 0 && <span className="rounded-full bg-ember px-1.5 py-0.5 font-mono text-[10px] font-bold text-sidebar-primary-foreground" aria-label={`${pending} waiting`}>{pending}</span>}
                         </Link>
                       );
                     })}
@@ -74,13 +84,11 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             );
           })}
         </nav>
-        <div className="px-5 py-4 text-[11px] text-white/50 space-y-1 border-t border-white/10">
+        <div className="space-y-1 border-t border-sidebar-border px-5 py-4 font-mono text-[10.5px] leading-relaxed text-sidebar-foreground/55">
           {cfg ? (
             <>
-              <div>Project: <span className="text-white/80">{cfg.project}</span></div>
-              <div>LLM: <span className={cfg.llm_mode === "mock" ? "text-amber-300" : "text-[#26c2ae]"}>{cfg.llm_mode}</span>
-                {cfg.llm_mode === "live" && <> · GenAI Lab {cfg.providers.genailab ? "✓" : "✗"} · Groq {cfg.providers.groq ? "✓" : "✗"} · Gemini {cfg.providers.gemini ? "✓" : "✗"}</>}
-              </div>
+              <div>Project: <span className="text-sidebar-foreground/90">{cfg.project}</span></div>
+              <div>Models: GenAI Lab {cfg.providers.genailab ? "✓" : "✗"} · Azure {cfg.providers.azure ? "✓" : "✗"} · Groq {cfg.providers.groq ? "✓" : "✗"} · Gemini {cfg.providers.gemini ? "✓" : "✗"}</div>
               <div>Jira: {cfg.atlassian_mode}</div>
             </>
           ) : <div>API offline</div>}

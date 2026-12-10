@@ -9,7 +9,6 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from app.api.aitest_routes import router as ai_router
 from app.api.onboarding_routes import router as onboarding_router
 from app.api.connections_routes import router as conn_router
 from app.api.gate_routes import router as gate_router
@@ -87,7 +86,7 @@ async def lifespan(_: FastAPI):
     setup_logging()
     init_db()
     bootstrap_from_env()
-    log.info("QAForge starting (llm_mode=%s, demo_mode=%s)", settings.llm_mode, settings.demo_mode)
+    log.info("QAForge starting (demo_mode=%s)", settings.demo_mode)
     if settings.demo_mode:
         threading.Thread(target=_bootstrap, daemon=True).start()
     threading.Thread(target=_housekeeping, daemon=True).start()
@@ -110,11 +109,10 @@ app.include_router(router)
 app.include_router(gov_router)
 app.include_router(conn_router)
 app.include_router(gate_router)
-app.include_router(ai_router)
 app.include_router(onboarding_router)
 app.include_router(report_router)
 
 
 @app.get("/health")
 def health() -> dict:
-    return {"status": "ok", "llm_mode": settings.llm_mode}
+    return {"status": "ok"}

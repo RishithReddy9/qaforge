@@ -1,9 +1,11 @@
 "use client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { Suspense, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import { send, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import AuthCard, { btnCls, Field, FormError, inputCls } from "../components/AuthCard";
+import AuthCard, { Field, FormError } from "../components/AuthCard";
 import MfaEnroll from "../components/MfaEnroll";
 
 type Step = "password" | "code" | "enroll";
@@ -44,13 +46,13 @@ function Login() {
       <form onSubmit={submitCode}>
         <FormError text={err} />
         <Field label={recovery ? "Recovery code" : "6-digit code"}>
-          <input autoFocus className={`${inputCls} ${recovery ? "" : "text-center tracking-[.4em] text-lg"}`} inputMode={recovery ? "text" : "numeric"} autoComplete="one-time-code"
+          <Input autoFocus className={recovery ? "" : "h-11 text-center text-lg tracking-[.4em]"} inputMode={recovery ? "text" : "numeric"} autoComplete="one-time-code"
             value={code} onChange={(e) => setCode(recovery ? e.target.value : e.target.value.replace(/\D/g, "").slice(0, 6))} placeholder={recovery ? "xxxx-xxxx" : "000000"} />
         </Field>
-        <button className={btnCls} disabled={busy || !code}>{busy ? "Checking…" : "Verify"}</button>
+        <Button type="submit" size="lg" className="w-full" disabled={busy || !code}>{busy ? "Checking…" : "Verify"}</Button>
         <div className="mt-4 flex justify-between text-sm">
-          <button type="button" className="text-indigo underline" onClick={() => { setRecovery(!recovery); setCode(""); setErr(""); }}>{recovery ? "Use authenticator code" : "Use a recovery code"}</button>
-          <button type="button" className="text-muted underline" onClick={async () => { try { await send("/api/auth/logout"); } catch {} setStep("password"); setPassword(""); setCode(""); setErr(""); }}>Start over</button>
+          <Button type="button" variant="link" size="sm" className="h-auto p-0" onClick={() => { setRecovery(!recovery); setCode(""); setErr(""); }}>{recovery ? "Use authenticator code" : "Use a recovery code"}</Button>
+          <Button type="button" variant="link" size="sm" className="h-auto p-0 text-muted-foreground" onClick={async () => { try { await send("/api/auth/logout"); } catch {} setStep("password"); setPassword(""); setCode(""); setErr(""); }}>Start over</Button>
         </div>
       </form>
     </AuthCard>
@@ -60,10 +62,10 @@ function Login() {
     <AuthCard title="Sign in" subtitle="Welcome back. Use your QAForge account.">
       <form onSubmit={submitPassword}>
         <FormError text={err} />
-        <Field label="Username"><input autoFocus className={inputCls} autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} /></Field>
-        <Field label="Password"><input className={inputCls} type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
-        <button className={btnCls} disabled={busy || !username || !password}>{busy ? "Signing in…" : "Continue"}</button>
-        <p className="text-xs text-muted mt-4">Forgot your password? Ask an admin to reset it{status?.sso_proxy ? ", or use your company single sign-on" : ""}.</p>
+        <Field label="Username"><Input autoFocus autoComplete="username" value={username} onChange={(e) => setUsername(e.target.value)} /></Field>
+        <Field label="Password"><Input type="password" autoComplete="current-password" value={password} onChange={(e) => setPassword(e.target.value)} /></Field>
+        <Button type="submit" size="lg" className="w-full" disabled={busy || !username || !password}>{busy ? "Signing in…" : "Continue"}</Button>
+        <p className="text-xs text-muted-foreground mt-4">Forgot your password? Ask an admin to reset it{status?.sso_proxy ? ", or use your company single sign-on" : ""}.</p>
       </form>
     </AuthCard>
   );

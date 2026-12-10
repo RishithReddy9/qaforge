@@ -21,7 +21,7 @@ import time
 from dataclasses import dataclass, field
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Optional, Type
+from typing import Optional, Type
 
 import numpy as np
 import yaml
@@ -31,7 +31,6 @@ from app.core.config import settings
 from app.core.observability import current_run, guardrail_event, span
 from app.guardrails.input_guards import redactor
 from app.guardrails.output_guards import SchemaError, validate_schema
-from app.llm import mock as mock_llm
 from app.llm.providers import get_provider, is_content_filter, is_external, is_retriable, is_unavailable
 
 log = logging.getLogger("qaforge.llm")
@@ -143,7 +142,9 @@ class LLMGateway:
     # ------------------------------------------------------------------------------ chat
     def complete(self, *, tier: str, messages: list[dict], schema: Optional[Type[BaseModel]] = None,
                  agent: str = "", sensitive: bool = False, temperature: Optional[float] = 0.2,
-                 max_tokens: int = 6000, mock_hint: Optional[dict] = None) -> LLMResult:
+                 max_tokens: int = 6000, inputs: Optional[dict] = None) -> LLMResult:
+        """`inputs` = the structured data behind the prompt. It is handed to the provider as call metadata (real providers
+        ignore it; evaluation harnesses and test doubles can use it). It is never stored or sent to a model."""
         ctx = current_run.get()
         if ctx and ctx.tokens_used > ctx.token_budget:
             guardrail_event("action", "token_budget", "blocked", {"used": ctx.tokens_used, "budget": ctx.token_budget})
@@ -156,7 +157,7 @@ class LLMGateway:
 
         attempts: list[dict] = []
         with span(f"llm:{tier}", "llm", agent=agent, tier=tier, sensitive=sensitive) as sp:
-            chain = ["mock/" + split_ref(tier_chain(tier)[0])[1]] if settings.is_mock_llm else tier_chain(tier)
+            chain = tier_chain(tier)
             for idx, ref in enumerate(chain):
                 provider_name, model = split_ref(ref)
                 external = is_external(provider_name)
@@ -167,7 +168,7 @@ class LLMGateway:
                 if external and not settings.allow_external_fallback:
                     attempts.append({"model": ref, "skipped": "ALLOW_EXTERNAL_FALLBACK=false"})
                     continue
-                if provider_name != "mock" and not get_provider(provider_name).configured:
+                if not get_provider(provider_name).configured:
                     attempts.append({"model": ref, "skipped": "provider not configured"})
                     continue
 
@@ -176,7 +177,7 @@ class LLMGateway:
                 for attempt in range(tries):
                     try:
                         res = self._call(ref, provider_name, model, caps, safe_messages, schema, temperature,
-                                         max_tokens, agent, mock_hint)
+                                         max_tokens, agent, inputs)
                     except SchemaError as e:
                         attempts.append({"model": ref, "error": f"schema: {str(e)[:200]}"})
                         break  # schema failed even after repair → next fallback
@@ -225,10 +226,10 @@ class LLMGateway:
 
     def _call(self, ref: str, provider_name: str, model: str, caps: dict, messages: list[dict],
               schema: Optional[Type[BaseModel]], temperature: Optional[float], max_tokens: int,
-              agent: str, mock_hint: Optional[dict]) -> LLMResult:
+              agent: str, inputs: Optional[dict]) -> LLMResult:
         t0 = time.perf_counter()
         key = _cache_key(ref, messages, schema, temperature)
-        if settings.llm_cache_enabled and provider_name != "mock":
+        if settings.llm_cache_enabled:
             cached = self._cache_get(key)
             if cached:
                 text, tin, tout = cached
@@ -237,13 +238,11 @@ class LLMGateway:
                                  0.0, cache_hit=True)
 
         def raw_call(msgs: list[dict]) -> tuple[str, int, int]:
-            if provider_name == "mock":
-                text = mock_llm.respond(agent=agent, schema=schema, messages=msgs, hint=mock_hint or {})
-                return text, _est_tokens(msgs), _est_tokens(text)
             p = get_provider(provider_name)
             r = p.chat(model, msgs, json_mode=bool(schema) and caps["json_mode"],
                        temperature=temperature if caps["temperature"] else None,
-                       max_tokens=max_tokens, reasoning_style=not caps["temperature"])
+                       max_tokens=max_tokens, reasoning_style=not caps["temperature"],
+                       meta={"agent": agent, "schema": schema, "inputs": inputs})
             return r.text, r.tokens_in or _est_tokens(msgs), r.tokens_out or _est_tokens(r.text)
 
         text, tin, tout = raw_call(messages)
@@ -262,7 +261,7 @@ class LLMGateway:
                 data = validate_schema(text, schema)  # raises SchemaError → caller moves to next fallback
         latency = int((time.perf_counter() - t0) * 1000)
         cost = (tin * caps["price_in"] + tout * caps["price_out"]) / 1_000_000
-        if settings.llm_cache_enabled and provider_name != "mock":
+        if settings.llm_cache_enabled:
             self._cache_put(key, ref, text, tin, tout)
         return LLMResult(text, data, provider_name, model, tin, tout, latency, cost)
 
@@ -271,8 +270,6 @@ class LLMGateway:
         """Embeddings never fall back to another provider (vectors from different models can't be mixed)."""
         cfg = load_config()["embeddings"]
         ref = cfg["primary"]
-        if settings.is_mock_llm:
-            return mock_llm.hash_embed(texts), "mock/hash-embedding-384"
         provider_name, model = split_ref(ref)
         p = get_provider(provider_name)
         if not p.configured:
@@ -290,8 +287,6 @@ class LLMGateway:
         return arr, ref
 
     def transcribe(self, filename: str, data: bytes) -> str:
-        if settings.is_mock_llm:
-            return mock_llm.MOCK_TRANSCRIPT
         provider_name, model = split_ref(load_config()["speech_to_text"]["primary"])
         with span("transcribe", "llm", model=model):
             return get_provider(provider_name).transcribe(model, filename, data)

@@ -20,7 +20,7 @@ const FLOWS: Record<string, Stage[]> = {
 };
 
 /** A guess at where the run is: gates tell us exactly, other stages follow the run's current step. */
-export default function RunStepper({ workflow, status, currentStep, approvals }: { workflow: string; status: string; currentStep: string; approvals: any[] }) {
+export default function RunStepper({ workflow, status, currentStep, approvals, result }: { workflow: string; status: string; currentStep: string; approvals: any[]; result?: any }) {
   const stages = FLOWS[workflow];
   if (!stages) return null;
   const gateState = (g?: string) => { const a = g ? approvals.filter((x) => x.gate === g) : []; return a.some((x) => x.status === "pending") ? "pending" : a.length ? "done" : ""; };
@@ -33,15 +33,20 @@ export default function RunStepper({ workflow, status, currentStep, approvals }:
     <ol className="mb-5 flex gap-1 overflow-x-auto pb-1" aria-label="Progress">
       {stages.map((s, i) => {
         const gs = gateState(s.gate);
-        const state = gs === "pending" ? "waiting" : finished || gs === "done" || (cur >= 0 && i < cur) ? "done" : i === cur ? (failed ? "failed" : "active") : "todo";
-        const dot = { done: "bg-teal text-white", active: "bg-indigo text-white qf-pulse", waiting: "bg-amber text-white qf-pulse", failed: "bg-rose text-white", todo: "bg-line text-muted" }[state];
+        // a finished run only counts the optional steps as done if they really happened
+        const autoFailed = workflow === "story_to_tests" && s.label === "Automate" && result?.automation && !result.automation.result?.ok;
+        const prStatus = result?.pull_request?.status;
+        const skipped = workflow === "story_to_tests" && finished && gs === "" &&
+          ((s.label === "Automate" && !result?.automation) || (s.label === "Pull request" && (!prStatus || ["skipped", "not_configured", "rejected"].includes(prStatus))));
+        const state = autoFailed ? "failed" : skipped ? "skipped" : gs === "pending" ? "waiting" : finished || gs === "done" || (cur >= 0 && i < cur) ? "done" : i === cur ? (failed ? "failed" : "active") : "todo";
+        const dot = { done: "bg-teal text-card", active: "bg-primary text-card qf-pulse", waiting: "bg-amber text-card qf-pulse", failed: "bg-rose text-card", skipped: "bg-border text-muted-foreground", todo: "bg-border text-muted-foreground" }[state];
         return (
           <li key={s.label} className="flex-1 min-w-[84px]" aria-current={state === "active" || state === "waiting" ? "step" : undefined}>
             <div className="flex items-center">
-              <span className={`h-6 w-6 shrink-0 rounded-full grid place-items-center text-[11px] font-semibold ${dot}`}>{state === "done" ? "✓" : state === "waiting" ? "!" : i + 1}</span>
-              {i < stages.length - 1 && <span className={`h-0.5 flex-1 mx-1 ${state === "done" ? "bg-teal" : "bg-line"}`} />}
+              <span className={`h-6 w-6 shrink-0 rounded-full grid place-items-center text-[11px] font-semibold ${dot}`}>{state === "done" ? "✓" : state === "waiting" ? "!" : state === "failed" ? "×" : state === "skipped" ? "–" : i + 1}</span>
+              {i < stages.length - 1 && <span className={`h-0.5 flex-1 mx-1 ${state === "done" ? "bg-teal" : "bg-border"}`} />}
             </div>
-            <div className={`mt-1 text-[11px] leading-tight ${state === "todo" ? "text-muted" : "text-navy font-medium"}`}>{s.label}{state === "waiting" && <span className="block text-amber font-normal">needs you</span>}</div>
+            <div className={`mt-1 text-[11px] leading-tight ${state === "todo" ? "text-muted-foreground" : "text-heading font-medium"}`}>{s.label}{state === "skipped" && <span className="block text-muted-foreground font-normal">not done</span>}{state === "failed" && <span className="block text-rose font-normal">failed</span>}{state === "waiting" && <span className="block text-amber font-normal">needs you</span>}</div>
           </li>
         );
       })}

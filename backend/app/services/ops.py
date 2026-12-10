@@ -10,7 +10,6 @@ from app.db.models import (Defect, Failure, QuarantinedTest, Requirement, TestCa
                            WorkflowRun)
 from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
-from app.rag.graph import link
 
 
 def sync_ci(project: str) -> dict:

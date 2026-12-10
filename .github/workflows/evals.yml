@@ -1,0 +1,85 @@
+# The eval gate: real models, real keys. Keys come from Azure Key Vault through OIDC, never from GitHub secrets.
+name: Evals
+on:
+  pull_request:
+    paths:
+      - "backend/app/agents/**"        # agents, specs and prompts
+      - "backend/app/llm/**"
+      - "evals/**"
+      - "backend/app/governance/policy.yaml"
+      - ".github/workflows/evals.yml"
+      - "scripts/ci/kv_env.sh"
+      - "scripts/ci/scorecard.py"
+  schedule:
+    - cron: "30 20 * * *"              # 02:00 India time, on main: this scorecard is the baseline PRs are compared with
+  workflow_dispatch:
+  workflow_call:
+permissions:
+  contents: read
+concurrency:
+  group: evals-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  evals:
+    name: Eval gate
+    # Pull requests from forks get no OIDC token and must never get model keys: they are skipped.
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: evals                 # OIDC subject: repo:<owner>/<repo>:environment:evals
+    permissions:
+      contents: read
+      id-token: write                  # lets the job ask Azure for a short-lived token
+      pull-requests: write             # post the scorecard comment
+      actions: read                    # find the last scorecard from main
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.12", cache: pip, cache-dependency-path: backend/requirements.txt }
+      - run: pip install -r backend/requirements.txt -r backend/requirements-eval.txt
+      - name: Azure login (OIDC, no stored key)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.EVALS_AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Load model settings from Key Vault
+        env: { KEY_VAULT_NAME: "${{ vars.KEY_VAULT_NAME }}" }
+        run: bash scripts/ci/kv_env.sh
+      - name: Build the demo data and knowledge base
+        env: { QAFORGE_DATA_DIR: "${{ runner.temp }}/qaforge-data", QAFORGE_SKIP_DOTENV: "1", PYTHONUTF8: "1" }
+        run: |
+          git config --global user.name "QAForge CI" && git config --global user.email "ci@localhost"
+          mkdir -p "$QAFORGE_DATA_DIR"
+          python seed/build_seed.py
+          python scripts/dev.py ingest
+      - name: Run the evals
+        id: run
+        env: { QAFORGE_DATA_DIR: "${{ runner.temp }}/qaforge-data", QAFORGE_SKIP_DOTENV: "1", PYTHONUTF8: "1", DEEPEVAL_TELEMETRY_OPT_OUT: "YES" }
+        working-directory: backend
+        run: |
+          set -o pipefail
+          python ../evals/run_evals.py 2>&1 | tee "$RUNNER_TEMP/evals.log"
+      - name: Fetch the baseline scorecard from main
+        if: always()
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          run_id=$(gh run list --workflow evals.yml --branch main --status success --limit 1 --json databaseId --jq '.[0].databaseId' || true)
+          if [ -n "$run_id" ]; then gh run download "$run_id" -n eval-scorecard -D "$RUNNER_TEMP/baseline" || true; fi
+      - name: Build the scorecard
+        if: always()
+        run: |
+          python scripts/ci/scorecard.py "$RUNNER_TEMP/evals.log" --json "$RUNNER_TEMP/scorecard.json" --md "$RUNNER_TEMP/scorecard.md" \
+            --baseline "$RUNNER_TEMP/baseline/scorecard.json" --header "Commit \`${GITHUB_SHA::7}\` · [job log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
+          cat "$RUNNER_TEMP/scorecard.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: eval-scorecard
+          path: ${{ runner.temp }}/scorecard.json
+          retention-days: 90
+      - name: Post the scorecard on the pull request
+        if: always() && github.event_name == 'pull_request'
+        env: { GH_TOKEN: "${{ github.token }}", PR: "${{ github.event.pull_request.number }}" }
+        run: gh pr comment "$PR" --body-file "$RUNNER_TEMP/scorecard.md" --edit-last --create-if-none

@@ -11,10 +11,3 @@ frontend/tsconfig.tsbuildinfo
 .playwright-mcp/
 .deepeval/
 .deepeval
-
-venv/
-*.zip
-diag_*.py
-local.env
-deploy/.env
-/sample-app/

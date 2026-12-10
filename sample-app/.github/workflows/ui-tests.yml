@@ -1,0 +1,36 @@
+# ShopPay UI tests on GitHub's machines (nothing to install locally).
+# QAForge polls the GitHub API for finished runs, downloads the "reports" artifact (junit.xml + a DOM snapshot of
+# every test) and triages the failures. Start a run from the Actions tab ("Run workflow") or by pushing to main.
+name: ui-tests
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  ui-tests:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: pip install -r requirements.txt
+      - run: python -m playwright install --with-deps chromium
+      - name: Start the app under test
+        run: |
+          nohup python -m uvicorn app.main:app --port 8100 > app.log 2>&1 &
+          for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:8100/ && break; sleep 1; done
+      - name: UI tests (Playwright)
+        env:
+          SAMPLE_APP_URL: http://localhost:8100
+          QAFORGE_DOM_DIR: reports/dom
+        run: python -m pytest tests -p no:cacheprovider --browser chromium --junitxml=reports/junit.xml
+      - name: Upload reports for QAForge
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: reports
+          retention-days: 7

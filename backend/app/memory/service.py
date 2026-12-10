@@ -45,7 +45,7 @@ def learn_from_feedback(project: str, run_id: str) -> list[str]:
     useful = [f for f in fbs if f["decision"] in ("edited", "rejected")]
     if not useful:
         return []
-    res = gateway.complete(tier="fast", agent="memory", schema=MemoryLessons, mock_hint={"feedback": useful},
+    res = gateway.complete(tier="fast", agent="memory", schema=MemoryLessons, inputs={"feedback": useful},
                            messages=[{"role": "system", "content":
                                       "You turn a tester's edits and rejections of AI-written test cases into short, "
                                       "reusable writing conventions for future test cases. Only generalisable lessons; "

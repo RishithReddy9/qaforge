@@ -1,73 +1,243 @@
 @import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
 
-@theme {
-  --color-navy: #1b2540;
-  --color-ink: #2b3448;
-  --color-muted: #6b7385;
-  --color-teal: #0e8c7f;
-  --color-teal-soft: #e3f4f1;
-  --color-indigo: #3d4fb8;
-  --color-indigo-soft: #e8ebfa;
-  --color-amber: #c77700;
-  --color-amber-soft: #fff3dd;
-  --color-rose: #b83d5a;
-  --color-rose-soft: #fbe8ed;
-  --color-line: #e3e6ec;
-  --color-canvas: #f6f7fa;
-  --font-sans: ui-sans-serif, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+@custom-variant dark (&:is(.dark *));
+
+/* ------------------------------------------------------------------------------------------------
+   QAForge theme.  One dominant colour (verdigris ink, hue ~205) and one sharp accent (ember, hue ~42).
+   Everything else is neutral paper/ink or a status colour. Every colour lives here as a CSS variable.
+   Status colours keep their meaning on every page: ok = pass, warn = needs a person, bad = failed/blocked.
+   ------------------------------------------------------------------------------------------------ */
+:root {
+  /* surfaces */
+  --background: oklch(0.968 0.009 92);          /* warm paper */
+  --foreground: oklch(0.27 0.035 215);          /* body ink */
+  --card: oklch(0.992 0.005 92);
+  --card-foreground: oklch(0.27 0.035 215);
+  --popover: oklch(0.995 0.004 92);
+  --popover-foreground: oklch(0.27 0.035 215);
+  --heading: oklch(0.2 0.05 218);               /* deepest ink: headings */
+
+  /* dominant */
+  --primary: oklch(0.4 0.078 207);
+  --primary-foreground: oklch(0.985 0.006 92);
+  --primary-soft: oklch(0.94 0.025 205);
+  --secondary: oklch(0.94 0.012 195);
+  --secondary-foreground: oklch(0.3 0.05 212);
+  --muted: oklch(0.95 0.01 195);
+  --muted-foreground: oklch(0.49 0.028 215);
+  --accent: oklch(0.945 0.02 200);
+  --accent-foreground: oklch(0.27 0.05 212);
+
+  /* sharp accent */
+  --ember: oklch(0.7 0.19 42);
+  --ember-ink: oklch(0.52 0.18 38);             /* ember as text on paper (contrast >= 4.5) */
+
+  /* lines and focus */
+  --border: oklch(0.89 0.014 190);
+  --input: oklch(0.86 0.016 190);
+  --ring: oklch(0.7 0.19 42);
+
+  /* status */
+  --ok: oklch(0.5 0.12 158);          --ok-soft: oklch(0.95 0.04 158);
+  --warn: oklch(0.52 0.13 68);        --warn-soft: oklch(0.955 0.06 85);
+  --bad: oklch(0.52 0.19 20);         --bad-soft: oklch(0.955 0.03 15);
+  --destructive: oklch(0.52 0.19 20);
+
+  /* app shell */
+  --sidebar: oklch(0.235 0.048 214);
+  --sidebar-foreground: oklch(0.93 0.012 200);
+  --sidebar-primary: oklch(0.7 0.19 42);
+  --sidebar-primary-foreground: oklch(0.2 0.05 218);
+  --sidebar-accent: oklch(0.31 0.05 212);
+  --sidebar-accent-foreground: oklch(0.98 0.006 92);
+  --sidebar-border: oklch(0.32 0.04 212);
+  --sidebar-ring: oklch(0.7 0.19 42);
+
+  --chart-1: oklch(0.4 0.078 207);
+  --chart-2: oklch(0.7 0.19 42);
+  --chart-3: oklch(0.5 0.12 158);
+  --chart-4: oklch(0.52 0.13 68);
+  --chart-5: oklch(0.52 0.19 20);
+  --radius: 0.5rem;
+
+  /* atmosphere (layered backgrounds) */
+  --glow-a: oklch(0.82 0.09 205 / .35);
+  --glow-b: oklch(0.85 0.12 55 / .28);
+  --grid: oklch(0.4 0.05 210 / .07);
 }
 
-html { scroll-behavior: smooth; }
-body { background: var(--color-canvas); color: var(--color-ink); -webkit-font-smoothing: antialiased; }
-pre { white-space: pre-wrap; word-break: break-word; }
-h1 { font-size: clamp(1.25rem, 1.05rem + 1vw, 1.75rem); }
+.dark {
+  color-scheme: dark;
+  --background: oklch(0.185 0.03 220);
+  --foreground: oklch(0.92 0.012 200);
+  --card: oklch(0.23 0.035 218);
+  --card-foreground: oklch(0.92 0.012 200);
+  --popover: oklch(0.25 0.038 218);
+  --popover-foreground: oklch(0.92 0.012 200);
+  --heading: oklch(0.97 0.01 195);
+
+  --primary: oklch(0.8 0.1 195);
+  --primary-foreground: oklch(0.2 0.05 218);
+  --primary-soft: oklch(0.3 0.05 212);
+  --secondary: oklch(0.29 0.04 215);
+  --secondary-foreground: oklch(0.92 0.012 200);
+  --muted: oklch(0.27 0.035 216);
+  --muted-foreground: oklch(0.72 0.03 205);
+  --accent: oklch(0.3 0.045 214);
+  --accent-foreground: oklch(0.95 0.01 200);
+
+  --ember: oklch(0.74 0.17 48);
+  --ember-ink: oklch(0.78 0.15 52);
+
+  --border: oklch(0.34 0.035 215);
+  --input: oklch(0.38 0.04 215);
+  --ring: oklch(0.74 0.17 48);
+
+  --ok: oklch(0.8 0.14 160);          --ok-soft: oklch(0.31 0.06 160);
+  --warn: oklch(0.82 0.13 78);        --warn-soft: oklch(0.33 0.06 75);
+  --bad: oklch(0.76 0.14 18);         --bad-soft: oklch(0.32 0.07 18);
+  --destructive: oklch(0.72 0.17 20);
+
+  --sidebar: oklch(0.15 0.03 220);
+  --sidebar-border: oklch(0.27 0.035 216);
+  --sidebar-accent: oklch(0.25 0.04 214);
+
+  --chart-1: oklch(0.8 0.1 195);
+  --chart-2: oklch(0.74 0.17 48);
+  --chart-3: oklch(0.8 0.14 160);
+  --chart-4: oklch(0.82 0.13 78);
+  --chart-5: oklch(0.76 0.14 18);
+
+  --glow-a: oklch(0.45 0.09 205 / .35);
+  --glow-b: oklch(0.5 0.14 45 / .18);
+  --grid: oklch(0.8 0.05 205 / .06);
+}
+
+@theme inline {
+  /* type: Bricolage Grotesque body, Fraunces display, JetBrains Mono (next/font in layout.tsx) */
+  --font-sans: var(--font-bricolage), ui-sans-serif, sans-serif;
+  --font-display: var(--font-fraunces), ui-serif, serif;
+  --font-heading: var(--font-fraunces), ui-serif, serif;
+  --font-mono: var(--font-jetbrains), ui-monospace, monospace;
+
+  /* shadcn tokens */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-primary-soft: var(--primary-soft);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+  --color-chart-1: var(--chart-1);
+  --color-chart-2: var(--chart-2);
+  --color-chart-3: var(--chart-3);
+  --color-chart-4: var(--chart-4);
+  --color-chart-5: var(--chart-5);
+  --color-sidebar: var(--sidebar);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-ring: var(--sidebar-ring);
+
+  /* QAForge tokens */
+  --color-ember: var(--ember);
+  --color-ember-ink: var(--ember-ink);
+  --color-heading: var(--heading);
+
+  /* Status colours (ok / needs a person / failed): the names stay `teal`, `amber`, `rose`, with a `-soft` tint for fills. */
+  --color-teal: var(--ok);
+  --color-teal-soft: var(--ok-soft);
+  --color-amber: var(--warn);
+  --color-amber-soft: var(--warn-soft);
+  --color-rose: var(--bad);
+  --color-rose-soft: var(--bad-soft);
+
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+@layer base {
+  * { @apply border-border outline-ring/50; }
+  html { @apply font-sans; scroll-behavior: smooth; }
+  body {
+    @apply text-foreground antialiased;
+    background-color: var(--background);
+    /* layered atmosphere: two soft glows over a fine engineering grid over paper */
+    background-image:
+      radial-gradient(60rem 40rem at 105% -10%, var(--glow-b), transparent 60%),
+      radial-gradient(70rem 45rem at -10% -15%, var(--glow-a), transparent 60%),
+      linear-gradient(var(--grid) 1px, transparent 1px),
+      linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+    background-size: auto, auto, 32px 32px, 32px 32px;
+    background-attachment: fixed;
+  }
+  pre { white-space: pre-wrap; word-break: break-word; }
+  h1, h2, h3 { @apply text-heading; }
+}
 
 /* keyboard focus is always visible */
-:focus-visible { outline: 2px solid var(--color-indigo); outline-offset: 2px; border-radius: 6px; }
+:focus-visible { outline: 2px solid var(--ring); outline-offset: 2px; border-radius: 6px; }
 button, a, [role="button"] { -webkit-tap-highlight-color: transparent; }
 @media (pointer: coarse) { button, .qf-tap { min-height: 40px; } }
 
-/* motion */
+/* motion: the page-load reveal itself lives in components/PageReveal.tsx (Motion); these are small utilities */
 @keyframes qf-pop { from { opacity: 0; transform: translateY(6px) scale(.98); } to { opacity: 1; transform: none; } }
 @keyframes qf-fade { from { opacity: 0; } to { opacity: 1; } }
 @keyframes qf-shimmer { 0% { background-position: 100% 0; } 100% { background-position: -100% 0; } }
-@keyframes qf-pulse { 0%, 100% { box-shadow: 0 0 0 0 rgb(61 79 184 / .45); } 70% { box-shadow: 0 0 0 8px rgb(61 79 184 / 0); } }
+@keyframes qf-pulse { 0%, 100% { box-shadow: 0 0 0 0 oklch(0.7 0.19 42 / .5); } 70% { box-shadow: 0 0 0 8px oklch(0.7 0.19 42 / 0); } }
 .qf-pop { animation: qf-pop .18s ease-out; }
 .qf-fade { animation: qf-fade .2s ease-out; }
-.qf-skeleton { background: linear-gradient(90deg, var(--color-line) 25%, var(--color-canvas) 37%, var(--color-line) 63%); background-size: 200% 100%; animation: qf-shimmer 1.4s linear infinite; border-radius: 8px; }
+.qf-skeleton { background: linear-gradient(90deg, var(--border) 25%, var(--background) 37%, var(--border) 63%); background-size: 200% 100%; animation: qf-shimmer 1.4s linear infinite; border-radius: 8px; }
 .qf-pulse { animation: qf-pulse 2s infinite; }
+.no-scrollbar { scrollbar-width: none; }
+.no-scrollbar::-webkit-scrollbar { display: none; }
 @media (prefers-reduced-motion: reduce) {
   html { scroll-behavior: auto; }
   *, *::before, *::after { animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
+
+/* sidebar: deep ink with a faint ember glow at the foot */
+.qf-sidebar {
+  background-color: var(--sidebar);
+  background-image:
+    radial-gradient(22rem 16rem at 0% 100%, oklch(0.7 0.19 42 / .16), transparent 70%),
+    radial-gradient(20rem 20rem at 100% 0%, oklch(0.6 0.09 205 / .22), transparent 70%);
 }
 
 /* tables turn into cards on phones (cells get data-label from the header, see Table in ui.tsx) */
 @media (max-width: 639px) {
   .qf-stack thead { display: none; }
   .qf-stack, .qf-stack tbody, .qf-stack tr, .qf-stack td { display: block; width: 100%; }
-  .qf-stack tr { border: 1px solid var(--color-line); border-radius: 12px; padding: 8px 12px; margin-bottom: 10px; background: var(--color-canvas); }
-  .qf-stack tbody { --tw-divide-y-reverse: 0; }
-  .qf-stack td { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0 !important; text-align: right; }
-  .qf-stack td::before { content: attr(data-label); color: var(--color-muted); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; text-align: left; flex-shrink: 0; padding-top: 2px; }
+  .qf-stack tr { border: 1px solid var(--border); border-radius: 12px; padding: 8px 12px; margin-bottom: 10px; background: var(--muted); }
+  .qf-stack td { display: flex; justify-content: space-between; gap: 12px; padding: 4px 0 !important; text-align: right; white-space: normal; height: auto; }
+  .qf-stack td::before { content: attr(data-label); color: var(--muted-foreground); font-size: 11px; text-transform: uppercase; letter-spacing: .04em; text-align: left; flex-shrink: 0; padding-top: 2px; }
   .qf-stack td[data-label=""]::before { display: none; }
 }
 
-/* ------------------------------------------------------------------ dark mode */
-.dark { color-scheme: dark;
-  --color-canvas: #0d1220; --color-line: #29324e; --color-ink: #d9dfee; --color-muted: #98a1ba;
-  --color-teal: #3fd3c2; --color-teal-soft: #0e3a37; --color-indigo: #98a5ff; --color-indigo-soft: #1f2850;
-  --color-amber: #f2aa44; --color-amber-soft: #3b2b0d; --color-rose: #ff90aa; --color-rose-soft: #45202b; }
-.dark .bg-white { background-color: #151c30; }
-.dark .text-navy { color: #e9edf9; }
-.dark .bg-gray-50 { background-color: #101729; }
-.dark .border-gray-300, .dark .border-gray-200 { border-color: #3a4568; }
-.dark .bg-indigo { background-color: #4a5bd0; }
-.dark .bg-amber { background-color: #b86a00; }
-.dark .bg-teal { background-color: #0e8c7f; }
-.dark .hover\:bg-\[\#3343a0\]:hover { background-color: #5a6be0; }
-.dark input, .dark textarea, .dark select { background-color: #0d1220; color: var(--color-ink); }
-.dark ::placeholder { color: #6e7894; }
-.dark .shadow-lg { box-shadow: 0 10px 30px rgb(0 0 0 / .5); }
+/* Dark-mode form fields follow the theme (native controls that are not shadcn). */
+.dark ::placeholder { color: var(--muted-foreground); }
 
 /* approve/reject buttons disappear when the viewer's role may not decide (see RequestBar in GatePanel) */
 fieldset[disabled] .qf-decide { display: none; }

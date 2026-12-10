@@ -1,0 +1,41 @@
+# Run from this folder:  docker compose --env-file .env up -d --build
+services:
+  api:
+    build: { context: .., dockerfile: backend/Dockerfile }
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      FRONTEND_ORIGIN: https://${DOMAIN}
+      QAFORGE_COOKIE_SECURE: "true"
+      QAFORGE_AUTH: "on"
+    volumes:
+      - qaforge-data:/data          # databases, evidence, saved connections, encryption key: back this up
+      - qaforge-repo:/repo          # optional: a clone of the application under test (CODE_REPO_PATH=/repo)
+    expose: ["8000"]                # not published: only the proxy can reach it
+    networks: [internal]
+
+  web:
+    build:
+      context: ../frontend
+      args: { NEXT_PUBLIC_API_URL: "" }
+    restart: unless-stopped
+    expose: ["3000"]
+    networks: [internal]
+
+  proxy:
+    image: caddy:2
+    restart: unless-stopped
+    ports: ["80:80", "443:443"]
+    environment: { DOMAIN: "${DOMAIN}" }
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy-data:/data            # the HTTPS certificate lives here
+    depends_on: [api, web]
+    networks: [internal]
+
+networks:
+  internal: {}
+volumes:
+  qaforge-data: {}
+  qaforge-repo: {}
+  caddy-data: {}

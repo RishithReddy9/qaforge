@@ -1,4 +1,5 @@
 "use client";
+import { Button } from "@/components/ui/button";
 import { createContext, ReactNode, useCallback, useContext, useEffect, useLayoutEffect, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
 import { useAuth } from "../lib/auth";
@@ -111,18 +112,18 @@ export function TourProvider({ children }: { children: ReactNode }) {
             <div className="absolute rounded-xl pointer-events-none transition-all duration-300 qf-pulse"
               style={{ left: rect.left - pad, top: rect.top - pad, width: rect.width + pad * 2, height: rect.height + pad * 2, boxShadow: "0 0 0 9999px rgba(10,15,30,.62)" }} />
           ) : <div className="absolute inset-0 bg-[rgba(10,15,30,.62)]" />}
-          <div className="absolute bg-white border border-line rounded-2xl shadow-lg p-4 qf-pop" style={cardStyle}>
+          <div className="absolute bg-card border border-border rounded-2xl shadow-lg p-4 qf-pop" style={cardStyle}>
             <div className="flex items-center justify-between mb-1">
               <span className="text-[11px] font-semibold uppercase tracking-wider text-teal">{tour.label} · {i + 1} of {tour.steps.length}</span>
-              <button onClick={() => finish()} className="text-xs text-muted hover:text-ink underline">Skip tour</button>
+              <Button variant="link" size="xs" className="h-auto p-0 text-muted-foreground" onClick={() => finish()}>Skip tour</Button>
             </div>
-            <h3 className="text-[15px] font-semibold text-navy">{step.title}</h3>
-            <p className="text-sm text-ink mt-1 leading-relaxed">{step.body}</p>
+            <h3 className="text-[15px] font-semibold text-heading">{step.title}</h3>
+            <p className="text-sm text-foreground mt-1 leading-relaxed">{step.body}</p>
             <div className="flex items-center justify-between mt-3.5">
-              <div className="flex gap-1" aria-hidden>{tour.steps.map((_, n) => <span key={n} className={`h-1.5 rounded-full transition-all ${n === i ? "w-4 bg-indigo" : "w-1.5 bg-line"}`} />)}</div>
+              <div className="flex gap-1" aria-hidden>{tour.steps.map((_, n) => <span key={n} className={`h-1.5 rounded-full transition-all ${n === i ? "w-4 bg-primary" : "w-1.5 bg-border"}`} />)}</div>
               <div className="flex gap-2">
-                {i > 0 && <button className="px-3 py-1.5 text-sm rounded-lg border border-line text-ink hover:bg-canvas" onClick={() => setI(i - 1)}>Back</button>}
-                <button autoFocus className="px-3.5 py-1.5 text-sm rounded-lg bg-indigo text-white font-medium hover:opacity-90" onClick={() => (last ? finish() : setI(i + 1))}>{last ? "Done" : i === 0 ? "Start" : "Next"}</button>
+                {i > 0 && <Button variant="outline" onClick={() => setI(i - 1)}>Back</Button>}
+                <Button autoFocus onClick={() => (last ? finish() : setI(i + 1))}>{last ? "Done" : i === 0 ? "Start" : "Next"}</Button>
               </div>
             </div>
           </div>

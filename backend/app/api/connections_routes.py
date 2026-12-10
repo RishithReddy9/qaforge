@@ -1,13 +1,12 @@
-"""Connections (Jira/Confluence, TestRail, GitHub Actions) and the guided test drive."""
+"""Connections (Jira/Confluence, TestRail, GitHub Actions): saved settings and project discovery."""
 from __future__ import annotations
 
-from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from app.connections import discover, store, testdrive
-from app.governance.roles import require_role, resolve_user
+from app.connections import discover, store
+from app.governance.roles import require_role
 
 router = APIRouter(prefix="/api")
 
@@ -70,49 +69,3 @@ def discover_what(what: str, body: DiscoverIn) -> list[dict]:
         raise HTTPException(502, str(e))
     raise HTTPException(404, "unknown list")
 
-
-# ------------------------------------------------------------------------------------------------ test drive
-class ConfirmIn(BaseModel):
-    confirm: bool = False
-
-
-def _guard(fn, *a):
-    try:
-        return fn(*a)
-    except testdrive.NotReady as e:
-        raise HTTPException(409, str(e))
-    except discover.DiscoverError as e:
-        raise HTTPException(502, str(e))
-
-
-@router.get("/test-drive")
-def drive_status() -> dict:
-    return testdrive.checklist()
-
-
-@router.get("/test-drive/preview/{what}")
-def drive_preview(what: str) -> dict:
-    if what == "jira":
-        return _guard(testdrive.preview_jira)
-    if what == "github":
-        return _guard(testdrive.preview_github)
-    raise HTTPException(404, "unknown step")
-
-
-@router.post("/test-drive/apply/{what}")
-def drive_apply(what: str, body: ConfirmIn, request: Request) -> dict:
-    user = require_role(request, "admin_actions")
-    if not body.confirm:
-        raise HTTPException(422, "confirm must be true: review the preview first")
-    if what == "jira":
-        return _guard(testdrive.apply_jira, user)
-    if what == "github":
-        return _guard(testdrive.apply_github, user)
-    if what == "ci":
-        return {"requested": _guard(testdrive.dispatch_ci, user)}
-    raise HTTPException(404, "unknown step")
-
-
-@router.post("/test-drive/ingest")
-def drive_ingest(request: Request) -> dict:
-    return _guard(testdrive.run_ingest, resolve_user(request))

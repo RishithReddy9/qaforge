@@ -11,6 +11,7 @@ from app.agents.schemas import (AnalysisReport, ConditionSet, CritiqueReport, Re
 from app.llm.gateway import gateway
 from app.guardrails.input_guards import scan_injection, wrap_untrusted
 from app.guardrails.output_guards import check_grounding
+from app.safety import azure_guardrails
 from app.memory.service import recent_episodes, team_memory
 from app.rag.retriever import format_context
 
@@ -101,7 +102,7 @@ class RequirementsAnalyst(BaseAgent):
 
             def ask_batch(user: str, hint: dict) -> dict:
                 res = gateway.complete(
-                    tier="fast", agent="question_resolver", schema=ResolutionBatch, mock_hint=hint, max_tokens=4000,
+                    tier="fast", agent="question_resolver", schema=ResolutionBatch, inputs=hint, max_tokens=4000,
                     messages=[{"role": "system", "content":
                                "You decide whether project evidence ALREADY answers questions about a user story. "
                                "For each question id return answered=true only if one evidence item states the answer "
@@ -127,7 +128,7 @@ class TestDesigner(BaseAgent):
             assumptions = analysis.get("assumptions", [])
             story_text = f"{ctx['story']['title']} {ctx['story'].get('description', '')}"
             std = clarification.standard_checks_for(ctx["story"].get("module", ""), story_text)
-            from app.aitest.standard import ai_standard_checks
+            from app.agents.ai_checks import ai_standard_checks
             std = std + [c for c in ai_standard_checks(story_text) if c["name"] not in {x["name"] for x in std}]
             user = (f"STORY:\n{wrap_untrusted(dumps(ctx['story']), 'jira')}\n\nPO ANSWERS: {dumps(answers)}\n\n"
                     f"ASSUMPTIONS (treat as requirements; 'resolved' ones are decided facts with a source):\n{dumps(assumptions, 5000)}\n\n"
@@ -222,6 +223,9 @@ class Critic(BaseAgent):
                 if similarity(a["title"], b["title"]) >= 0.8:
                     dups.append(f"{b['id']} duplicates {a['id']}")
         ungrounded = check_grounding(cases, known_sources)
+        azure_bad = azure_guardrails.ungrounded_cases(cases, dumps({"story": story, "conditions": conditions}, 40000))
+        if azure_bad:                                           # GUARDRAIL_PROVIDER=azure|both: Content Safety groundedness
+            ungrounded = sorted(set(ungrounded) | set(azure_bad))
         return {"coverage_gaps": gaps, "duplicates": dups, "ungrounded": ungrounded, "covered_by_existing": by_existing}
 
     def review(self, story: dict, conditions: list[dict], cases: list[dict], existing: list[dict],

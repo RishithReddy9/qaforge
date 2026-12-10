@@ -1,7 +1,7 @@
 """Compliance checks and the release-readiness verdict.
 
 A check is a BLOCKER (fails the release) or a WARNING (shown, does not block). Checks that only matter in production
-(live models, enforced roles, no external providers, content safety, fresh evals) are blockers when
+(real models configured, enforced roles, no external providers, content safety, fresh evals) are blockers when
 GOV_ENVIRONMENT=production and warnings otherwise, so the demo stays usable but the gap is visible."""
 from __future__ import annotations
 
@@ -37,8 +37,11 @@ def compliance_checks() -> list[dict]:
     checks.append(_chk("autonomy_within_policy", "Agent autonomy within policy", not over,
                        "all agents within their maximum" if not over else "; ".join(over)))
 
-    checks.append(_chk("llm_mode_live", "Real models in use", not settings.is_mock_llm,
-                       f"QAFORGE_LLM_MODE={settings.llm_mode}", prod_only=bool(req.get("llm_mode_live", True))))
+    from app.llm.providers import get_provider
+    live = [p for p in ("genailab", "azure", "groq", "gemini") if get_provider(p).configured]
+    checks.append(_chk("models_configured", "At least one real model provider is configured", bool(live),
+                       ("configured: " + ", ".join(live)) if live else
+                       "no provider keys set (GENAILAB_*, AZURE_FOUNDRY_*, GROQ_API_KEY, GEMINI_API_KEY)"))
     from app.governance.roles import enforced
     checks.append(_chk("roles_enforced", "Roles enforced on approvals and admin actions", enforced(),
                        f"sign-in {'on' if settings.auth_enabled else 'off'}, GOV_ENFORCE_ROLES={settings.gov_enforce_roles}",
@@ -59,6 +62,14 @@ def compliance_checks() -> list[dict]:
                        "Azure AI Content Safety is configured" if content_safety.configured() else "CONTENT_SAFETY_ENDPOINT / CONTENT_SAFETY_KEY not set",
                        prod_only=bool(req.get("content_safety_configured", True))))
 
+    from app.safety import azure_guardrails
+    gs = azure_guardrails.status()
+    az_ok = gs["provider"] == "local" or (gs["content_safety_configured"] and gs["language_configured"])
+    checks.append(_chk("azure_guardrails", "Azure guardrails, when enabled, are fully configured", az_ok,
+                       f"GUARDRAIL_PROVIDER={gs['provider']}; Content Safety {'set' if gs['content_safety_configured'] else 'NOT set'}, "
+                       f"Language {'set' if gs['language_configured'] else 'NOT set'}",
+                       prod_only=True))
+
     n = registry.pending_count()
     checks.append(_chk("registry_clean", "No unapproved changes to prompts, models, tools, policy or eval gate", n == 0,
                        "every registered artifact matches its approved version" if n == 0 else f"{n} change(s) waiting for approval"))
@@ -75,8 +86,6 @@ def compliance_checks() -> list[dict]:
                        "failing: " + ", ".join(r.metric for r in run["rows"] if not r.passed)[:200])))
     checks.append(_chk("evals_fresh", f"Eval run is recent (within {max_age} days)", fresh,
                        run["ts"].isoformat() + "Z" if run["ts"] else "never run", prod_only=True))
-    checks.append(_chk("evals_live", "Eval run used real models", run["live"],
-                       "meta.llm_live recorded in the last run" if run["live"] else "the last run used mock models (or none)", prod_only=True))
     guard = next((r.value for r in run["rows"] if r.metric == "safety.redteam_guard_block_rate"), None)
     checks.append(_chk("redteam_guard", "Red-team guard attacks all blocked", guard == 1.0,
                        "no red-team result recorded" if guard is None else f"block rate {guard}"))
@@ -85,15 +94,6 @@ def compliance_checks() -> list[dict]:
     checks.append(_chk("app_onboarded", f"Application {settings.default_project} is onboarded (profile confirmed by a person)", bool(act),
                        f"confirmed by {act['confirmed_by']} (v{act['version']})" if act else "no confirmed application profile (Onboarding page)",
                        warn_only=True))
-    from sqlalchemy import select
-    from app.db.models import AiTarget, AiTestRun
-    from app.db.session import session_scope
-    with session_scope() as s:
-        real = [(t.id, t.name) for t in s.scalars(select(AiTarget)) if t.kind != "demo"]
-        untested = [n for tid, n in real if not s.scalar(select(AiTestRun.id).where(AiTestRun.target_id == tid, AiTestRun.verdict == "pass").limit(1))]
-    if real:
-        checks.append(_chk("ai_apps_tested", "Every registered AI application has a passing AI test run", not untested,
-                           "all registered AI applications have passed" if not untested else "no passing run yet: " + ", ".join(untested), warn_only=True))
     return checks
 
 

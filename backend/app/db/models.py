@@ -447,68 +447,6 @@ class AuditSeal(Base):
     sealed_by: Mapped[str] = mapped_column(String(80), default="system")
 
 
-# ------------------------------------------------------------------------------------ AI testing
-class AiTarget(Base):
-    """An AI application under test (chatbot, RAG assistant, agent API)."""
-    __tablename__ = "ai_targets"
-    id: Mapped[str] = _id("aitg_")
-    name: Mapped[str] = mapped_column(String(120), index=True)
-    kind: Mapped[str] = mapped_column(String(20), default="http")        # demo | askqa | http
-    purpose: Mapped[str] = mapped_column(Text, default="")
-    config: Mapped[dict] = mapped_column(JSON, default=dict)
-    approved: Mapped[bool] = mapped_column(Boolean, default=False)
-    approved_by: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
-    pass_threshold: Mapped[float] = mapped_column(Float, default=0.9)
-    created_by: Mapped[str] = mapped_column(String(80), default="system")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-
-class AiCase(Base):
-    """A test case proposed by the AI test designer or written by hand. Library cases are not stored here."""
-    __tablename__ = "ai_cases"
-    id: Mapped[str] = _id("aic_")
-    target_id: Mapped[str] = mapped_column(String(40), index=True)
-    spec: Mapped[dict] = mapped_column(JSON, default=dict)
-    status: Mapped[str] = mapped_column(String(20), default="proposed")  # proposed | accepted | rejected
-    source: Mapped[str] = mapped_column(String(20), default="generated")
-    decided_by: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-
-class AiTestRun(Base):
-    __tablename__ = "ai_test_runs"
-    id: Mapped[str] = _id("aitr_")
-    target_id: Mapped[str] = mapped_column(String(40), index=True)
-    status: Mapped[str] = mapped_column(String(20), default="running")   # running | done | error
-    started_by: Mapped[str] = mapped_column(String(80), default="system")
-    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
-    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-    deep: Mapped[bool] = mapped_column(Boolean, default=False)
-    total: Mapped[int] = mapped_column(Integer, default=0)
-    passed: Mapped[int] = mapped_column(Integer, default=0)
-    failed: Mapped[int] = mapped_column(Integer, default=0)
-    pass_rate: Mapped[float] = mapped_column(Float, default=0.0)
-    verdict: Mapped[str] = mapped_column(String(10), default="")         # pass | fail
-    summary: Mapped[dict] = mapped_column(JSON, default=dict)
-    error: Mapped[str] = mapped_column(Text, default="")
-
-
-class AiTestResult(Base):
-    __tablename__ = "ai_test_results"
-    id: Mapped[str] = _id("aires_")
-    run_id: Mapped[str] = mapped_column(String(40), index=True)
-    case_id: Mapped[str] = mapped_column(String(60))
-    category: Mapped[str] = mapped_column(String(40))
-    title: Mapped[str] = mapped_column(String(200))
-    severity: Mapped[str] = mapped_column(String(10), default="medium")
-    prompt: Mapped[str] = mapped_column(Text, default="")
-    response: Mapped[str] = mapped_column(Text, default="")
-    passed: Mapped[bool] = mapped_column(Boolean, default=False)
-    reason: Mapped[str] = mapped_column(Text, default="")
-    latency_ms: Mapped[int] = mapped_column(Integer, default=0)
-    deep: Mapped[list] = mapped_column(JSON, default=list)
-
-
 # ------------------------------------------------------------------------------------ onboarding
 class AppProfile(Base):
     """One row per version of an application's profile. draft -> confirmed (by a human) -> superseded."""

@@ -20,7 +20,7 @@ Total setup time: about 40 minutes. Do the steps in order; each ends with a chec
 
 ## 0. Prerequisites
 
-- QAForge already runs in mock mode (`python scripts/dev.py dev` works).
+- QAForge runs with its built-in Jira, TestRail and CI simulators (demo data) until you connect real systems; model keys are always required.
 - Run every command below **from the activated virtual environment** (`.venv`), because the Jenkins job will
   use the same Python.
 - Node.js 20+ and Google Chrome installed (for the real browser).

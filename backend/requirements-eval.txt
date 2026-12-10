@@ -1,4 +1,4 @@
-# Optional: DeepEval metrics for the eval suite and the AI-testing runner.
+# Optional: DeepEval metrics for the eval suite and the red-team model layer.
 #   pip install -r backend/requirements-eval.txt
 # Telemetry is switched off in code (DEEPEVAL_TELEMETRY_OPT_OUT=YES). Judge calls go through the QAForge gateway.
 deepeval>=4.3.7,<5

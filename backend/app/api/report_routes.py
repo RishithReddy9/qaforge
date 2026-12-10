@@ -49,10 +49,3 @@ def run_html(run_id: str) -> str:
     except KeyError:
         raise HTTPException(404, "run not found")
 
-
-@router.get("/ai-test/{run_id}.html", response_class=HTMLResponse)
-def ai_test_html(run_id: str) -> str:
-    try:
-        return reports.ai_test_report_html(run_id)
-    except KeyError:
-        raise HTTPException(404, "run not found")

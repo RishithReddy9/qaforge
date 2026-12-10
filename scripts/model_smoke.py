@@ -28,13 +28,10 @@ def ok(b: bool | None) -> str:
 
 def main() -> int:
     cfg = load_config()
-    print(f"LLM mode: {settings.llm_mode}   GenAI Lab base URL: {settings.genailab_base_url or '(not set)'}")
+    print(f"GenAI Lab base URL: {settings.genailab_base_url or '(not set)'}")
     print(f"Azure Foundry endpoint: {settings.azure_endpoint or '(not set)'}  internal: {settings.azure_internal}")
     print(f"SSL verify: {settings.genailab_ssl_verify}  CA bundle: {settings.genailab_ca_bundle or '-'}  "
           f"external fallback allowed: {settings.allow_external_fallback}\n")
-    if settings.is_mock_llm:
-        print("QAFORGE_LLM_MODE=mock — set it to 'live' in .env to test real models.")
-        return 0
     refs: list[tuple[str, str]] = []
     for tier in cfg["tiers"]:
         for r in tier_chain(tier):          # ${VAR} refs expanded; Azure entries appear only when configured

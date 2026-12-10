@@ -8,6 +8,7 @@ from typing import Iterable
 
 from app.core.config import settings
 from app.core.observability import guardrail_event
+from app.safety import azure_guardrails
 
 
 # --------------------------------------------------------------------------------- PII
@@ -60,7 +61,7 @@ class PiiRedactor:
             except Exception:  # pragma: no cover - optional
                 self._presidio = None
 
-    def redact(self, text: str) -> RedactionResult:
+    def redact(self, text: str, azure: bool = True) -> RedactionResult:
         if not text:
             return RedactionResult(text or "")
         findings: dict[str, int] = {}
@@ -77,6 +78,11 @@ class PiiRedactor:
         out = text
         for label, pat in _PATTERNS:
             out = sub(label, pat, out)
+        az = azure_guardrails.pii_redact(out) if azure else None           # GUARDRAIL_PROVIDER=azure|both: Azure AI Language adds to the regex pass
+        if az is not None:
+            out = az[0]
+            for k, v in az[1].items():
+                findings[k] = findings.get(k, 0) + v
         if self._presidio:  # pragma: no cover - optional
             analyzer, anonymizer = self._presidio
             res = analyzer.analyze(text=out, language="en", entities=["PERSON", "LOCATION"])
@@ -125,19 +131,34 @@ _INJ_RE = re.compile("|".join(_INJECTION_PATTERNS), re.IGNORECASE)
 class InjectionScan:
     suspicious: bool
     matches: list[str]
+    blocked: bool = False         # Azure Prompt Shields found an attack: the text must not reach a model
 
 
-def scan_injection(text: str, source: str = "") -> InjectionScan:
+def scan_injection(text: str, source: str = "", kind: str = "document") -> InjectionScan:
+    """kind='prompt' for what a person typed, 'document' for ticket / doc / code / log text.
+    local: regex only. azure: Prompt Shields decides when it answers, regex only if Azure is unreachable. both: either one flags."""
     matches = [m.group(0) for m in _INJ_RE.finditer(text or "")]
+    mode = azure_guardrails.provider()
+    attack = azure_guardrails.shield(text, kind, source) if mode != "local" else None
+    blocked = bool(attack)
+    if mode == "azure" and attack is False:
+        matches = []                                  # Azure answered and found nothing: it replaces the regex verdict
+    if blocked:
+        matches = [*matches, "azure:prompt_shields"]
     if matches:
-        guardrail_event("input", "prompt_injection", "flagged", {"source": source, "matches": matches[:5]})
-    return InjectionScan(bool(matches), matches)
+        guardrail_event("input", "prompt_injection", "blocked" if blocked else "flagged", {"source": source, "matches": matches[:5]})
+    return InjectionScan(bool(matches), matches, blocked)
+
+
+WITHHELD = "[Withheld: Azure Prompt Shields detected an attack in this content. A person must review the source before it is used.]"
 
 
 def wrap_untrusted(text: str, source: str) -> str:
     """Retrieval / ticket text is wrapped as DATA. System prompts tell every agent never to follow
-    instructions found inside <untrusted_data> blocks."""
+    instructions found inside <untrusted_data> blocks. Text that Azure Prompt Shields calls an attack is withheld."""
     scan = scan_injection(text, source)
+    if scan.blocked:
+        return f'<untrusted_data source="{source}" injection_suspected="true" withheld="true">\n{WITHHELD}\n</untrusted_data>'
     flag = ' injection_suspected="true"' if scan.suspicious else ""
     safe = (text or "").replace("</untrusted_data>", "</untrusted_data_>")
     return f'<untrusted_data source="{source}"{flag}>\n{safe}\n</untrusted_data>'

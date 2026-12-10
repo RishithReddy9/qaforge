@@ -109,7 +109,7 @@ class BaseAgent:
     def ask(self, schema: Type[T], user: str, hint: dict, *, prompt: Optional[str] = None, extra_system: str = "",
             tier: Optional[str] = None, sensitive: bool = False, max_tokens: int = 12000) -> T:
         res = gateway.complete(tier=tier or self.spec.model_tier, agent=self.name, schema=schema,
-                               sensitive=sensitive, mock_hint=hint, max_tokens=max_tokens,
+                               sensitive=sensitive, inputs=hint, max_tokens=max_tokens,
                                messages=[{"role": "system", "content": self.system(prompt, extra_system)},
                                          {"role": "user", "content": user}])
         acc = _acc.get()

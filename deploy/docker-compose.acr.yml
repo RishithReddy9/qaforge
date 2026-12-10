@@ -1,0 +1,10 @@
+# Used by the pipeline: run the images built by CI instead of building on the server.
+#   docker compose -f docker-compose.yml -f docker-compose.acr.yml --env-file .env up -d --no-build
+# QAFORGE_REGISTRY (e.g. myregistry.azurecr.io) and QAFORGE_TAG (the git commit) are written into .env by the deploy step.
+services:
+  api:
+    image: ${QAFORGE_REGISTRY}/qaforge-api:${QAFORGE_TAG}
+    pull_policy: always
+  web:
+    image: ${QAFORGE_REGISTRY}/qaforge-web:${QAFORGE_TAG}
+    pull_policy: always

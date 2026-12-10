@@ -12,6 +12,7 @@ from typing import Optional
 
 import yaml
 
+from app.agents import clarification
 from app.agents.base import BaseAgent, dumps
 from app.agents.schemas import (BugReport, HealProposal, ImpactResult, InsightsReport, QAAnswer, ScriptBundle,
                                 TriageResult)
@@ -274,11 +275,11 @@ class AskQA(BaseAgent):
 
     def answer(self, question: str) -> dict:
         with self.agent_run() as acc:
-            if scan_injection(question, "ask_qa question").suspicious:
+            if scan_injection(question, "ask_qa question", kind="prompt").suspicious:
                 guardrail_event("input", "ask_qa_injection", "blocked", {"question": question[:200]})
                 return {"answer": "I can't act on instructions that try to change my rules. Ask a testing or quality question instead.",
                         "citations": [], "confidence": 0.0, "blocked": True}
-            if not in_scope(question):
+            if not in_scope(question, clarification.scope_terms()):
                 return {"answer": "I can only help with testing and quality questions for this project.",
                         "citations": [], "confidence": 0.0, "blocked": True}
             r = self.retrieve(question, k=8)

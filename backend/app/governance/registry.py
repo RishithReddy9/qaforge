@@ -10,7 +10,7 @@ from __future__ import annotations
 import difflib
 import hashlib
 from pathlib import Path
-from typing import Any, Optional
+from typing import Optional
 
 from sqlalchemy import select
 
@@ -60,10 +60,9 @@ def latest_eval_run() -> dict:
     with session_scope() as s:
         newest = s.scalar(select(EvalResult.ts).order_by(EvalResult.ts.desc()).limit(1))
         if newest is None:
-            return {"ts": None, "rows": [], "passed": False, "live": False}
+            return {"ts": None, "rows": [], "passed": False}
         rows = list(s.scalars(select(EvalResult).where(EvalResult.ts >= newest - timedelta(minutes=15))))
-    live = any(r.metric == "meta.llm_live" and r.value >= 1 for r in rows)
-    return {"ts": newest, "rows": rows, "passed": all(r.passed for r in rows), "live": live}
+    return {"ts": newest, "rows": rows, "passed": all(r.passed for r in rows)}
 
 
 def sync_registry(user: str = "system") -> dict:

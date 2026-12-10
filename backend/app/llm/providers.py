@@ -1,5 +1,5 @@
 """LLM providers. TCS GenAI Lab, Groq and Gemini all expose OpenAI-compatible APIs, so one client class
-serves all three. A deterministic MockProvider is used when QAFORGE_LLM_MODE=mock."""
+serves all three. There is no offline or mock mode: QAForge always calls real models."""
 from __future__ import annotations
 
 import logging
@@ -73,7 +73,7 @@ class OpenAICompatProvider:
         return self._client
 
     def chat(self, model: str, messages: list[dict], *, json_mode: bool, temperature: Optional[float],
-             max_tokens: int, reasoning_style: bool) -> ChatResponse:
+             max_tokens: int, reasoning_style: bool, meta: Optional[dict] = None) -> ChatResponse:
         kwargs: dict[str, Any] = {"model": model, "messages": messages}
         if json_mode:
             kwargs["response_format"] = {"type": "json_object"}

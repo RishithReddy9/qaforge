@@ -1,0 +1,91 @@
+# main → checks → (evals, if AI code changed) → build, scan, push → staging + smoke test → approval → production.
+name: Release
+on:
+  push:
+    branches: [main]
+permissions:
+  contents: read
+concurrency:
+  group: release
+  cancel-in-progress: false           # never cancel a release half way
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  changes:
+    name: Did AI behaviour change?
+    runs-on: ubuntu-24.04
+    outputs:
+      evals: ${{ steps.diff.outputs.evals }}
+    steps:
+      - uses: actions/checkout@v4
+        with: { fetch-depth: 0 }
+      - id: diff
+        run: |
+          before="${{ github.event.before }}"
+          if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$before" 2>/dev/null; then echo "evals=true" >> "$GITHUB_OUTPUT"; exit 0; fi
+          if git diff --name-only "$before" "$GITHUB_SHA" | grep -qE '^(backend/app/(agents|llm)/|evals/|backend/app/governance/policy\.yaml)'; then
+            echo "evals=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "evals=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  evals:
+    needs: changes
+    if: needs.changes.outputs.evals == 'true'
+    uses: ./.github/workflows/evals.yml
+    permissions: { contents: read, id-token: write, pull-requests: write, actions: read }
+
+  build:
+    name: Build, scan, push
+    needs: [checks, evals]
+    # run when evals passed or were not needed; never when checks or evals failed
+    if: ${{ !cancelled() && needs.checks.result == 'success' && (needs.evals.result == 'success' || needs.evals.result == 'skipped') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write                  # OIDC subject: repo:<owner>/<repo>:ref:refs/heads/main
+    outputs:
+      tag: ${{ steps.meta.outputs.tag }}
+    env:
+      REGISTRY: ${{ vars.ACR_NAME }}.azurecr.io
+    steps:
+      - uses: actions/checkout@v4
+      - id: meta
+        run: echo "tag=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
+      - name: Build images (not pushed yet)
+        run: |
+          docker build -f backend/Dockerfile -t "$REGISTRY/qaforge-api:${{ steps.meta.outputs.tag }}" .
+          docker build --build-arg NEXT_PUBLIC_API_URL="" -t "$REGISTRY/qaforge-web:${{ steps.meta.outputs.tag }}" frontend
+      - name: Trivy scan (fails on fixable HIGH or CRITICAL)
+        run: |
+          for img in qaforge-api qaforge-web; do
+            docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.58.1 image \
+              --severity HIGH,CRITICAL --ignore-unfixed --exit-code 1 --no-progress "$REGISTRY/$img:${{ steps.meta.outputs.tag }}"
+          done
+      - name: Azure login (OIDC, no stored key)
+        uses: azure/login@v2
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+      - name: Push to Azure Container Registry (only after the scan passed)
+        run: |
+          az acr login --name "${{ vars.ACR_NAME }}"
+          docker push "$REGISTRY/qaforge-api:${{ steps.meta.outputs.tag }}"
+          docker push "$REGISTRY/qaforge-web:${{ steps.meta.outputs.tag }}"
+
+  staging:
+    needs: build
+    uses: ./.github/workflows/deploy.yml
+    with: { environment: staging, tag: "${{ needs.build.outputs.tag }}" }
+    permissions: { contents: read, id-token: write }
+
+  production:
+    # The "production" GitHub Environment has required reviewers: this job waits there until a person approves.
+    needs: [build, staging]
+    uses: ./.github/workflows/deploy.yml
+    with: { environment: production, tag: "${{ needs.build.outputs.tag }}" }
+    permissions: { contents: read, id-token: write }

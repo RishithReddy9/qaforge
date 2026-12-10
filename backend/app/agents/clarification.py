@@ -59,6 +59,19 @@ _cache: dict = {"mtime": None, "data": {}}
 _lock = threading.Lock()
 
 
+def scope_terms() -> list[str]:
+    """Words that make a question 'about this project' for Ask-QA's scope check: the product line, glossary terms and fact keywords
+    from project_context.yaml (so a UPI or CVV question is not refused as off-topic just because 'test' is not in it)."""
+    ctx = load_project_context()
+    words: set[str] = set()
+    for text in [str(ctx.get("product") or ""), *map(str, (ctx.get("glossary") or {}).keys())]:
+        words |= {w for w in re.findall(r"[a-z][a-z0-9-]{2,}", text.lower())}
+    for f in ctx.get("facts") or []:
+        for group in f.get("keywords") or []:
+            words |= {str(w).lower() for w in group if len(str(w)) > 2}
+    return sorted(words - {"the", "and", "for", "only", "every", "any", "all", "not", "from", "with"})
+
+
 def load_project_context() -> dict:
     """Parsed project_context.yaml (re-read when the file changes). Missing/invalid file → empty context."""
     try:
@@ -350,7 +363,7 @@ def draft_context(project: str) -> str:
     if not evidence:
         return "# No documents ingested yet — run `python scripts/dev.py ingest` first.\n"
     res = gateway.complete(
-        tier="fast", agent="context_drafter", schema=ContextDraft, mock_hint={"docs": evidence}, max_tokens=6000,
+        tier="fast", agent="context_drafter", schema=ContextDraft, inputs={"docs": evidence}, max_tokens=6000,
         messages=[{"role": "system", "content":
                    "From the project documents, extract (1) glossary terms with their definitions and (2) DECIDED facts "
                    "that a tester would otherwise ask the Product Owner (limits, validation rules, message wording, "

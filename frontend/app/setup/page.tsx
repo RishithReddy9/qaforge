@@ -1,9 +1,11 @@
 "use client";
+import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { send, ApiError } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import AuthCard, { btnCls, Field, FormError, inputCls } from "../components/AuthCard";
+import AuthCard, { Field, FormError } from "../components/AuthCard";
 import MfaEnroll from "../components/MfaEnroll";
 
 export default function Setup() {
@@ -15,7 +17,7 @@ export default function Setup() {
   const [stage, setStage] = useState<"form" | "mfa">("form");
   const min = status?.password_min_length ?? 12;
 
-  if (status && !status.needs_setup && stage === "form") return <AuthCard title="Already set up" subtitle="An administrator account exists."><button className={btnCls} onClick={() => router.replace("/login")}>Go to sign in</button></AuthCard>;
+  if (status && !status.needs_setup && stage === "form") return <AuthCard title="Already set up" subtitle="An administrator account exists."><Button size="lg" className="w-full" onClick={() => router.replace("/login")}>Go to sign in</Button></AuthCard>;
 
   const submit = async (e: React.FormEvent) => {
     e.preventDefault(); setErr("");
@@ -33,12 +35,12 @@ export default function Setup() {
     <AuthCard title="Create the first admin" subtitle="Done once. This account can then create everyone else.">
       <form onSubmit={submit}>
         <FormError text={err} />
-        <Field label="Username"><input autoFocus className={inputCls} autoComplete="username" value={f.username} onChange={set("username")} /></Field>
-        <Field label="Display name (optional)"><input className={inputCls} value={f.display_name} onChange={set("display_name")} /></Field>
-        <Field label="Password" hint={`At least ${min} characters. Avoid common words.`}><input className={inputCls} type="password" autoComplete="new-password" value={f.password} onChange={set("password")} /></Field>
-        <Field label="Confirm password"><input className={inputCls} type="password" autoComplete="new-password" value={f.confirm} onChange={set("confirm")} /></Field>
-        {status?.setup_requires_token && <Field label="Setup token" hint="From QAFORGE_BOOTSTRAP_TOKEN in the server's .env."><input className={inputCls} type="password" value={f.setup_token} onChange={set("setup_token")} /></Field>}
-        <button className={btnCls} disabled={busy || !f.username || f.password.length < min}>{busy ? "Creating…" : "Create admin"}</button>
+        <Field label="Username"><Input autoFocus autoComplete="username" value={f.username} onChange={set("username")} /></Field>
+        <Field label="Display name (optional)"><Input value={f.display_name} onChange={set("display_name")} /></Field>
+        <Field label="Password" hint={`At least ${min} characters. Avoid common words.`}><Input type="password" autoComplete="new-password" value={f.password} onChange={set("password")} /></Field>
+        <Field label="Confirm password"><Input type="password" autoComplete="new-password" value={f.confirm} onChange={set("confirm")} /></Field>
+        {status?.setup_requires_token && <Field label="Setup token" hint="From QAFORGE_BOOTSTRAP_TOKEN in the server's .env."><Input type="password" value={f.setup_token} onChange={set("setup_token")} /></Field>}
+        <Button type="submit" size="lg" className="w-full" disabled={busy || !f.username || f.password.length < min}>{busy ? "Creating…" : "Create admin"}</Button>
       </form>
     </AuthCard>
   );

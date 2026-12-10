@@ -47,7 +47,6 @@ app's git history, creates the database and indexes the knowledge base.
 Then edit **`.env`**:
 
 ```ini
-QAFORGE_LLM_MODE=live
 GENAILAB_BASE_URL=<your GenAI Lab OpenAI-compatible base URL>
 GENAILAB_API_KEY=<your key>
 GROQ_API_KEY=<optional>
@@ -73,10 +72,10 @@ search only, because the keys weren't set yet):
 python scripts/dev.py ingest
 ```
 
-Run `python scripts/dev.py reset` whenever you change the embedding model or switch between mock and live.
+Run `python scripts/dev.py reset` whenever you change the embedding model.
 
-> **No keys yet?** Set `QAFORGE_LLM_MODE=mock` to run everything offline with deterministic responses.
-> Useful for a first look or if the network is down during a demo.
+> QAForge has no offline or mock model mode: it needs at least one real provider (GenAI Lab, Azure AI Foundry, Groq or Gemini).
+> The unit tests use a test-only fake model (`backend/tests/support/fake_llm.py`) and need no keys.
 
 ## 3. Run
 
@@ -123,7 +122,7 @@ python scripts/dev.py dev
 ```bash
 python scripts/dev.py ingest      # re-index Jira/Confluence/TestRail/API spec/code into RAG
 python scripts/dev.py evals       # eval scorecard (also stored for the Admin page)
-python scripts/dev.py test        # backend tests (offline, mock LLM)
+python scripts/dev.py test        # backend tests (offline, test-only fake model)
 python scripts/dev.py check       # compile + tests + evals quality gate
 python scripts/dev.py mcp-tools   # list tools of every enabled MCP server
 python scripts/dev.py connect-check   # test real Jira / Confluence / TestRail / CI / browser connections
@@ -180,10 +179,10 @@ See `docs/AZURE_AND_DEEPEVAL.md`: add Azure as a model provider (tried right aft
 with DeepEval metrics (faithfulness, answer relevancy, hallucination, toxicity, bias, rubric checks).
 
 ## 8c. Safety, governance and reporting
-See [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md). Admin has new Safety, Governance and Reports tabs.
+See [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md). The sidebar's **Trust** group has Release gate, Safety, Security, Evals, Governance and Reports.
 
-## 8d. AI application testing and onboarding
-See [docs/AI_TESTING_AND_ONBOARDING.md](docs/AI_TESTING_AND_ONBOARDING.md). New sidebar pages: AI app testing, App onboarding.
+## 8d. Application onboarding
+See [docs/ONBOARDING.md](docs/ONBOARDING.md). Stories about AI features automatically get AI-specific checks (hallucination, injection, leakage, fairness).
 
 ## 9. Project layout
 
@@ -191,7 +190,7 @@ See [docs/AI_TESTING_AND_ONBOARDING.md](docs/AI_TESTING_AND_ONBOARDING.md). New 
 backend/app/
   agents/        12 agents: specs (YAML), prompts (MD), schemas, implementations
   workflows/     LangGraph graphs: story_to_tests, failure_triage; engine (gates, checkpoints, runs)
-  llm/           gateway (tiers, fallback, cache, cost), providers, models.yaml, mock LLM
+  llm/           gateway (tiers, fallback, cache, cost), providers, models.yaml
   mcp_client/    MCP gateway + servers.yaml registry
   rag/           chunking, hybrid retriever, ingestion, traceability graph
   memory/        episodic + team memory
@@ -223,8 +222,8 @@ docs/            solution design PDF, architecture notes
 | Start over | `python scripts/dev.py reset` |
 
 
-## Connect your own systems and try the test drive
-See [docs/CONNECT_AND_TEST_DRIVE.md](docs/CONNECT_AND_TEST_DRIVE.md): pick Jira/TestRail/GitHub projects on the **Connections** page, then run the guided **Test drive**.
+## Connect your own systems
+See [docs/CONNECTIONS.md](docs/CONNECTIONS.md): pick Jira/TestRail/GitHub projects on the **Connections** page.
 
 ## Sign-in, MFA and roles
 
