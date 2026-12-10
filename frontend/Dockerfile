@@ -1,5 +1,5 @@
 # QAForge web UI. Build from the frontend folder:  docker build -t qaforge-web frontend
-FROM node:22-alpine AS build
+FROM node:25-alpine AS build
 WORKDIR /web
 COPY package.json package-lock.json ./
 RUN npm ci
@@ -9,7 +9,7 @@ ARG NEXT_PUBLIC_API_URL=""
 ENV NEXT_PUBLIC_API_URL=$NEXT_PUBLIC_API_URL NEXT_TELEMETRY_DISABLED=1
 RUN npm run build
 
-FROM node:22-alpine
+FROM node:25-alpine
 WORKDIR /web
 ENV NODE_ENV=production NEXT_TELEMETRY_DISABLED=1
 COPY --from=build /web/package.json /web/package-lock.json ./
