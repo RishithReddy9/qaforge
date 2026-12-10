@@ -6,17 +6,25 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _common import load_state, save_state  # noqa: E402
+from _common import SEED_DIR, load_state, save_state, workspace_tools, ws  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 app = MCPServer("ci-mock")
+workspace_tools(app)
 NAME = "ci"
+COVERAGE_RUN = "RUN-5521"          # the demo run that "published" a coverage file
+
+
+def _runs(s: dict) -> dict:
+    """The demo runs belong to the PAY workspace."""
+    c = ws()
+    return {k: r for k, r in s["runs"].items() if c is None or r.get("project", "PAY") == c.get("jira_project")}
 
 
 @app.tool()
 def ci_list_runs(pipeline: str = "") -> dict:
     """List CI runs with pass/fail counts."""
-    runs = load_state(NAME)["runs"].values()
+    runs = _runs(load_state(NAME)).values()
     out = []
     for r in runs:
         if pipeline and r["pipeline"] != pipeline:
@@ -30,7 +38,7 @@ def ci_list_runs(pipeline: str = "") -> dict:
 @app.tool()
 def ci_get_run(run_id: str) -> dict:
     """Get a run with every test result."""
-    r = load_state(NAME)["runs"].get(run_id)
+    r = _runs(load_state(NAME)).get(run_id)
     if not r:
         return {"error": "not found"}
     return {**r, "results": [{k: v for k, v in t.items() if k not in ("dom_before", "dom_after")} for t in r["results"]]}
@@ -39,7 +47,7 @@ def ci_get_run(run_id: str) -> dict:
 @app.tool()
 def ci_get_test_evidence(run_id: str, test: str) -> dict:
     """Logs, error, retry history and DOM snapshots (before/after) for one failed test."""
-    r = load_state(NAME)["runs"].get(run_id)
+    r = _runs(load_state(NAME)).get(run_id)
     if not r:
         return {"error": "run not found"}
     for t in r["results"]:
@@ -53,7 +61,7 @@ def ci_get_test_history(test: str, limit: int = 10) -> dict:
     """Pass/fail history of a test across runs (newest last)."""
     s = load_state(NAME)
     hist = []
-    for r in sorted(s["runs"].values(), key=lambda x: x["started_at"]):
+    for r in sorted(_runs(s).values(), key=lambda x: x["started_at"]):
         for t in r["results"]:
             if t["test"] == test:
                 hist = t.get("history") or hist + [t["status"]]
@@ -77,6 +85,14 @@ def ci_quarantine_test(test: str, reason: str = "") -> dict:
         s["quarantined"].append(test)
     save_state(NAME, s)
     return {"ok": True, "quarantined": s["quarantined"]}
+
+
+@app.tool()
+def ci_get_coverage(run_id: str) -> dict:
+    """The coverage file a run published (Cobertura or lcov). Empty content = the run published none."""
+    if run_id != COVERAGE_RUN or run_id not in _runs(load_state(NAME)):
+        return {"format": "", "content": ""}
+    return {"format": "cobertura", "content": (SEED_DIR / "coverage_demo.xml").read_text(encoding="utf-8"), "demo": True}
 
 
 if __name__ == "__main__":

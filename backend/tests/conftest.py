@@ -7,12 +7,14 @@ from pathlib import Path
 _tmp = tempfile.mkdtemp(prefix="qaforge-test-")
 os.environ["QAFORGE_DATA_DIR"] = _tmp
 os.environ["LLM_CACHE_ENABLED"] = "false"
+os.environ["SECURITY_SCAN_ON_SYNC"] = "false"     # tests that want a scan start one themselves
+os.environ["SYNC_RETRY_BASE_S"] = "0"
 os.environ["QAFORGE_SKIP_DOTENV"] = "1"          # never read the developer's real .env in tests
 os.environ["QAFORGE_AUTH"] = "off"                # most tests use the self-asserted name; test_auth.py switches sign-in on for itself
 os.environ["PYTHONUTF8"] = "1"                   # child processes print arrows/ticks: keep Windows consoles from breaking them
 # Variables that point at real systems must not leak in from the shell either.
 for _k in list(os.environ):
-    if _k.startswith(("ATLASSIAN_", "TESTRAIL_", "JENKINS_", "GITHUB_", "AZURE_", "LANGFUSE_", "CONTENT_SAFETY_",
+    if _k.startswith(("ATLASSIAN_", "JENKINS_", "GITHUB_", "AZURE_", "APPLICATIONINSIGHTS_", "CONTENT_SAFETY_",
                       "GUARDRAIL_", "GENAILAB_", "GROQ_", "GEMINI_", "CI_", "JIRA_", "CONFLUENCE_")):
         del os.environ[_k]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))

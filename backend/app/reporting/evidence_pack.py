@@ -3,10 +3,8 @@
 collect() gathers plain data (it is what a release sign-off freezes); to_html() and to_pdf() render the same sections."""
 from __future__ import annotations
 
-import io
 from datetime import timedelta
 from typing import Any
-from xml.sax.saxutils import escape
 
 from sqlalchemy import func, select
 
@@ -16,7 +14,7 @@ from app.db.models import Approval, AuditEvent, GateOverride
 from app.db.session import session_scope
 from app.governance import audit_seal, registry
 from app.governance.readiness import release_readiness
-from app.reporting import reports
+from app.reporting import pdf, reports
 
 MAX_AUDIT = 1000          # newest events included in the pack; the CSV export has up to 5000
 
@@ -129,39 +127,4 @@ def to_html(p: dict) -> str:
 
 
 def to_pdf(p: dict) -> bytes:
-    from reportlab.lib import colors
-    from reportlab.lib.pagesizes import A4, landscape
-    from reportlab.lib.styles import getSampleStyleSheet
-    from reportlab.platypus import LongTable, Paragraph, SimpleDocTemplate, Spacer, TableStyle
-
-    styles = getSampleStyleSheet()
-    cell = styles["BodyText"].clone("cell", fontSize=7.5, leading=9)
-    head = cell.clone("head", fontName="Helvetica-Bold")
-
-    def para(x: Any, style=cell) -> Paragraph:
-        # the built-in PDF fonts cover Windows-1252 only; a cell is capped so that no row can grow taller than a page
-        text = str(x)[:600].encode("cp1252", "replace").decode("cp1252")
-        return Paragraph(escape(text), style)
-
-    buf = io.BytesIO()
-    doc = SimpleDocTemplate(buf, pagesize=landscape(A4), leftMargin=32, rightMargin=32, topMargin=32, bottomMargin=32,
-                            title="QAForge release evidence pack", author="QAForge")
-    story: list = [para(_title(p), styles["Title"]), para(_meta(p), styles["Normal"])]
-    for sec in sections(p):
-        story += [Spacer(1, 10), para(sec["title"], styles["Heading2"])]
-        if sec["note"]:
-            story += [para(sec["note"], styles["Normal"]), Spacer(1, 4)]
-        if sec["rows"]:
-            total = sum(sec["widths"])
-            t = LongTable([[para(h, head) for h in sec["headers"]]] + [[para(c) for c in row] for row in sec["rows"]],
-                          colWidths=[doc.width * w / total for w in sec["widths"]], repeatRows=1)
-            t.setStyle(TableStyle([("GRID", (0, 0), (-1, -1), 0.4, colors.HexColor("#d9dee5")), ("VALIGN", (0, 0), (-1, -1), "TOP"),
-                                   ("BACKGROUND", (0, 0), (-1, 0), colors.HexColor("#f3f5f8"))]))
-            story.append(t)
-
-    def page_number(canvas, d):
-        canvas.setFont("Helvetica", 7)
-        canvas.drawRightString(d.pagesize[0] - 32, 18, f"Page {d.page}")
-
-    doc.build(story, onFirstPage=page_number, onLaterPages=page_number)
-    return buf.getvalue()
+    return pdf.render(_title(p), _meta(p), sections(p))

@@ -1,0 +1,275 @@
+"""Creating workspaces, membership, suggestions for the set-up wizard and the set-up health checklist."""
+from __future__ import annotations
+
+import os
+import re
+from difflib import SequenceMatcher
+from pathlib import Path
+from typing import Optional
+
+from sqlalchemy import delete, select
+
+from app.core.config import settings
+from app.core.observability import audit
+from app.db.models import AppProfile, SyncRun, User, Workspace, WorkspaceMember
+from app.db.session import session_scope
+from app.workspaces.context import MAPPING_FIELDS, mapping
+
+KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,19}$")
+REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$")
+REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$")
+WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]{1,115}\.ya?ml$|^[A-Za-z0-9._/-]{1,120}$")
+
+
+class WorkspaceError(Exception):
+    def __init__(self, message: str, status: int = 422):
+        super().__init__(message)
+        self.status = status
+
+
+def to_dict(w: Workspace, members: Optional[list[str]] = None) -> dict:
+    d = {"key": w.key, "name": w.name, "jira_project": w.key, "is_default": w.key == settings.default_project,
+         **{f: getattr(w, f) or "" for f in MAPPING_FIELDS}, "created_by": w.created_by, "created_at": w.created_at.isoformat() + "Z"}
+    if members is not None:
+        d["members"] = members
+    return d
+
+
+def all_keys() -> list[str]:
+    with session_scope() as s:
+        return list(s.scalars(select(Workspace.key).order_by(Workspace.key)))
+
+
+def list_workspaces(keys: Optional[set] = None) -> list[dict]:
+    """All workspaces, or only those in `keys`."""
+    with session_scope() as s:
+        rows = [to_dict(w) for w in s.scalars(select(Workspace).order_by(Workspace.key))]
+    return rows if keys is None else [r for r in rows if r["key"] in keys]
+
+
+def get(key: str) -> dict:
+    with session_scope() as s:
+        w = s.get(Workspace, key)
+        if w is None:
+            raise WorkspaceError("Workspace not found", 404)
+        return to_dict(w, _members(s, key))
+
+
+def _members(s, key: str) -> list[str]:
+    return list(s.scalars(select(WorkspaceMember.username).where(WorkspaceMember.workspace_key == key).order_by(WorkspaceMember.username)))
+
+
+def keys_for(username: str) -> set[str]:
+    with session_scope() as s:
+        return set(s.scalars(select(WorkspaceMember.workspace_key).where(WorkspaceMember.username == (username or "").lower())))
+
+
+def _validate(key: str, data: dict) -> dict:
+    out = {f: str(data.get(f) or "").strip() for f in MAPPING_FIELDS}
+    if out["github_repo"] and not REPO_RE.match(out["github_repo"]):
+        raise WorkspaceError("GitHub repository must look like owner/name")
+    if out["github_branch"] and (not REF_RE.match(out["github_branch"]) or ".." in out["github_branch"]):
+        raise WorkspaceError("That is not a valid branch name")
+    if out["github_workflow"] and (not WORKFLOW_RE.match(out["github_workflow"]) or ".." in out["github_workflow"]):
+        raise WorkspaceError("Workflow must be a file name such as ui-tests.yml")
+    if out["confluence_space"] and not re.match(r"^~?[A-Za-z0-9_]{1,60}$", out["confluence_space"]):
+        raise WorkspaceError("Confluence space key may contain only letters, digits and underscores")
+    if out["source_path"]:
+        from app.onboarding.service import check_path
+        try:
+            out["source_path"] = str(check_path(out["source_path"]))
+        except (PermissionError, FileNotFoundError) as e:
+            raise WorkspaceError(str(e))
+    return out
+
+
+def _check_exists(key: str, fields: dict) -> None:
+    """With a real system connected, every picked value must exist there: a typo cannot silently point a workspace
+    at nothing (or at somebody else's project). Demo (mock) systems are not checked."""
+    from app.connections import discover
+
+    def must_contain(label: str, value: str, items: list[dict]) -> None:
+        if value and value.lower() not in {str(i["key"]).lower() for i in items}:
+            raise WorkspaceError(f"{label} '{value}' was not found with the saved connection")
+
+    try:
+        if settings.atlassian_mode == "cloud":
+            must_contain("Jira project", key, discover.jira_projects({}))
+            must_contain("Confluence space", fields["confluence_space"], discover.confluence_spaces({}))
+        if settings.ci_mode == "github" and fields["github_repo"]:
+            must_contain("GitHub repository", fields["github_repo"], discover.github_repos({}))
+    except discover.DiscoverError as e:
+        raise WorkspaceError(f"Could not check the selection against the connected system: {e}", 502)
+
+
+def create(jira_project: str, name: str, data: dict, user: str) -> dict:
+    key = (jira_project or "").strip().upper()
+    if not KEY_RE.match(key):
+        raise WorkspaceError("Pick a Jira project: its key is 2-20 capital letters, digits or underscores")
+    fields = _validate(key, data)
+    _check_exists(key, fields)
+    with session_scope() as s:
+        if s.get(Workspace, key):
+            raise WorkspaceError(f"A workspace for Jira project {key} already exists", 409)
+        w = Workspace(key=key, name=(name or key).strip()[:200], created_by=user, **fields)
+        s.add(w)
+        s.flush()
+        out = to_dict(w, [])
+    audit(user, "workspace_created", key, fields)
+    return out
+
+
+def update(key: str, name: Optional[str], data: dict, user: str) -> dict:
+    """All mapping fields are saved together; a field that is not sent keeps its value."""
+    current = get(key)
+    fields = _validate(key, {**{f: current[f] for f in MAPPING_FIELDS}, **{k: v for k, v in data.items() if v is not None}})
+    _check_exists(key, fields)
+    changed = {f: fields[f] for f in MAPPING_FIELDS if fields[f] != current[f]}
+    with session_scope() as s:
+        w = s.get(Workspace, key)
+        if name:
+            w.name = name.strip()[:200]
+        for f, v in fields.items():
+            setattr(w, f, v)
+    audit(user, "workspace_updated", key, changed)
+    return get(key)
+
+
+def set_members(key: str, usernames: list[str], user: str) -> list[str]:
+    get(key)
+    wanted = sorted({u.strip().lower() for u in usernames if u and u.strip()})[:500]
+    with session_scope() as s:
+        have = set(_members(s, key))
+        known = set(s.scalars(select(User.username)))
+        unknown = [u for u in wanted if known and u not in known and not settings.gov_trust_proxy_user]
+        if unknown:
+            raise WorkspaceError(f"No such user: {', '.join(unknown[:5])}")
+        s.execute(delete(WorkspaceMember).where(WorkspaceMember.workspace_key == key, WorkspaceMember.username.not_in(wanted)))
+        for u in wanted:
+            if u not in have:
+                s.add(WorkspaceMember(workspace_key=key, username=u, added_by=user))
+    audit(user, "workspace_members_set", key, {"added": sorted(set(wanted) - have), "removed": sorted(have - set(wanted))})
+    return wanted
+
+
+def ensure_default() -> Optional[str]:
+    """First start (or first start after upgrading): the default project becomes a workspace and everyone who already has
+    an account is added to it, so nobody loses access. Later users are added by an admin."""
+    key = settings.default_project
+    with session_scope() as s:
+        if s.scalar(select(Workspace.key).limit(1)):
+            return None
+        s.add(Workspace(key=key, name=f"{key} (default)", created_by="system"))
+        users = list(s.scalars(select(User.username)))
+        for u in users:
+            s.add(WorkspaceMember(workspace_key=key, username=u, added_by="upgrade"))
+    audit("system", "workspace_created", key, {"default": True, "members_added": users})
+    return key
+
+
+# ------------------------------------------------------------------------------------------------ suggestions
+def _score(candidate: str, key: str, name: str) -> float:
+    c = re.sub(r"[^a-z0-9]", "", candidate.lower().split("/")[-1])
+    k, n = key.lower(), re.sub(r"[^a-z0-9]", "", (name or "").lower())
+    if not c:
+        return 0.0
+    if c == k or (n and c == n):
+        return 1.0
+    if n and (n in c or c in n):
+        return 0.85
+    if len(k) >= 3 and (c.startswith(k) or k in c):
+        return 0.75
+    return SequenceMatcher(None, c, n or k).ratio() * 0.7
+
+
+def best_match(options: list[dict], key: str, name: str) -> Optional[str]:
+    """The option whose key or name looks like the Jira project, or None when nothing is close enough."""
+    scored = [(max(_score(str(o["key"]), key, name), _score(str(o.get("name", "")), key, name)), str(o["key"])) for o in options]
+    top = max(scored, default=(0.0, ""))
+    return top[1] if top[0] >= 0.5 else None
+
+
+DEMO_CHOICES = {"jira": [{"key": "PAY", "name": "ShopPay"}], "spaces": [{"key": "QA", "name": "ShopPay QA"}]}
+
+
+def choices() -> dict:
+    """What the wizard can pick from, per connected system. A system that cannot be reached reports why."""
+    from app.connections import discover
+    out: dict = {"jira_projects": [], "confluence_spaces": [], "github_repos": [], "errors": []}
+
+    def load(slot: str, live: bool, fn, demo: list) -> None:
+        if not live:
+            out[slot] = demo
+            return
+        try:
+            out[slot] = fn({})
+        except discover.DiscoverError as e:
+            out["errors"].append(f"{slot.replace('_', ' ')}: {e}")
+
+    cloud = settings.atlassian_mode == "cloud"
+    load("jira_projects", cloud, discover.jira_projects, DEMO_CHOICES["jira"])
+    load("confluence_spaces", cloud, discover.confluence_spaces, DEMO_CHOICES["spaces"])
+    load("github_repos", bool(os.getenv("GITHUB_ACTIONS_TOKEN")), discover.github_repos, [])
+    return out
+
+
+def suggest(jira_project: str, name: str = "") -> dict:
+    c = choices()
+    key = jira_project.strip().upper()
+    name = name or next((p["name"] for p in c["jira_projects"] if p["key"] == key), "")
+    repo = best_match(c["github_repos"], key, name)
+    default_branch = next((r.get("default_branch", "main") for r in c["github_repos"] if r["key"] == repo), "")
+    return {"name": name or key,
+            "suggested": {"confluence_space": best_match(c["confluence_spaces"], key, name),
+                          "github_repo": repo, "github_branch": default_branch or None}, "choices": c}
+
+
+# ------------------------------------------------------------------------------------------------ set-up health
+def health() -> dict:
+    """What is still missing, in the order a person would fix it."""
+    from app.llm.providers import get_provider
+
+    items: list[dict] = []
+
+    def add(cid: str, title: str, ok: bool, detail: str, step: int, required: bool = True) -> None:
+        items.append({"id": cid, "title": title, "ok": bool(ok), "detail": detail, "step": step, "required": required})
+
+    providers = [p for p in ("genailab", "azure", "groq", "gemini") if get_provider(p).configured]
+    add("model", "A real model provider is configured", providers,
+        ", ".join(providers) if providers else "set GENAILAB_API_KEY, AZURE_FOUNDRY_API_KEY, GROQ_API_KEY or GEMINI_API_KEY in .env", 1)
+    for cid, title, live, needed in (
+            ("jira", "Jira and Confluence", settings.atlassian_mode == "cloud", ("ATLASSIAN_SITE_URL", "ATLASSIAN_EMAIL", "ATLASSIAN_API_TOKEN")),
+            ("github", "GitHub", settings.ci_mode == "github", ("GITHUB_ACTIONS_TOKEN",))):
+        missing = [k for k in needed if not os.getenv(k)]
+        if live:
+            add(cid, f"{title} connected", not missing, "credentials saved" if not missing else f"missing: {', '.join(missing)}", 1)
+        else:
+            add(cid, f"{title} connected", False, "using built-in demo data", 1, required=False)
+    spaces = list_workspaces()
+    add("workspace", "A workspace exists", spaces, f"{len(spaces)} workspace(s)", 2)
+    with session_scope() as s:
+        for w in spaces:
+            k = w["key"]
+            if not w["is_default"]:
+                wanted = [("confluence_space", "Confluence space", settings.atlassian_mode == "cloud"),
+                          ("github_repo", "repository", settings.ci_mode == "github")]
+                gaps = [label for f, label, needed in wanted if needed and not w[f]]
+                if not w["github_repo"] and not w["source_path"]:
+                    gaps.append("repository (or source folder)")
+                add(f"mapping:{k}", f"{k}: mapping is complete", not gaps, "complete" if not gaps else f"not set: {', '.join(gaps)}", 2)
+            m = mapping(k)
+            if m["managed_source"]:
+                have = Path(m["source_path"], ".git").is_dir()
+                add(f"code:{k}", f"{k}: code downloaded", have,
+                    f"copy of {m['github_repo']}" if have else "not downloaded yet: check Operations → Sync for the reason", 2)
+            described = s.scalar(select(AppProfile.id).where(AppProfile.app_key == k, AppProfile.status == "confirmed").limit(1))
+            add(f"profile:{k}", f"{k}: application described", described,
+                "confirmed" if described else "optional, but the AI writes better tests with it", 4, required=False)
+            members = _members(s, k)
+            add(f"members:{k}", f"{k}: has members", members or not settings.auth_enabled,
+                f"{len(members)} member(s)" if members else "only admins can see it", 3)
+            last = s.scalar(select(SyncRun).where(SyncRun.workspace_key == k).order_by(SyncRun.started_at.desc()).limit(1))
+            add(f"sync:{k}", f"{k}: data is syncing", bool(last and last.status == "ok"),
+                "never synced" if not last else (f"last sync {last.status}" + (f": {last.errors[0][:120]}" if last.errors else "")), 3)
+    return {"items": items, "ready": all(i["ok"] for i in items if i["required"]),
+            "missing": sum(1 for i in items if not i["ok"] and i["required"])}

@@ -1,6 +1,8 @@
 # ShopPay UI tests on GitHub's machines (nothing to install locally).
 # QAForge polls the GitHub API for finished runs, downloads the "reports" artifact (junit.xml + a DOM snapshot of
 # every test) and triages the failures. Start a run from the Actions tab ("Run workflow") or by pushing to main.
+# The same artifact carries reports/coverage.xml (Cobertura): QAForge shows it on the Dashboard and the release gate
+# uses it. To use lcov instead, publish reports/lcov.info.
 name: ui-tests
 on:
   workflow_dispatch:
@@ -18,15 +20,23 @@ jobs:
           cache: pip
       - run: pip install -r requirements.txt
       - run: python -m playwright install --with-deps chromium
-      - name: Start the app under test
+      - name: Start the app under test (measuring which lines the tests reach)
         run: |
-          nohup python -m uvicorn app.main:app --port 8100 > app.log 2>&1 &
+          nohup python -m coverage run -m uvicorn app.main:app --port 8100 > app.log 2>&1 &
+          echo $! > app.pid
           for i in $(seq 1 30); do curl -s -o /dev/null http://localhost:8100/ && break; sleep 1; done
       - name: UI tests (Playwright)
         env:
           SAMPLE_APP_URL: http://localhost:8100
           QAFORGE_DOM_DIR: reports/dom
         run: python -m pytest tests -p no:cacheprovider --browser chromium --junitxml=reports/junit.xml
+      - name: Write the coverage file
+        if: always()
+        run: |
+          kill -TERM "$(cat app.pid)" || true
+          for i in $(seq 1 20); do kill -0 "$(cat app.pid)" 2>/dev/null || break; sleep 1; done
+          mkdir -p reports
+          python -m coverage xml -o reports/coverage.xml || echo "no coverage data was written"
       - name: Upload reports for QAForge
         if: always()
         uses: actions/upload-artifact@v4

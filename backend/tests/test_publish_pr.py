@@ -25,7 +25,8 @@ from app.db.models import Approval, WorkflowRun  # noqa: E402
 from app.db.session import session_scope  # noqa: E402
 from app.main import app as api_app  # noqa: E402
 from app.mcp_client.gateway import mcp_gateway  # noqa: E402
-from app.workflows import engine, story_to_tests, failure_triage  # noqa: E402,F401
+from app.testing import library  # noqa: E402
+from app.workflows import automation, engine, story_to_tests, failure_triage  # noqa: E402,F401
 
 TOKEN = "ghp_SECRETTOKEN1234567890abcdef"
 SLUG = "demo/shoppay-ui-tests"
@@ -314,22 +315,39 @@ def test_heal_workflow_opens_a_pr_after_its_own_approval(sample_env, gateway_on_
     assert fake_real_tools.PRS["list"][0]["base"] == sample_env.base
 
 
-def test_story_workflow_opens_a_pr_after_its_own_approval(sample_env, gateway_on_env):
-    rid = engine.start("story_to_tests", "PAY", "PAY-450", {"story_key": "PAY-450", "automate": True}, user="dev1", wait=True)
+def test_publish_then_automate_opens_a_pr_and_the_cases_show_as_automated(sample_env, gateway_on_env):
+    rid = engine.start("story_to_tests", "PAY", "PAY-450", {"story_key": "PAY-450"}, user="dev1", wait=True)
     for _ in range(6):
         pend = _pending(rid)
         if not pend:
             break
         (apr, gate, payload), = pend
-        if gate == "publish_pr":
-            assert payload["branch"] == "qaforge/pay-450-tests" and payload["files"]
-            engine.resume(rid, apr, {"status": "approved"}, user="lead2", wait=True)
-            break
         if gate == "clarify":
             engine.resume(rid, apr, {"status": "answered", "answers": [{"id": q["id"], "answer": "ok"} for q in payload["questions"]]}, wait=True)
         else:
-            engine.resume(rid, apr, {"status": "approved", "decisions": []} if gate == "review" else {"status": "approved"}, wait=True)
-    res = _result(rid)
+            engine.resume(rid, apr, {"status": "approved", "decisions": []}, wait=True)
+    assert not _pending(rid) and "automation" not in _result(rid)          # publishing never starts automation by itself
+
+    mine = automation.candidates("PAY", "PAY-450")
+    assert mine and all(c["automation"] == "manual" for c in mine)
+    run, n = automation.begin("PAY", "PAY-450", "dev1", wait=True)
+    (apr, gate, payload), = _pending(run)
+    assert gate == "automation" and payload["covers"] and n == len(payload["covers"])
+    waiting = {c["id"]: c["automation"] for c in library.cases("PAY")}
+    assert {waiting[x] for x in payload["covers"]} == {"awaiting_approval"}
+    with pytest.raises(library.LibraryError, match="already in progress"):
+        automation.begin("PAY", "PAY-450", "dev1")
+
+    engine.resume(run, apr, {"status": "approved"}, user="lead1", wait=True)
+    done = {c["id"]: c for c in library.cases("PAY")}
+    assert all(done[x]["automation"] == "automated" and done[x]["automated_tests"] for x in payload["covers"])
+    library.link_automation("PAY", {})                                     # a sync before the merge keeps them
+    assert {c["id"]: c["automation"] for c in library.cases("PAY")}[payload["covers"][0]] == "automated"
+
+    (apr, gate, publish), = _pending(run)
+    assert gate == "publish_pr" and publish["branch"] == "qaforge/pay-450-tests" and publish["files"]
+    engine.resume(run, apr, {"status": "approved"}, user="lead2", wait=True)
+    res = _result(run)
     assert res["automation"]["branch"] == "qaforge/pay-450-tests"
     assert res["pull_request"]["status"] == "opened" and res["pull_request"]["pr_url"].endswith("/pull/1"), res
 

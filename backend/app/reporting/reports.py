@@ -127,7 +127,9 @@ def audit_csv(days: int = 30) -> str:
     buf = io.StringIO()
     w = csv.DictWriter(buf, fieldnames=["ts", "actor", "action", "target", "run_id", "details"])
     w.writeheader()
-    w.writerows(rows)
+    # a cell starting with = + - @ is run as a formula by Excel, and actor/target/details can carry user text
+    w.writerows({k: "'" + v if isinstance(v, str) and v.startswith(("=", "+", "-", "@", "\t", "\r")) else v for k, v in r.items()}
+                for r in rows)
     return buf.getvalue()
 
 

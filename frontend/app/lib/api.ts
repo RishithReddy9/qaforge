@@ -14,8 +14,20 @@ let signedInUser = "";
 /** Set by the auth provider. With sign-in on, the server ignores any name we send; this is for display and the demo (sign-in off) mode. */
 export function setCurrentUser(u: string) { signedInUser = u; }
 
+const WORKSPACE_KEY = "qaforge.workspace";
+/** The workspace picked in the header. Only a request: the server refuses it unless you are a member. */
+export function getWorkspace(): string {
+  if (typeof window === "undefined") return "";
+  try { return window.localStorage.getItem(WORKSPACE_KEY) || ""; } catch { return ""; }
+}
+export function setWorkspace(key: string) {
+  try { if (key) window.localStorage.setItem(WORKSPACE_KEY, key); else window.localStorage.removeItem(WORKSPACE_KEY); } catch { /* private mode */ }
+}
+
 function headers(json: boolean): Record<string, string> {
   const h: Record<string, string> = { "X-QAForge-CSRF": "1", "X-QAForge-User": currentUser() };
+  const ws = getWorkspace();
+  if (ws) h["X-QAForge-Workspace"] = ws;
   if (json) h["Content-Type"] = "application/json";
   return h;
 }
@@ -32,6 +44,10 @@ async function fail(r: Response, path: string): Promise<never> {
   } catch { /* not JSON */ }
   if (r.status === 401 && typeof window !== "undefined" && !SILENT.includes(path)) {
     window.dispatchEvent(new CustomEvent("qaforge:unauthorized", { detail: { code } }));
+  }
+  if (code === "workspace_forbidden" && typeof window !== "undefined" && getWorkspace()) {
+    setWorkspace("");            // the remembered workspace is no longer ours
+    window.location.reload();
   }
   throw new ApiError(message || `${r.status}`, r.status, code);
 }

@@ -1,5 +1,5 @@
 "use client";
-// Security page: who is signed in right now (with revoke), failed logins and lockouts.
+// Governance & security → Access: who is signed in right now (with revoke), failed logins and lockouts.
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";

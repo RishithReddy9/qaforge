@@ -1,5 +1,5 @@
-"""End-to-end test of the REAL-system MCP servers (Atlassian Cloud, TestRail, Jenkins) against local fakes of
-their REST APIs: seed-real → ingestion → story workflow → publish to TestRail → Jenkins triage → Jira bug →
+"""End-to-end test of the REAL-system MCP servers (Atlassian Cloud, Jenkins) against local fakes of
+their REST APIs: seed-real → ingestion → story workflow → publish to the test library → Jenkins triage → Jira bug →
 self-healing branch. Runs in a subprocess because modes are read from the environment at start-up."""
 import os
 import socket
@@ -53,7 +53,7 @@ FLOW = textwrap.dedent('''
     from sqlalchemy import select
     init_db()
     st = ingest_all("PAY"); print("INGEST", st)
-    assert st["issues"] == 20 and st["test_cases"] == 40 and st["pages"] == 3
+    assert st["issues"] == 20 and st["pages"] == 3 and st["test_cases"] == 0      # a real project starts with an empty library
     ci = sync_ci("PAY"); print("CI", ci)
     with session_scope() as s:
         story = s.scalar(select(Requirement).where(Requirement.title == "Partial refunds"))
@@ -99,8 +99,7 @@ def test_real_connectors_end_to_end(fake_url, tmp_path):
     env = {**os.environ, "QAFORGE_DATA_DIR": str(data), "LLM_CACHE_ENABLED": "false",
            "ATLASSIAN_MODE": "cloud", "ATLASSIAN_SITE_URL": fake_url, "ATLASSIAN_EMAIL": "demo@example.com",
            "ATLASSIAN_API_TOKEN": "x", "JIRA_PROJECT_KEY": "PAY", "CONFLUENCE_SPACE_KEY": "QA",
-           "TESTRAIL_MODE": "real", "TESTRAIL_URL": fake_url, "TESTRAIL_USER": "demo@example.com", "TESTRAIL_API_KEY": "x",
-           "TESTRAIL_PROJECT": "ShopPay", "CI_MODE": "jenkins", "JENKINS_URL": fake_url, "JENKINS_USER": "admin",
+           "CI_MODE": "jenkins", "JENKINS_URL": fake_url, "JENKINS_USER": "admin",
            "JENKINS_API_TOKEN": "x", "JENKINS_JOB": "shoppay-ui-tests", "PLAYWRIGHT_MCP_ENABLED": "false",
            "PYTHONPATH": str(ROOT / "backend"), "PYTHONUTF8": "1", "QAFORGE_SKIP_DOTENV": "1"}
     r = subprocess.run([sys.executable, "-c", FLOW, str(ROOT)], cwd=ROOT / "backend", env=env, capture_output=True,

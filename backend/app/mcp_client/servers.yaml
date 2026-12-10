@@ -21,20 +21,6 @@ servers:
     args: [mcp-servers/atlassian_cloud.py]
     namespaces: [jira, confluence]
 
-  # ---- Test management --------------------------------------------------------------------
-  testrail:
-    enabled_if: "TESTRAIL_MODE!=real"
-    transport: stdio
-    command: python
-    args: [mcp-servers/testrail_mock.py]
-    namespaces: [testrail]
-  testrail_real:
-    enabled_if: "TESTRAIL_MODE==real"
-    transport: stdio
-    command: python
-    args: [mcp-servers/testrail_real.py]
-    namespaces: [testrail]
-
   # ---- CI -----------------------------------------------------------------------------------
   ci:
     enabled_if: "CI_MODE!=jenkins|github"
@@ -90,7 +76,6 @@ servers:
 approval_required:
   - jira.create_issue
   - jira.transition
-  - testrail.add_cases
   - code.create_branch_with_patch
   - code.publish_branch_pr        # pushes a qaforge/* branch and opens a PR: its own approval, never auto-allowed
 

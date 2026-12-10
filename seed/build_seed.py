@@ -104,7 +104,7 @@ CONFLUENCE = [
               "rounding regression (BUG-305) whenever refunds code changes.")},
 ]
 
-TESTRAIL_TITLES = [
+LIBRARY_TITLES = [
     ("payments.checkout", "Card payment with valid card succeeds", "P1"),
     ("payments.checkout", "Card payment with expired card is declined", "P1"),
     ("payments.checkout", "3-D Secure challenge success completes order", "P1"),
@@ -235,15 +235,15 @@ def build() -> None:
         atlassian["issues"][key] = {"key": key, "type": "Bug", "summary": title, "module": module, "priority": sev,
                                     "status": status, "description": body, "project": "PAY", "comments": [],
                                     "acceptance_criteria": [], "links": {}}
-    testrail = {"suites": {"Payments": []}, "next_id": 9001}
-    for i, (module, title, prio) in enumerate(TESTRAIL_TITLES, start=1):
-        testrail["suites"]["Payments"].append({
+    library = {"suites": {"Payments": []}, "next_id": 9001}          # the demo team's existing hand-written cases
+    for i, (module, title, prio) in enumerate(LIBRARY_TITLES, start=1):
+        library["suites"]["Payments"].append({
             "id": f"C{8000 + i}", "title": title, "module": module, "priority": prio,
             "steps": ["See title"], "expected": "As described in the title", "refs": "", "source": "human"})
     ci = {"runs": {r["id"]: r for r in CI_RUNS}, "quarantined": [], "reruns": []}
     design = {"figma": FIGMA, "openapi": OPENAPI}
     testdb = {"orders": ORDERS}
-    for name, data in {"atlassian": atlassian, "testrail": testrail, "ci": ci, "design": design, "testdb": testdb}.items():
+    for name, data in {"atlassian": atlassian, "test_library": library, "ci": ci, "design": design, "testdb": testdb}.items():
         (HERE / f"{name}.json").write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
     print("seed files written to", HERE)
 

@@ -10,15 +10,31 @@ from app.db.models import (Defect, Failure, QuarantinedTest, Requirement, TestCa
                            WorkflowRun)
 from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
+from app.testing import library
+from app.workspaces import context as wsx
 
 
 def sync_ci(project: str) -> dict:
-    runs = mcp_gateway.call("api", "ci.list_runs", {}).get("runs", [])
+    with wsx.use(project):
+        return _sync_ci(project)
+
+
+def _stored_id(s, project: str, run_id: str) -> str:
+    """TestRun.external_id is unique across the database. If another workspace's repository already has a run with
+    this id ('ui-tests#3'), ours is stored as '<KEY>/ui-tests#3'; the MCP gateway strips the prefix again."""
+    other = s.scalar(select(TestRun.project).where(TestRun.external_id == run_id))
+    return f"{project}/{run_id}" if other and other != project else run_id
+
+
+def _sync_ci(project: str) -> dict:
+    listed = mcp_gateway.call("api", "ci.list_runs", {})
+    runs = listed.get("runs", [])
     new_failures = 0
     for r in runs:
         full = mcp_gateway.call("api", "ci.get_run", {"run_id": r["id"]})
         with session_scope() as s:
-            tr = s.scalar(select(TestRun).where(TestRun.external_id == r["id"]))
+            ext = _stored_id(s, project, r["id"])
+            tr = s.scalar(select(TestRun).where(TestRun.external_id == ext))
             if tr is not None and (tr.status == "running" or not s.scalar(
                     select(func.count()).select_from(TestResult).where(TestResult.test_run_id == tr.id))):
                 # refresh a build that was still running (or had no results) at the last sync
@@ -34,7 +50,7 @@ def sync_ci(project: str) -> dict:
                     started = datetime.fromisoformat(r.get("started_at", ""))
                 except ValueError:
                     started = utcnow()
-                tr = TestRun(project=project, external_id=r["id"], pipeline=r["pipeline"], status=r["status"],
+                tr = TestRun(project=project, external_id=ext, pipeline=r["pipeline"], status=r["status"],
                              commit=r["commit"], started_at=started)
                 s.add(tr)
                 s.flush()
@@ -43,12 +59,18 @@ def sync_ci(project: str) -> dict:
                                      duration_ms=t.get("duration_ms", 0), error=t.get("error", "")))
             for t in full.get("results", []):
                 if t["status"] == "failed":
-                    f = s.scalar(select(Failure).where(Failure.ci_run_id == r["id"], Failure.test_name == t["test"]))
+                    f = s.scalar(select(Failure).where(Failure.ci_run_id == ext, Failure.test_name == t["test"]))
                     if f is None:
-                        s.add(Failure(project=project, ci_run_id=r["id"], test_name=t["test"],
+                        s.add(Failure(project=project, ci_run_id=ext, test_name=t["test"],
                                       evidence={"error": t.get("error", "")}))
                         new_failures += 1
-    return {"runs": len(runs), "new_failures": new_failures}
+    from app.coverage import service as coverage
+    measured = coverage.collect(project, runs)
+    out = {"runs": len(runs), "new_failures": new_failures, "coverage_reports": measured["stored"]}
+    errors = ([f"CI: {listed['error']}"] if listed.get("error") else []) + measured["errors"]
+    if errors:
+        out["errors"] = errors
+    return out
 
 
 def auto_triage_new_failures(project: str, max_new: int = 10) -> list[str]:
@@ -127,8 +149,9 @@ def retest_on_fix(project: str, defect_key: str) -> dict:
         fids = [l.src_id for l in failures]
         tests = [f.test_name for f in s.scalars(select(Failure).where(Failure.id.in_(fids)))] if fids else []
         runs = {f.ci_run_id for f in s.scalars(select(Failure).where(Failure.id.in_(fids)))} if fids else set()
-    for r in runs:
-        mcp_gateway.call("orchestrator", "ci.rerun_job", {"run_id": r, "reason": f"{defect_key} marked fixed: retest {tests}"})
+    with wsx.use(project):
+        for r in runs:
+            mcp_gateway.call("orchestrator", "ci.rerun_job", {"run_id": r, "reason": f"{defect_key} marked fixed: retest {tests}"})
     audit("orchestrator", "retest_on_fix", defect_key, {"tests": tests})
     return {"defect": defect_key, "rerun_tests": tests, "runs": sorted(runs)}
 
@@ -162,12 +185,15 @@ def compute_metrics(project: str) -> dict:
     acceptance = round(100 * len(accepted) / len(reviewed)) if reviewed else 0
     traceability = round(100 * len(traced) / len(active)) if active else 0
     pass_rate = round(100 * (total_tests - failing) / total_tests) if total_tests else 100
-    readiness = max(0, min(100, round(100 - 25 * open_p1 - 6 * failing - 0.3 * (100 - traceability) - 2 * quarantined)))
+    tests = library.summary(project)
+    unrun = tests["not_run"] / tests["total"] if tests["total"] else 0
+    untested = 10 * len(tests["p1_failed"]) + 20 * unrun             # failed P1 cases, and cases nobody has run
+    readiness = max(0, min(100, round(100 - 25 * open_p1 - 6 * failing - 0.3 * (100 - traceability) - 2 * quarantined - min(untested, 40))))
     return {"ai_cases_generated": len(ai_cases), "ai_cases_reviewed": len(reviewed), "approved_cases": len(accepted),
             "edited_cases": len(edited), "acceptance_rate": acceptance, "traceability": traceability,
             "open_p1": open_p1, "open_defects": open_defects, "last_run": last_run.external_id if last_run else None,
             "failing_tests": failing, "pass_rate": pass_rate, "failures_total": len(failures),
-            "failures_triaged": len(triaged), "quarantined_tests": quarantined, "readiness": readiness,
+            "failures_triaged": len(triaged), "quarantined_tests": quarantined, "readiness": readiness, "tests": tests,
             "workflow_runs": len(runs), "total_cost_usd": round(total_cost, 4), "total_tokens": total_tokens}
 
 
@@ -184,6 +210,10 @@ def insights_report(project: str) -> dict:
             reasons.append(f"{m['failing_tests']} failing test(s) in {m['last_run']}")
         if m["traceability"] < 95:
             reasons.append(f"traceability {m['traceability']}% (< 95%)")
+        if m["tests"]["p1_failed"]:
+            reasons.append(f"{len(m['tests']['p1_failed'])} P1 test case(s) failed or blocked")
+        if m["tests"]["not_run"]:
+            reasons.append(f"{m['tests']['not_run']} of {m['tests']['total']} test cases not run")
         if m["quarantined_tests"]:
             reasons.append(f"{m['quarantined_tests']} quarantined flaky test(s)")
         out = {"metrics": m, "report": rep.model_dump(), "readiness": m["readiness"], "reasons": reasons}

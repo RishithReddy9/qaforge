@@ -8,7 +8,10 @@ const FLOWS: Record<string, Stage[]> = {
     { label: "Design tests", match: /^(conditions|design|test_data|critic|save_drafts)/ },
     { label: "Your review", match: /^(apply_review|review)/, gate: "review" },
     { label: "Publish & learn", match: /^(publish|learn)/ },
-    { label: "Automate", match: /^automation/, gate: "automation" },
+  ],
+  automate_story: [
+    { label: "Write scripts", match: /^automation/ },
+    { label: "Your review", match: /^gate:automation/, gate: "automation" },
     { label: "Pull request", match: /^pull|^publish_pr/, gate: "publish_pr" },
   ],
   failure_triage: [
@@ -33,11 +36,10 @@ export default function RunStepper({ workflow, status, currentStep, approvals, r
     <ol className="mb-5 flex gap-1 overflow-x-auto pb-1" aria-label="Progress">
       {stages.map((s, i) => {
         const gs = gateState(s.gate);
-        // a finished run only counts the optional steps as done if they really happened
-        const autoFailed = workflow === "story_to_tests" && s.label === "Automate" && result?.automation && !result.automation.result?.ok;
+        // a finished run only counts the pull request as done if it really happened
+        const autoFailed = workflow === "automate_story" && s.gate === "automation" && result?.automation && !result.automation.result?.ok;
         const prStatus = result?.pull_request?.status;
-        const skipped = workflow === "story_to_tests" && finished && gs === "" &&
-          ((s.label === "Automate" && !result?.automation) || (s.label === "Pull request" && (!prStatus || ["skipped", "not_configured", "rejected"].includes(prStatus))));
+        const skipped = workflow === "automate_story" && finished && gs === "" && s.gate === "publish_pr" && (!prStatus || ["skipped", "not_configured", "rejected"].includes(prStatus));
         const state = autoFailed ? "failed" : skipped ? "skipped" : gs === "pending" ? "waiting" : finished || gs === "done" || (cur >= 0 && i < cur) ? "done" : i === cur ? (failed ? "failed" : "active") : "todo";
         const dot = { done: "bg-teal text-card", active: "bg-primary text-card qf-pulse", waiting: "bg-amber text-card qf-pulse", failed: "bg-rose text-card", skipped: "bg-border text-muted-foreground", todo: "bg-border text-muted-foreground" }[state];
         return (

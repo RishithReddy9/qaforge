@@ -1,4 +1,4 @@
-"""Connections (Jira/Confluence, TestRail, GitHub Actions): saved settings and project discovery."""
+"""Connections (Jira/Confluence, GitHub Actions): saved settings and project discovery."""
 from __future__ import annotations
 
 
@@ -46,19 +46,19 @@ def reset_connections(body: ResetIn, request: Request) -> dict:
 
 
 @router.post("/connections/test/{system}")
-def test_connection(system: str, body: DiscoverIn) -> dict:
+def test_connection(system: str, body: DiscoverIn, request: Request) -> dict:
+    require_role(request, "admin_actions")       # saved secrets fill blank fields and are sent to the URL in the body
     return discover.test(system, body.values)
 
 
 @router.post("/connections/discover/{what}")
-def discover_what(what: str, body: DiscoverIn) -> list[dict]:
+def discover_what(what: str, body: DiscoverIn, request: Request) -> list[dict]:
+    require_role(request, "admin_actions")
     try:
         if what == "jira_projects":
             return discover.jira_projects(body.values)
         if what == "confluence_spaces":
             return discover.confluence_spaces(body.values)
-        if what == "testrail_projects":
-            return discover.testrail_projects(body.values)
         if what == "github_repos":
             return discover.github_repos(body.values)
         if what == "github_workflows":

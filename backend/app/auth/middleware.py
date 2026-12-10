@@ -5,6 +5,7 @@ gate calls that carry QAFORGE_GATE_TOKEN, and calls that carry QAFORGE_API_TOKEN
 from __future__ import annotations
 
 import hmac
+import re
 
 from starlette.middleware.base import BaseHTTPMiddleware
 from starlette.requests import Request
@@ -15,6 +16,10 @@ from app.core.config import settings
 
 OPEN = {"/api/auth/status", "/api/auth/login", "/api/auth/setup"}
 ANY_STAGE = {"/api/auth/me", "/api/auth/logout"}            # a half-signed-in session may call these
+# ... and only these MFA steps: /mfa/disable and /mfa/recovery-codes need a fully signed-in session
+MFA_STEPS = {"/api/auth/mfa/verify", "/api/auth/mfa/setup", "/api/auth/mfa/enable"}
+# approval decisions and test results are for people, never for a token
+DECIDE = re.compile(r"^/api/(approvals/[^/]+/decide|tests/results)/?$")
 GATE_CI = {"/api/gate/evaluate", "/api/gate/check"}
 SAFE = {"GET", "HEAD", "OPTIONS"}
 LOCAL = {"127.0.0.1", "::1", "localhost", "testclient"}
@@ -42,16 +47,22 @@ class AuthMiddleware(BaseHTTPMiddleware):
         token = _bearer(request) or request.headers.get("x-qaforge-gate-token", "")
         who = request.headers.get("x-qaforge-user", "")
         if path in GATE_CI and _eq(token, __import__("os").getenv("QAFORGE_GATE_TOKEN", "")):
-            request.state.auth_user = who or "ci"
+            request.state.auth_user = f"ci:{who}" if who and who != "ci" else "ci"
+            request.state.machine = "ci"
             return await call_next(request)
         if _eq(token, settings.api_token):
-            request.state.auth_user = who or "service"
+            if DECIDE.match(path):
+                return _deny(403, "A person must do this: sign in to QAForge.", "person_required")
+            # the name is only a label for the audit log: prefixed so it can never pick up a real person's role
+            request.state.auth_user = f"service:{who}" if who else "service"
+            request.state.machine = "service"
             return await call_next(request)
         if path.startswith("/api/webhooks/"):
             host = request.client.host if request.client else ""
             if _eq(token, settings.webhook_token) or _eq(request.headers.get("x-qaforge-webhook-token", ""), settings.webhook_token) \
                     or (not settings.webhook_token and host in LOCAL):
                 request.state.auth_user = "ci-webhook"
+                request.state.machine = "webhook"
                 return await call_next(request)
             return _deny(401, "Webhook token missing or wrong (QAFORGE_WEBHOOK_TOKEN).")
 
@@ -68,7 +79,7 @@ class AuthMiddleware(BaseHTTPMiddleware):
             return _deny(401, "Sign in to continue.", "unauthenticated")
         request.state.auth_session = sess
         if sess["stage"] != "active":
-            if path in ANY_STAGE or path.startswith("/api/auth/mfa"):
+            if path in ANY_STAGE or path in MFA_STEPS:
                 request.state.auth_user = sess["username"]
                 return await self._csrf_then(request, call_next)
             return _deny(401, "Finish signing in (authenticator code).", sess["stage"])

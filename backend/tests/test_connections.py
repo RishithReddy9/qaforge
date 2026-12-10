@@ -1,4 +1,4 @@
-"""Connections page, against fake Jira/Confluence/TestRail/GitHub servers running on localhost."""
+"""Connections page, against fake Jira/Confluence/GitHub servers running on localhost."""
 from __future__ import annotations
 
 import base64
@@ -9,7 +9,7 @@ import time
 
 import pytest
 import uvicorn
-from fastapi import FastAPI, Request
+from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.connections import store
@@ -66,9 +66,6 @@ def fake_atlassian() -> FastAPI:
     def comment(key: str, body: dict):
         return {"id": "1"}
 
-    @f.get("/index.php")
-    def testrail(request: Request):
-        return {"projects": [{"id": 1, "name": "ShopPay", "is_completed": False}, {"id": 2, "name": "Old", "is_completed": True}]}
     return f
 
 
@@ -178,13 +175,11 @@ def test_validation_rejects_bad_values():
     assert client.put("/api/connections", json={"values": {"ATLASSIAN_SITE_URL": "ftp://x"}}).status_code == 422
 
 
-def test_discovery_lists_projects_spaces_testrail_and_github(servers):
+def test_discovery_lists_projects_spaces_and_github(servers):
     atl, gh, *_ = servers
     jira = {"ATLASSIAN_SITE_URL": atl, "ATLASSIAN_EMAIL": "a@b.c", "ATLASSIAN_API_TOKEN": "t"}
     assert [p["key"] for p in client.post("/api/connections/discover/jira_projects", json={"values": jira}).json()] == ["PAY", "OPS"]
     assert client.post("/api/connections/discover/confluence_spaces", json={"values": jira}).json()[0]["key"] == "QA"
-    tr = client.post("/api/connections/discover/testrail_projects", json={"values": {"TESTRAIL_URL": atl, "TESTRAIL_USER": "u", "TESTRAIL_API_KEY": "k"}}).json()
-    assert [p["key"] for p in tr] == ["ShopPay"]                                          # completed projects hidden
     import os
     os.environ["GITHUB_API_URL"] = gh
     try:

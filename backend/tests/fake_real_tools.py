@@ -1,4 +1,4 @@
-"""In-memory fakes of the Jira Cloud, Confluence v2, TestRail v2 and Jenkins REST endpoints QAForge uses.
+"""In-memory fakes of the Jira Cloud, Confluence v2 and Jenkins REST endpoints QAForge uses.
 Used by test_real_connectors.py to exercise the real MCP servers end to end without network access."""
 from __future__ import annotations
 
@@ -157,45 +157,6 @@ async def create_page(req: Request):
     C["pages"][pid] = {"id": pid, "spaceId": b["spaceId"], "title": b["title"],
                        "body": {"storage": {"value": b["body"]["value"]}}}
     return C["pages"][pid]
-
-
-# --------------------------------------------------------------------------------- TestRail
-@app.api_route("/index.php", methods=["GET", "POST"])
-async def testrail(req: Request):
-    q = req.url.query  # e.g. /api/v2/get_cases/1&suite_id=1
-    m = re.match(r"/api/v2/([a-z_]+)(?:/(\d+))?", q)
-    ep, arg = m.group(1), int(m.group(2)) if m.group(2) else None
-    body = await req.json() if req.method == "POST" else {}
-    if ep == "get_projects":
-        return {"projects": T["projects"], "_links": {"next": None}}
-    if ep == "add_project":
-        p = {"id": len(T["projects"]) + 1, "name": body["name"], "suite_mode": 1}
-        T["projects"].append(p)
-        return p
-    if ep == "get_suites":
-        return [{"id": 1, "name": "Master"}]
-    if ep == "get_sections":
-        return {"sections": T["sections"], "_links": {"next": None}}
-    if ep == "add_section":
-        s = {"id": len(T["sections"]) + 1, "name": body["name"]}
-        T["sections"].append(s)
-        return s
-    if ep == "get_cases":
-        return {"cases": T["cases"], "_links": {"next": None}}
-    if ep == "get_case":
-        return next(c for c in T["cases"] if c["id"] == arg)
-    if ep == "add_case":
-        T["seq"] += 1
-        c = {"id": T["seq"], "section_id": arg, **body}
-        T["cases"].append(c)
-        return c
-    if ep == "get_priorities":
-        return [{"id": 1, "name": "Low"}, {"id": 2, "name": "Medium"}, {"id": 3, "name": "High"}, {"id": 4, "name": "Critical"}]
-    if ep == "get_templates":
-        return [{"id": 1, "name": "Test Case (Text)"}, {"id": 2, "name": "Test Case (Steps)"}]
-    if ep == "get_runs":
-        return {"runs": [], "_links": {"next": None}}
-    return JSONResponse({"error": f"unknown {ep}"}, 400)
 
 
 # ---------------------------------------------------------------------------------- Jenkins

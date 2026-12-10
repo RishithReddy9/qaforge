@@ -1,0 +1,158 @@
+"use client";
+// Step 4 (optional): QAForge reads the workspace's code and drafts a profile of the application; a person corrects and confirms it.
+// The key and the folder come from the workspace, so there is nothing to type twice.
+import { useCallback, useEffect, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { NativeSelect } from "@/components/ui/native-select";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Textarea } from "@/components/ui/textarea";
+import { Empty } from "../components/qf";
+import { fmtDate, get, send } from "../lib/api";
+
+const FIELDS: [string, string[], boolean?][] = [
+  ["Name", ["name"]],
+  ["Base URL of the running app", ["run", "base_url"], true], ["Health path", ["run", "health_path"], true], ["Install command", ["run", "install"], true],
+  ["Build command", ["run", "build"], true], ["Start command", ["run", "start"], true], ["Test command", ["run", "test"], true],
+];
+
+export function DescribeStep({ workspaces, selected, onSaved }: { workspaces: { key: string; name: string }[]; selected: string; onSaved: () => void }) {
+  const [key, setKey] = useState(selected);
+  const [app, setApp] = useState<any>(null);            // this workspace's entry in the list of described applications
+  const [cur, setCur] = useState<any>(null);            // the profile being viewed or edited
+  const [drift, setDrift] = useState<any>(null);
+  const [checks, setChecks] = useState<any[] | null>(null);
+  const [note, setNote] = useState("");
+  const [err, setErr] = useState("");
+  const [busy, setBusy] = useState(false);
+  const current = key || workspaces[0]?.key || "";
+
+  useEffect(() => { if (selected) setKey(selected); }, [selected]);
+
+  const load = useCallback(async (ws: string) => {
+    const apps = await get<any[]>("/api/onboarding/apps");
+    const found = apps.find((a) => a.app_key === ws) || null;
+    setApp(found);
+    const id = found?.draft_id || found?.active_id;
+    setCur(id ? await get(`/api/onboarding/profiles/${id}`) : null);
+  }, []);
+  useEffect(() => {
+    if (!current) return;
+    setErr(""); setDrift(null); setChecks(null);
+    load(current).catch((e) => setErr(e.message));
+  }, [current, load]);
+
+  const act = async (fn: () => Promise<any>) => {
+    setErr(""); setBusy(true);
+    try { await fn(); } catch (e: any) { setErr(e.message); }
+    setBusy(false);
+  };
+  const draft = () => act(async () => { await send("/api/onboarding/apps/draft", { app_key: current, name: workspaces.find((w) => w.key === current)?.name || "" }); await load(current); });
+  const save = async () => setCur(await send(`/api/onboarding/profiles/${cur.id}`, { profile: cur.profile }, "PUT"));
+  const confirm = () => act(async () => { await save(); await send(`/api/onboarding/profiles/${cur.id}/confirm`, { note }); await load(current); onSaved(); });
+
+  if (!workspaces.length) return <Card><CardContent><Empty>Create a workspace first.</Empty></CardContent></Card>;
+  const p = cur?.profile;
+  const editable = cur?.status === "draft";
+  const set = (path: string[], v: any) => {
+    const next = JSON.parse(JSON.stringify(p));
+    let o = next;
+    path.slice(0, -1).forEach((k) => (o = o[k]));
+    o[path[path.length - 1]] = v;
+    setCur({ ...cur, profile: next });
+  };
+
+  return (
+    <div className="space-y-4">
+      <Card><CardHeader><CardTitle>Describe the application (optional)</CardTitle></CardHeader><CardContent>
+        <p className="mb-4 text-sm text-muted-foreground">QAForge reads the workspace&apos;s code (file names, manifests and route declarations, never .env files or keys) and drafts what the application is: stack, modules and their risk, how to run its tests. You correct it and confirm it once; the agents then use it when they write tests.</p>
+        <div className="flex flex-wrap items-end gap-3">
+          <div className="w-full max-w-sm space-y-1.5">
+            <Label htmlFor="describe-ws">Workspace</Label>
+            <NativeSelect id="describe-ws" className="w-full" value={current} onChange={(e) => setKey(e.target.value)}>
+              {workspaces.map((w) => <option key={w.key} value={w.key}>{w.key} · {w.name}</option>)}
+            </NativeSelect>
+          </div>
+          {!app && <Button disabled={busy} onClick={draft}>{busy ? "Reading the code…" : "Read the code and draft it"}</Button>}
+          {app?.active_id && !app.draft_id && (
+            <>
+              <Button variant="outline" disabled={busy} onClick={() => act(async () => { await send(`/api/onboarding/apps/${current}/revise`); await load(current); })}>Revise</Button>
+              <Button variant="ghost" disabled={busy} onClick={() => act(async () => setDrift(await get(`/api/onboarding/apps/${current}/drift`)))}>Has the code changed?</Button>
+            </>
+          )}
+          {app?.draft_id && <Button variant="ghost" disabled={busy} onClick={draft}>Read the code again</Button>}
+        </div>
+        {err && <p role="alert" className="mt-3 text-sm text-rose">{err}</p>}
+        {drift && (
+          <div className="mt-3 text-sm">
+            <Badge variant={drift.drifted ? "amber" : "teal"}>{drift.drifted ? "the code has changed since this was confirmed" : "no changes"}</Badge>
+            <ul className="mt-1 list-disc pl-5 text-xs text-muted-foreground">{drift.changes.map((c: string) => <li key={c}>{c}</li>)}</ul>
+          </div>
+        )}
+      </CardContent></Card>
+
+      {cur && (
+        <Card>
+          <CardHeader>
+            <CardTitle>{`${cur.app_key}: version ${cur.version} (${cur.status})`}</CardTitle>
+            {editable && (
+              <CardAction className="flex gap-2">
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => act(save)}>Save draft</Button>
+                <Button size="sm" variant="outline" disabled={busy} onClick={() => act(async () => { await save(); setChecks(await send(`/api/onboarding/profiles/${cur.id}/verify`, { check_url: true })); })}>Verify</Button>
+              </CardAction>
+            )}
+          </CardHeader>
+          <CardContent>
+            {editable && cur.gaps.length > 0 && <p className="mb-3 text-sm text-amber">Still needed before you can confirm: {cur.gaps.join("; ")}</p>}
+            <p className="mb-4 rounded-lg bg-muted px-3 py-2 text-sm">
+              {cur.code_downloaded && p.repo.url
+                ? <><b className="text-heading">Code read from:</b> {p.repo.url.replace(/^https?:\/\/[^/]+\//, "").replace(/\.git$/, "")}{p.repo.default_branch ? ` (${p.repo.default_branch})` : ""}</>
+                : <><b className="text-heading">Folder containing your code:</b> <code className="break-all text-xs">{p.repo.local_path || "not set"}</code></>}
+            </p>
+            <div className="grid gap-3 md:grid-cols-2">
+              {FIELDS.map(([label, path, mono]) => (
+                <div key={label} className="space-y-1.5">
+                  <Label htmlFor={`p-${path.join("-")}`}>{label}</Label>
+                  <Input id={`p-${path.join("-")}`} disabled={!editable} className={mono ? "font-mono text-xs" : ""}
+                    value={path.reduce((o: any, k) => o?.[k], p) ?? ""} onChange={(e) => set(path, e.target.value)} />
+                </div>
+              ))}
+              <div className="space-y-1.5 md:col-span-2">
+                <Label htmlFor="p-description">Description</Label>
+                <Textarea id="p-description" rows={2} disabled={!editable} value={p.description || ""} onChange={(e) => set(["description"], e.target.value)} />
+              </div>
+            </div>
+            <p className="mt-3 text-xs text-muted-foreground">Stack: {[...(p.stack.languages || []), ...(p.stack.frameworks || []), ...(p.stack.test_frameworks || [])].join(", ") || "not detected"}</p>
+            <div className="mt-4 text-sm font-semibold text-heading">Modules</div>
+            <Table><TableHeader><TableRow><TableHead>Module</TableHead><TableHead>Description</TableHead><TableHead>Risk</TableHead></TableRow></TableHeader><TableBody>
+              {(p.modules || []).map((m: any, i: number) => (
+                <TableRow key={m.name}>
+                  <TableCell data-label="Module" className="font-mono text-xs">{m.name}</TableCell>
+                  <TableCell data-label="Description"><Input aria-label={`Description of ${m.name}`} disabled={!editable} value={m.description} onChange={(e) => set(["modules", String(i), "description"], e.target.value)} /></TableCell>
+                  <TableCell data-label="Risk"><NativeSelect aria-label={`Risk of ${m.name}`} size="sm" disabled={!editable} value={m.risk} onChange={(e) => set(["modules", String(i), "risk"], e.target.value)}><option>low</option><option>medium</option><option>high</option></NativeSelect></TableCell>
+                </TableRow>
+              ))}
+            </TableBody></Table>
+            {[["Open questions for you", p.open_questions], ["Risks spotted", p.risks]].map(([title, list]: any) => list?.length > 0 && (
+              <div key={title} className="mt-3 text-xs">
+                <div className="text-sm font-semibold text-heading">{title}</div>
+                <ul className="list-disc pl-5 text-muted-foreground">{list.map((q: string) => <li key={q}>{q}</li>)}</ul>
+              </div>
+            ))}
+            {checks && <ul className="mt-3 space-y-1 text-xs">{checks.map((c) => <li key={c.check}><Badge variant={c.ok ? "teal" : "rose"}>{c.ok ? "ok" : "fix"}</Badge> {c.check}: <span className="text-muted-foreground">{c.detail}</span></li>)}</ul>}
+            {editable && (
+              <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-4">
+                <Input aria-label="Note" className="min-w-48 flex-1" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
+                <Button disabled={busy || cur.gaps.length > 0} onClick={confirm}>Confirm profile</Button>
+              </div>
+            )}
+            {cur.status === "confirmed" && <p className="mt-3 text-xs text-muted-foreground">Confirmed by {cur.confirmed_by} on {fmtDate(cur.confirmed_at)}. The agents use this profile. To change it, use Revise.</p>}
+          </CardContent>
+        </Card>
+      )}
+    </div>
+  );
+}

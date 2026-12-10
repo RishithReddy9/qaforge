@@ -52,3 +52,9 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 }
 
 export const useAuth = () => useContext(AuthCtx);
+
+/** Whether to offer a role-limited control. With sign-in off nothing is enforced, so everything is offered; the API decides. */
+export function useMay(permission: "admin_actions" | "onboarding_approvers" | "release_approvers") {
+  const { me } = useAuth();
+  return !!me && (!me.auth_enabled || !!me.permissions?.[permission]);
+}

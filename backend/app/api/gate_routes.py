@@ -5,12 +5,12 @@ import hmac
 import os
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel
 
-from app.core.config import settings
 from app.gate import service
 from app.governance.roles import require_role, resolve_user
+from app.workspaces import context as wsx
 
 router = APIRouter(prefix="/api/gate")
 
@@ -58,34 +58,47 @@ def policy() -> dict:
 @router.post("/evaluate")
 def evaluate(body: EvalIn, request: Request) -> dict:
     _ci_auth(request)
-    return _wrap(service.evaluate, body.project or settings.default_project, body.facts, resolve_user(request), body.pr, body.base_ref, body.head_ref)
+    # a pipeline (gate token) may name any workspace; a person only one they belong to
+    project = wsx.check(body.project.strip().upper(), "No such workspace") if body.project else wsx.current()
+    return _wrap(service.evaluate, project, body.facts, resolve_user(request), body.pr, body.base_ref, body.head_ref)
 
 
 @router.post("/evaluate-local")
 def evaluate_local(body: LocalIn, request: Request) -> dict:
-    """Evaluate a repository that sits on the QAForge server (the sample app unless a folder is given)."""
-    user = resolve_user(request)
-    facts = _wrap(service.collect_local, body.repo or str(settings.sample_app_dir), body.base, body.head)
-    return _wrap(service.evaluate, settings.default_project, facts, user, "", body.base, body.head)
+    """Evaluate the workspace's repository on the QAForge server (an admin may name another folder)."""
+    user = require_role(request, "release_approvers")         # reads a folder on the server
+    project = wsx.current()
+    acc = wsx.access()
+    if body.repo and acc is not None and not acc.everything:
+        raise HTTPException(403, "Only an admin can evaluate a folder other than the workspace's source folder.")
+    repo = body.repo or str(wsx.source_dir(project) or "")
+    if not repo:
+        raise HTTPException(422, "This workspace has no source folder yet.")
+    facts = _wrap(service.collect_local, repo, body.base, body.head)
+    return _wrap(service.evaluate, project, facts, user, "", body.base, body.head)
 
 
 @router.get("/runs")
 def runs(limit: int = 30) -> list[dict]:
-    return service.runs(settings.default_project, min(max(limit, 1), 100))
+    return service.runs(wsx.current(), min(max(limit, 1), 100))
 
 
 @router.get("/runs/{run_id}")
 def run(run_id: str) -> dict:
-    return _wrap(service.get, run_id)
+    d = _wrap(service.get, run_id)
+    wsx.check(d["project"], "run not found")
+    return d
 
 
 @router.post("/runs/{run_id}/override")
 def override(run_id: str, body: OverrideIn, request: Request) -> dict:
     user = require_role(request, "release_approvers")
+    run(run_id)                                               # membership check
     return _wrap(service.override, run_id, user, body.reason)
 
 
 @router.get("/check")
-def check(head: str, request: Request) -> dict:
+def check(request: Request, head: str = Query(pattern=r"^[0-9a-fA-F]{7,64}$"), project: str = "") -> dict:
     _ci_auth(request)
-    return service.check(settings.default_project, head)
+    key = wsx.check(project.strip().upper(), "No such workspace") if project else wsx.current()
+    return service.check(key, head)

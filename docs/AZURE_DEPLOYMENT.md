@@ -66,7 +66,7 @@ cp .env.example .env && chmod 600 .env
 python3 -c "import secrets;print(secrets.token_urlsafe(48))"   # run 5 times, one value for each secret
 nano .env
 ```
-Fill in at least: `DOMAIN`, `QAFORGE_SECRET_KEY`, `QAFORGE_BOOTSTRAP_TOKEN`, `QAFORGE_WEBHOOK_TOKEN`, `QAFORGE_GATE_TOKEN`, `QAFORGE_API_TOKEN`, and your model settings (copy the model/Azure keys from your local `.env`, **not** by pasting them into chat). Keep Jira/TestRail/GitHub in demo mode until the site works; set them later on the Connections page.
+Fill in at least: `DOMAIN`, `QAFORGE_SECRET_KEY`, `QAFORGE_BOOTSTRAP_TOKEN`, `QAFORGE_WEBHOOK_TOKEN`, `QAFORGE_GATE_TOKEN`, `QAFORGE_API_TOKEN`, and your model settings (copy the model/Azure keys from your local `.env`, **not** by pasting them into chat). Keep Jira/GitHub in demo mode until the site works; set them later on the Connections page.
 
 Do not lose `QAFORGE_SECRET_KEY`: it decrypts the stored MFA secrets.
 
@@ -86,11 +86,31 @@ Open `https://qaforge-yourname.centralindia.cloudapp.azure.com`. The first visit
 5. Try `http://<ip>:8000` from outside: it must NOT answer.
 
 ## 8. Connect real systems
-Connections page: Jira/Confluence, TestRail, GitHub, models. For pull requests the server needs a **clone of the application repository**:
+Setup page: Jira/Confluence, GitHub, models. For pull requests the server needs a **clone of the application repository**:
 ```bash
 docker compose exec api git clone https://github.com/OWNER/REPO.git /repo
 ```
 then set `CODE_REPO_PATH=/repo` and `GITHUB_REPO=OWNER/REPO` in `.env` and `docker compose up -d`. The GitHub token needs Contents + Pull requests write for that one repo only (no Workflows).
+
+## 8a. Azure AI services and the Metrics page (all optional)
+**Trust → Metrics → Azure services** shows what is on and which settings are missing. Traces go to Application Insights only;
+**Operations → Observability** has a button that sends a test trace and says whether Azure accepted it. Create the resource in the Azure portal,
+copy its endpoint and key (or connection string) into `.env`, and restart.
+
+| Service | What QAForge uses it for | `.env` settings |
+|---|---|---|
+| Azure AI Content Safety | Prompt Shields, text moderation, groundedness, protected material | `GUARDRAIL_PROVIDER=both`, `CONTENT_SAFETY_ENDPOINT`, `CONTENT_SAFETY_KEY` |
+| Azure AI Language | personal-data detection on top of the local rules | `GUARDRAIL_PROVIDER=both`, `AZURE_LANGUAGE_ENDPOINT`, `AZURE_LANGUAGE_KEY` |
+| Application Insights | traces of every workflow, agent, model call and tool call | `APPLICATIONINSIGHTS_CONNECTION_STRING` |
+| Azure AI Foundry evaluations | safety evaluators and the AI red-teaming agent against Ask-QA | `AZURE_AI_PROJECT`, then `pip install -r backend/requirements-foundry.txt` and `python evals/azure_safety.py` |
+| Azure OpenAI / Foundry models | fallback model on every tier | `AZURE_FOUNDRY_ENDPOINT`, `AZURE_FOUNDRY_API_KEY`, `AZURE_DEPLOYMENT` |
+
+`GUARDRAIL_PROVIDER=both` keeps the local rules and adds Azure; if Azure cannot be reached the local rules decide.
+Text is redacted locally before it is sent to Azure.
+
+**Cost figures** are token counts multiplied by the list prices in `backend/app/llm/models.yaml`, so they can differ from your invoice.
+Edit the prices to match your rate card (the change then needs approval on the Governance page). If your Azure deployment name does not
+contain the model name, set `AZURE_PRICE_IN_PER_M` and `AZURE_PRICE_OUT_PER_M`.
 
 ## 9. Backups (do this before real use)
 All state is in the `qaforge-data` volume (databases, evidence, encryption key).

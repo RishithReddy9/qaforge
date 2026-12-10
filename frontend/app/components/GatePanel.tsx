@@ -1,6 +1,6 @@
 "use client";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
+import { TypeFilterBar } from "./TypeFilterBar";
+import { isNonFunctional, matchesType, TypeFilter } from "../lib/testTypes";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -140,7 +140,7 @@ function Review({ a, busy, decide }: GP) {
   const [dec, setDec] = useState<Record<string, any>>({});
   const [editing, setEditing] = useState<string | null>(null);
   const [more, setMore] = useState("");
-  const [automate, setAutomate] = useState(false);
+  const [type, setType] = useState<TypeFilter>("all");          // only changes what is shown; every case keeps its decision
   const set = (k: string, v: any) => setDec({ ...dec, [k]: { ...(dec[k] || {}), ...v } });
   const cases: any[] = a.cases || [];
   const counts = cases.reduce((acc, c) => { const d = dec[c.case_key]?.decision || "approve"; acc[d] = (acc[d] || 0) + 1; return acc; }, {} as any);
@@ -152,8 +152,9 @@ function Review({ a, busy, decide }: GP) {
         <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Remaining gaps</div><div>{crit.coverage_gaps?.join(", ") || "none"}</div></div>
         <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Critic notes</div><div className="text-xs">{crit.feedback}</div></div>
       </div>
+      <TypeFilterBar cases={cases} value={type} onChange={setType} />
       <div className="divide-y divide-border border border-border rounded-lg">
-        {cases.map((c) => {
+        {cases.filter((c) => matchesType(c, type)).map((c) => {
           const d = dec[c.case_key]?.decision || "approve";
           return (
             <div key={c.case_key} className={`px-3 py-2.5 ${d === "reject" ? "bg-rose-soft/40" : d === "edit" ? "bg-primary-soft/40" : ""}`}>
@@ -162,7 +163,7 @@ function Review({ a, busy, decide }: GP) {
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono text-[11px] text-muted-foreground">{c.case_key}</span>
                     <Badge variant={c.priority === "P1" ? "rose" : "gray"}>{c.priority}</Badge>
-                    <Badge variant="indigo">{c.technique.replace("_", " ")}</Badge>
+                    <Badge variant={isNonFunctional(c) ? "teal" : "indigo"}>{c.technique.replace("_", " ")}</Badge>
                     {c.covers?.map((x: string) => <Badge key={x}>{x}</Badge>)}
                     {c.confidence != null && <span className="text-[11px] text-muted-foreground">conf {Math.round(c.confidence * 100)}%</span>}
                     {c.review_note && <Badge variant="amber">{c.review_note}</Badge>}
@@ -170,6 +171,11 @@ function Review({ a, busy, decide }: GP) {
                   <div className="font-medium text-heading mt-1">{c.title}</div>
                   <div className="text-xs text-muted-foreground mt-0.5">Expected: {c.expected}</div>
                   <div className="text-[11px] text-muted-foreground mt-0.5">Sources: {c.sources?.join(" · ")}{c.data_ref ? ` · data ${c.data_ref}` : ""}</div>
+                  {c.code_refs?.length > 0 && (
+                    <div className="mt-0.5 flex flex-wrap gap-1 text-[11px] text-muted-foreground">Code:
+                      {c.code_refs.map((r: any) => <code key={`${r.path}:${r.start_line}`} className="rounded bg-muted px-1">{r.path}:{r.start_line}{r.end_line > r.start_line ? `-${r.end_line}` : ""}{r.symbol ? ` ${r.symbol}` : ""}</code>)}
+                    </div>
+                  )}
                   {c.assumptions?.length > 0 && <div className="text-[11px] text-amber mt-0.5">Assumption: {c.assumptions.join("; ")}</div>}
                   {editing === c.case_key && (
                     <div className="mt-2 space-y-2">
@@ -199,17 +205,16 @@ function Review({ a, busy, decide }: GP) {
       <div className="flex flex-wrap items-center gap-3">
         <Input className="flex-1 min-w-[260px] border border-border rounded-lg px-3 py-1.5" placeholder="Ask for more cases, e.g. partial refunds on EMI orders (comma-separated)"
           value={more} onChange={(e) => setMore(e.target.value)} />
-        <Label className="font-normal text-muted-foreground"><Checkbox checked={automate} onCheckedChange={(v) => setAutomate(v === true)} /> generate automation after publishing</Label>
       </div>
       <div className="flex items-center gap-3">
         {more.trim() ? (
           <Button disabled={busy} onClick={() => decide({ status: "approved", more: more.split(",").map((x) => x.trim()).filter(Boolean) })}>Send back for more cases</Button>
         ) : (
-          <Button disabled={busy} onClick={() => decide({ status: "approved", automate, decisions: Object.entries(dec).map(([case_key, v]) => ({ case_key, ...v })) })}>
-            Publish to TestRail ({(counts.approve || 0) + (counts.edit || 0)} approved, {counts.reject || 0} rejected)
+          <Button disabled={busy} onClick={() => decide({ status: "approved", decisions: Object.entries(dec).map(([case_key, v]) => ({ case_key, ...v })) })}>
+            Add to test library ({(counts.approve || 0) + (counts.edit || 0)} approved, {counts.reject || 0} rejected)
           </Button>
         )}
-        <span className="text-xs text-muted-foreground">Approving authorises <code>testrail.add_cases</code> for this run only.</span>
+        <span className="text-xs text-muted-foreground">Only the cases you approve enter the library. You can automate them afterwards.</span>
       </div>
     </div>
   );
@@ -221,8 +226,8 @@ function Automation({ a, busy, decide }: GP) {
       {a.payload.files.map((f: any, i: number) => (
         <div key={f.path}>
           <div className="flex items-center gap-2 mb-1"><code className="text-xs">{f.path}</code>
-            <Badge variant={a.payload.validations[i]?.ok ? "teal" : "rose"}>{a.payload.validations[i]?.ok ? "sandbox checks passed" : "issues"}</Badge>
-            {a.payload.validations[i]?.collected === true && <Badge variant="teal">pytest collected</Badge>}
+            <Badge variant={a.payload.validations[i]?.ok ? "teal" : "rose"}>{a.payload.validations[i]?.ok ? "static checks passed" : "issues"}</Badge>
+            <span className="text-xs text-muted-foreground">not run yet: CI runs it after approval</span>
           </div>
           {a.payload.validations[i]?.issues?.length > 0 && <div className="text-rose text-xs">{a.payload.validations[i].issues.join("; ")}</div>}
           <DiffView diff={f.content} path={f.path} />

@@ -10,12 +10,13 @@ from typing import Optional
 import yaml
 from sqlalchemy import select
 
-from app.core.config import ROOT_DIR, settings
+from app.core.config import ROOT_DIR
 from app.core.observability import audit
 from app.db.models import Defect, GateOverride, GateRun, KnowledgeChunk, QuarantinedTest, TestResult, TestRun
 from app.db.session import session_scope
 from app.gate import analyzer
 from app.governance.policy import policy as gov_policy
+from app.governance.roles import person
 
 
 class GateError(Exception):
@@ -26,14 +27,17 @@ def gate_policy() -> dict:
     return {**analyzer.DEFAULTS, **(gov_policy().get("release_gate") or {})}
 
 
-def _module_map() -> dict:
-    p = Path(os.getenv("GATE_MODULE_MAP", settings.sample_app_dir / "qaforge_map.yaml"))
-    return yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {}
+def _module_map(project: str) -> dict:
+    if os.getenv("GATE_MODULE_MAP"):
+        p = Path(os.environ["GATE_MODULE_MAP"])
+        return yaml.safe_load(p.read_text(encoding="utf-8")) if p.exists() else {}
+    from app.rag.ingest import module_map
+    return module_map(project)
 
 
 def _context(project: str, head_sha: str) -> dict:
     from app.services import ops
-    mm = _module_map()
+    mm = _module_map(project)
     with session_scope() as s:
         run = None
         for r in s.scalars(select(TestRun).where(TestRun.project == project).order_by(TestRun.started_at.desc()).limit(50)):
@@ -50,7 +54,9 @@ def _context(project: str, head_sha: str) -> dict:
                 bug_modules.setdefault(mod, []).append(k.source_id)
         open_p1 = len([d for d in s.scalars(select(Defect).where(Defect.project == project, Defect.severity == "P1", Defect.status == "filed"))])
     metrics = ops.compute_metrics(project)
-    return {"module_map": mm, "ci": ci, "quarantined": quarantined, "bug_modules": bug_modules,
+    from app.coverage import service as coverage
+    from app.testing import library
+    return {"tests": library.summary(project), "coverage": coverage.for_commit(project, head_sha), "module_map": mm, "ci": ci, "quarantined": quarantined, "bug_modules": bug_modules,
             "open_p1": max(open_p1, 0), "readiness": metrics.get("readiness", 100)}
 
 
@@ -103,7 +109,7 @@ def override(run_id: str, user: str, reason: str) -> dict:
             raise GateError("run not found")
         if r.verdict != "BLOCK":
             raise GateError(f"only a blocked run can be overridden (this one is {r.verdict})")
-        if pol["override_four_eyes"] and r.requested_by == user:
+        if pol["override_four_eyes"] and person(r.requested_by) == person(user):
             raise GateError("four-eyes rule: someone other than the person who started this run must override it")
         s.add(GateOverride(run_id=run_id, project=r.project, head_sha=r.head_sha, user=user, reason=reason))
         r.verdict = "OVERRIDDEN"

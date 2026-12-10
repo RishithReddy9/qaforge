@@ -9,7 +9,6 @@ rag_scopes: []
 mcp_tools:
 - jira.get_issue
 - jira.add_comment
-- testrail.add_cases
 - ci.rerun_job
 - ci.quarantine_test
 - slack.post_message

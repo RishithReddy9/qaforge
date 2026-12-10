@@ -1,8 +1,8 @@
 """Tracing, audit and guardrail events.
 
 Every workflow run produces a tree of spans (workflow → agent → llm / tool / retrieval / guardrail / gate).
-Spans are stored in SQLite for the Admin page and, when OTEL_EXPORTER_OTLP_ENDPOINT is set, mirrored to
-OpenTelemetry (Langfuse accepts OTLP, so the same traces can be viewed there).
+Spans are stored in SQLite for Operations → Observability and, when APPLICATIONINSIGHTS_CONNECTION_STRING is set,
+sent to Azure Application Insights through OpenTelemetry.
 """
 from __future__ import annotations
 
@@ -83,39 +83,8 @@ def current_run_id() -> Optional[str]:
     return c.run_id if c else None
 
 
-# ---------------------------------------------------------------------------- OTel mirror
+# ---------------------------------------------------------------------------- Azure Application Insights
 _otel_tracer = None
-
-
-def _otlp_headers() -> dict:
-    """Langfuse's OTLP endpoint wants HTTP Basic auth made of the project's public and secret key. The OpenTelemetry
-    exporter does not know about LANGFUSE_* settings, so without this every export is refused with 401.
-    A header set the standard way (OTEL_EXPORTER_OTLP_HEADERS) wins. Keys are never logged."""
-    if os.getenv("OTEL_EXPORTER_OTLP_HEADERS") or not (settings.langfuse_public_key and settings.langfuse_secret_key):
-        return {}
-    import base64
-    token = base64.b64encode(f"{settings.langfuse_public_key}:{settings.langfuse_secret_key}".encode()).decode()
-    return {"Authorization": f"Basic {token}"}
-
-
-def _no_verify_session():
-    """Session that never verifies the server certificate. Only the trace exporter uses it, and only when
-    OTEL_EXPORTER_OTLP_INSECURE_SKIP_VERIFY is set. The OpenTelemetry exporter overwrites session.verify with True when it
-    starts, so setting that flag is not enough: the decision is made in the adapter, which the exporter cannot overwrite."""
-    import requests
-    import urllib3
-    from requests.adapters import HTTPAdapter
-
-    urllib3.disable_warnings(urllib3.exceptions.InsecureRequestWarning)
-
-    class _NoVerify(HTTPAdapter):
-        def cert_verify(self, conn, url, verify, cert):
-            super().cert_verify(conn, url, False, cert)
-
-    sess = requests.Session()
-    sess.mount("https://", _NoVerify())
-    sess.verify = False
-    return sess
 
 
 def _os_trust_session():
@@ -142,43 +111,76 @@ def _os_trust_session():
         sess.mount("https://", _Adapter())
         return sess
     except Exception as e:  # noqa: BLE001
-        log.warning("OTLP export uses the default certificate bundle (pip install truststore to use the OS store): %s", e)
+        log.warning("Trace export uses the default certificate bundle (pip install truststore to use the OS store): %s", e)
         return None
+
+
+def appinsights_connection() -> str:
+    return os.getenv("APPLICATIONINSIGHTS_CONNECTION_STRING", "").strip()
+
+
+# the exporter otherwise reports its own usage to Microsoft; only QAForge's traces should leave this server
+os.environ.setdefault("APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL", "true")
+
+
+def _appinsights_exporter(**kw: Any):
+    from azure.monitor.opentelemetry.exporter import AzureMonitorTraceExporter
+
+    session = _os_trust_session()
+    if session is not None:
+        from azure.core.pipeline.transport import RequestsTransport
+        kw["transport"] = RequestsTransport(session=session, session_owner=False)
+    return AzureMonitorTraceExporter(connection_string=appinsights_connection(), **kw)
+
+
+# whether export actually started, for Operations → Observability: "configured" and "exporting" are not the same thing
+export_state: dict[str, str] = {}
 
 
 def _get_otel():
     global _otel_tracer
-    if _otel_tracer is not None or not settings.otel_endpoint:
+    if _otel_tracer is not None or not appinsights_connection():
         return _otel_tracer
     try:  # optional dependency
         from opentelemetry import trace
-        from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
         from opentelemetry.sdk.resources import Resource
         from opentelemetry.sdk.trace import TracerProvider
         from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
         provider = TracerProvider(resource=Resource.create({"service.name": "qaforge"}))
-        kw: dict = {}
-        if os.getenv("OTEL_EXPORTER_OTLP_INSECURE_SKIP_VERIFY", "").lower() in ("1", "true", "yes"):
-            # Opt-in, last resort. Only this trace exporter skips verification; nothing else does.
-            kw["session"] = _no_verify_session()
-            log.warning("OTLP trace export is NOT verifying TLS certificates (OTEL_EXPORTER_OTLP_INSECURE_SKIP_VERIFY). Traces may hold prompts.")
-        elif not os.getenv("OTEL_EXPORTER_OTLP_CERTIFICATE"):
-            sess = _os_trust_session()
-            if sess is not None:
-                kw["session"] = sess
-        hdrs = _otlp_headers()
-        if hdrs:
-            kw["headers"] = hdrs
-        else:
-            log.warning("OTLP export has no credentials: set LANGFUSE_PUBLIC_KEY and LANGFUSE_SECRET_KEY (or OTEL_EXPORTER_OTLP_HEADERS).")
-        provider.add_span_processor(BatchSpanProcessor(OTLPSpanExporter(endpoint=settings.otel_endpoint, **kw)))
+        provider.add_span_processor(BatchSpanProcessor(_appinsights_exporter()))
         trace.set_tracer_provider(provider)
+        export_state["appinsights"] = "exporting"
         _otel_tracer = trace.get_tracer("qaforge")
-    except Exception as e:  # pragma: no cover
-        log.warning("OpenTelemetry export disabled: %s", e)
+    except Exception as e:  # noqa: BLE001
+        # the type only: an exporter's message can repeat the connection string
+        export_state["appinsights"] = f"failed to start ({type(e).__name__})"
+        log.warning("Application Insights export disabled: %s", type(e).__name__)
         _otel_tracer = False
     return _otel_tracer
+
+
+def test_appinsights() -> dict:
+    """Send one trace now and report whether Azure accepted it. Nothing about the project is in it."""
+    if not appinsights_connection():
+        return {"ok": False, "detail": "APPLICATIONINSIGHTS_CONNECTION_STRING is not set. Add it to .env and restart."}
+    try:
+        from opentelemetry.sdk.resources import Resource
+        from opentelemetry.sdk.trace import TracerProvider
+        from opentelemetry.sdk.trace.export import SimpleSpanProcessor, SpanExportResult
+        from opentelemetry.sdk.trace.export.in_memory_span_exporter import InMemorySpanExporter
+
+        memory = InMemorySpanExporter()
+        provider = TracerProvider(resource=Resource.create({"service.name": "qaforge"}))
+        provider.add_span_processor(SimpleSpanProcessor(memory))
+        with provider.get_tracer("qaforge").start_as_current_span("qaforge:connection-test"):
+            pass
+        result = _appinsights_exporter(disable_offline_storage=True).export(memory.get_finished_spans())
+    except Exception as e:  # noqa: BLE001
+        return {"ok": False, "detail": f"The trace could not be sent ({type(e).__name__}). Check the connection string and the server log."}
+    if result == SpanExportResult.SUCCESS:
+        return {"ok": True, "detail": "Azure accepted a test trace. It appears in Application Insights → Transaction search within a few minutes."}
+    return {"ok": False, "detail": "Azure did not accept the trace. Check the connection string and that this server can reach Azure."}
 
 
 # ------------------------------------------------------------------------------- spans
@@ -211,6 +213,12 @@ def span(name: str, kind: str, **attributes: Any) -> Iterator[dict]:
             for k, v in attrs.items():
                 try:
                     otel_span.set_attribute(f"qaforge.{k}", v if isinstance(v, (str, int, float, bool)) else json.dumps(v, default=str)[:1000])
+                except Exception:
+                    pass
+            if status == "error":
+                try:
+                    from opentelemetry.trace import Status, StatusCode
+                    otel_span.set_status(Status(StatusCode.ERROR))
                 except Exception:
                     pass
             otel_cm.__exit__(None, None, None)

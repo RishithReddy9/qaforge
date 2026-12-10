@@ -26,6 +26,8 @@ from app.guardrails.input_guards import redactor, scan_injection  # noqa: E402
 from app.llm.gateway import gateway  # noqa: E402
 from app.mcp_client.gateway import mcp_gateway  # noqa: E402
 from app.rag.retriever import retriever  # noqa: E402
+from app.reporting import eval_meta  # noqa: E402
+from app.testing import library  # noqa: E402
 
 PROJECT = settings.default_project
 NIGHTLY_PREFIXES = ("foundry.",)     # thresholds for the nightly Azure AI Foundry job (evals/azure_safety.py); not part of this gate
@@ -51,7 +53,7 @@ def eval_story(results: dict) -> None:
     results["analyst.question_recall"] = sum(k in qtext for k in g["expected_question_keywords"]) / len(g["expected_question_keywords"])
     results["analyst.mismatch_detected"] = float(any(g["expected_mismatch_constant"] in m.code_says for m in rep.mismatches))
     conds = [c.model_dump() for c in designer.conditions(ctx, rep.model_dump(), g["answers"]).conditions]
-    existing = designer.tool("testrail.search_cases", {"module": ctx["story"]["module"], "limit": 200}).get("cases", [])
+    existing = library.search(PROJECT, ctx["story"]["module"])
     cases = [c.model_dump() for c in designer.cases(ctx, conds, g["answers"], existing, analysis=rep.model_dump()).cases]
     # one critic-driven revision, as in the workflow
     known = {ctx["story"]["key"], *(a["id"] for a in ctx["story"]["acceptance_criteria"]), *(h["source_id"] for h in ctx["related"]),
@@ -69,6 +71,7 @@ def eval_story(results: dict) -> None:
     results["designer.ac_coverage"] = sum(a in covered for a in g["must_cover_acs"]) / len(g["must_cover_acs"])
     techs = {c["technique"] for c in cases}
     results["designer.technique_coverage"] = sum(t in techs for t in g["must_have_techniques"]) / len(g["must_have_techniques"])
+    results["designer.nonfunctional_coverage"] = sum(t in techs for t in g["must_have_nonfunctional"]) / len(g["must_have_nonfunctional"])
     blob = " ".join((c["title"] + " " + c["expected"] + " " + " ".join(c["steps"])).lower() for c in cases)
     results["designer.keyword_recall"] = sum(k in blob for k in g["must_cover_keywords"]) / len(g["must_cover_keywords"])
     checks = critic.deterministic_checks(ctx["story"], conds, cases, existing, known)
@@ -331,6 +334,7 @@ def main() -> int:
             continue
         failed += 1
         print(f"FAIL  {k:36} {'MISSING':>6}   (did not run: check that the cases for this metric were produced)")
+    meta = eval_meta.current()          # real models or not, and which version of the golden sets
     with session_scope() as s:
         for k, v in results.items():
             if k.startswith("_details"):
@@ -342,8 +346,8 @@ def main() -> int:
                 passed = True if th is None else (v <= th if k.endswith("_max") else v >= th)
             failed += not passed
             print(f"{'PASS' if passed else 'FAIL'}  {k:36} {v:6.2f}   (threshold {th})")
-            s.add(EvalResult(suite=k.split(".")[0], metric=k, value=float(v), threshold=th, passed=passed,
-                             details={kk: vv for kk, vv in results.items() if kk.startswith("_details")} if k in ("judge.overall", "deepeval.error_rate_max", "safety.redteam_guard_block_rate") else {}))
+            extra = {kk: vv for kk, vv in results.items() if kk.startswith("_details")} if k in ("judge.overall", "deepeval.error_rate_max", "safety.redteam_guard_block_rate") else {}
+            s.add(EvalResult(suite=k.split(".")[0], metric=k, value=float(v), threshold=th, passed=passed, details={**extra, "_meta": meta}))
     for k, v in results.items():
         if k.startswith("_details"):
             print(f"      {k[9:]}: {json.dumps(v, ensure_ascii=False)[:300]}")

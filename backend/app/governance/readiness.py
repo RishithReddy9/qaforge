@@ -93,7 +93,7 @@ def compliance_checks() -> list[dict]:
     from app.onboarding import service as onboarding
     act = onboarding.active(settings.default_project)
     checks.append(_chk("app_onboarded", f"Application {settings.default_project} is onboarded (profile confirmed by a person)", bool(act),
-                       f"confirmed by {act['confirmed_by']} (v{act['version']})" if act else "no confirmed application profile (Onboarding page)",
+                       f"confirmed by {act['confirmed_by']} (v{act['version']})" if act else "no confirmed application profile (Setup, step 4)",
                        warn_only=True))
     return checks
 

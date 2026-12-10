@@ -16,7 +16,6 @@ approvals:
   must_require_approval:
     - jira.create_issue
     - jira.transition
-    - testrail.add_cases
     - code.create_branch_with_patch
     - code.publish_branch_pr
 

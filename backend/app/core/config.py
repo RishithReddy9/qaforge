@@ -52,7 +52,6 @@ def _int(name: str, default: int) -> int:
 @dataclass
 class Settings:
     # --- general ---------------------------------------------------------------------------
-    app_name: str = "QAForge"
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("QAFORGE_DATA_DIR", ROOT_DIR / "data")))
     demo_mode: bool = field(default_factory=lambda: _bool("QAFORGE_DEMO_MODE", True))
     default_project: str = field(default_factory=lambda: os.getenv("QAFORGE_DEFAULT_PROJECT", "PAY"))
@@ -108,15 +107,13 @@ class Settings:
         "AZURE_PII_CATEGORIES", "Person,PhoneNumber,Email,Address,CreditCardNumber,InternationalBankingAccountNumber,IPAddress,Password"))
     azure_pii_min_confidence: float = field(default_factory=lambda: float(os.getenv("AZURE_PII_MIN_CONFIDENCE", "0.6") or 0.6))
     pii_engine: str = field(default_factory=lambda: os.getenv("PII_ENGINE", "regex"))  # regex | presidio
-    injection_llm_check: bool = field(default_factory=lambda: _bool("INJECTION_LLM_CHECK", False))
     run_token_budget: int = field(default_factory=lambda: _int("RUN_TOKEN_BUDGET", 400_000))
     run_step_budget: int = field(default_factory=lambda: _int("RUN_STEP_BUDGET", 60))
     triage_confidence_threshold: float = field(default_factory=lambda: float(os.getenv("TRIAGE_CONFIDENCE_THRESHOLD", "0.7")))
 
     # --- integrations ----------------------------------------------------------------------
-    # mock = built-in mocks; real systems: ATLASSIAN_MODE=cloud, TESTRAIL_MODE=real, CI_MODE=jenkins|github (cloud)
+    # mock = built-in mocks; real systems: ATLASSIAN_MODE=cloud, CI_MODE=jenkins|github (cloud)
     atlassian_mode: str = field(default_factory=lambda: os.getenv("ATLASSIAN_MODE", "mock"))
-    testrail_mode: str = field(default_factory=lambda: os.getenv("TESTRAIL_MODE", "mock"))
     ci_mode: str = field(default_factory=lambda: os.getenv("CI_MODE", "mock"))
     ci_poll_seconds: int = field(default_factory=lambda: _int("CI_POLL_SECONDS", 60))          # cloud CI cannot call us: we poll
     ci_auto_triage_hours: int = field(default_factory=lambda: _int("CI_AUTO_TRIAGE_HOURS", 6))  # only triage failures this fresh
@@ -124,7 +121,6 @@ class Settings:
     project_context_file: str = field(default_factory=lambda: os.getenv("PROJECT_CONTEXT_FILE", ""))
     max_blocking_questions: int = field(default_factory=lambda: int(os.getenv("MAX_BLOCKING_QUESTIONS", "3")))
     app_under_test_url: str = field(default_factory=lambda: os.getenv("APP_UNDER_TEST_URL", "http://localhost:8100/"))
-    run_generated_tests: bool = field(default_factory=lambda: _bool("RUN_GENERATED_TESTS", False))
 
     # --- governance ----------------------------------------------------------------------
     gov_environment: str = field(default_factory=lambda: os.getenv("GOV_ENVIRONMENT", "demo").lower())   # demo | production
@@ -143,10 +139,6 @@ class Settings:
     webhook_token: str = field(default_factory=lambda: os.getenv("QAFORGE_WEBHOOK_TOKEN", ""))    # CI webhooks from other machines
 
     # --- observability ------------------------------------------------------------------
-    otel_endpoint: str = field(default_factory=lambda: os.getenv("OTEL_EXPORTER_OTLP_ENDPOINT", ""))
-    langfuse_public_key: str = field(default_factory=lambda: os.getenv("LANGFUSE_PUBLIC_KEY", ""))
-    langfuse_secret_key: str = field(default_factory=lambda: os.getenv("LANGFUSE_SECRET_KEY", ""))
-    langfuse_host: str = field(default_factory=lambda: os.getenv("LANGFUSE_HOST", "https://cloud.langfuse.com"))
     log_level: str = field(default_factory=lambda: os.getenv("LOG_LEVEL", "INFO"))
 
     @property

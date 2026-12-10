@@ -3,10 +3,10 @@ from __future__ import annotations
 
 import base64
 from datetime import timedelta
-from typing import Any, Optional
+from typing import Any, Literal, Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import case, func, select
 
 from app.agents.ops_agents import AskQA, BugReporter
@@ -14,8 +14,8 @@ from app.db.base import utcnow
 from app.agents.registry import list_specs
 from app.core.config import settings
 from app.core.observability import audit
-from app.db.models import (AgentRun, Assumption, AgentSetting, Approval, AuditEvent, Defect, EvalResult, Failure, GuardrailEvent,
-                           KnowledgeChunk, LLMCall, QuarantinedTest, Requirement, Script, Span, TeamMemory, TestCase,
+from app.db.models import (AgentRun, Assumption, AgentSetting, Approval, AuditEvent, CaseCodeRef, Defect, EvalResult, Failure,
+                           GuardrailEvent, KnowledgeChunk, LLMCall, QuarantinedTest, Requirement, Script, Span, TeamMemory, TestCase,
                            TestCondition, TestDataSet, TestResult, TestRun, WorkflowRun)
 from app.db.session import session_scope
 from app.llm.gateway import gateway, load_config
@@ -24,8 +24,33 @@ from app.mcp_client.gateway import mcp_gateway
 from app.rag.graph import graph_for_requirement
 from app.services import ops
 from app.workflows import engine
+from app.workspaces import context as wsx
 
 router = APIRouter(prefix="/api")
+
+
+def _requirement(s, key: str) -> Requirement:
+    """A story, only if it belongs to a workspace the caller may see."""
+    r = s.scalar(select(Requirement).where(Requirement.external_id == key))
+    if not r:
+        raise HTTPException(404, "Story not found")
+    wsx.check(r.project, "Story not found")
+    return r
+
+
+def _run_in_scope(s, run_id: str) -> WorkflowRun:
+    wr = s.get(WorkflowRun, run_id)
+    if not wr:
+        raise HTTPException(404, "Run not found")
+    wsx.check(wr.project, "Run not found")
+    return wr
+
+
+def _approval_in_scope(s, approval_id: str) -> tuple[Approval, WorkflowRun]:
+    a = s.get(Approval, approval_id)
+    if not a:
+        raise HTTPException(404, "Approval not found")
+    return a, _run_in_scope(s, a.run_id)
 
 
 def _row(o: Any, exclude: tuple = ()) -> dict:
@@ -40,7 +65,8 @@ def _row(o: Any, exclude: tuple = ()) -> dict:
 @router.get("/config")
 def config() -> dict:
     cfg = load_config()
-    return {"demo_mode": settings.demo_mode, "project": settings.default_project,
+    acc = wsx.access()
+    return {"demo_mode": settings.demo_mode, "project": (acc.active if acc else settings.default_project) or "",
             "allow_external_fallback": settings.allow_external_fallback, "atlassian_mode": settings.atlassian_mode,
             "providers": {p: get_provider(p).configured for p in ("genailab", "azure", "groq", "gemini")},
             "tiers": cfg["tiers"], "embeddings": cfg["embeddings"]}
@@ -48,11 +74,11 @@ def config() -> dict:
 
 # ------------------------------------------------------------------------------ stories
 @router.get("/stories")
-def stories(project: Optional[str] = None) -> list[dict]:
-    project = project or settings.default_project
+def stories() -> list[dict]:
+    project = wsx.current()
     with session_scope() as s:
         reqs = s.scalars(select(Requirement).where(Requirement.project == project).order_by(Requirement.external_id)).all()
-        runs = s.scalars(select(WorkflowRun).where(WorkflowRun.workflow == "story_to_tests")
+        runs = s.scalars(select(WorkflowRun).where(WorkflowRun.workflow == "story_to_tests", WorkflowRun.project == project)
                          .order_by(WorkflowRun.started_at.desc())).all()
         latest = {}
         for r in runs:
@@ -67,12 +93,13 @@ def stories(project: Optional[str] = None) -> list[dict]:
 @router.get("/stories/{key}")
 def story(key: str) -> dict:
     with session_scope() as s:
-        r = s.scalar(select(Requirement).where(Requirement.external_id == key))
-        if not r:
-            raise HTTPException(404, "Story not found")
-        runs = s.scalars(select(WorkflowRun).where(WorkflowRun.subject == key).order_by(WorkflowRun.started_at.desc())).all()
-        issue = mcp_gateway.call("api", "jira.get_issue", {"key": key})
-        asm = s.scalars(select(Assumption).where(Assumption.story_key == key).order_by(Assumption.created_at, Assumption.key)).all()
+        r = _requirement(s, key)
+        runs = s.scalars(select(WorkflowRun).where(WorkflowRun.subject == key, WorkflowRun.project == r.project)
+                         .order_by(WorkflowRun.started_at.desc())).all()
+        with wsx.use(r.project):
+            issue = mcp_gateway.call("api", "jira.get_issue", {"key": key})
+        asm = s.scalars(select(Assumption).where(Assumption.story_key == key, Assumption.project == r.project)
+                        .order_by(Assumption.created_at, Assumption.key)).all()
         return {"requirement": _row(r), "issue": issue, "runs": [_row(x) for x in runs],
                 "assumptions": [_row(a) for a in asm]}
 
@@ -86,6 +113,10 @@ class AssumptionReview(BaseModel):
 def review_assumption(asm_id: str, body: AssumptionReview, request: Request) -> dict:
     from app.agents import clarification
     from app.governance.roles import resolve_user
+    with session_scope() as s:
+        asm = s.get(Assumption, asm_id)
+        if asm is not None:
+            wsx.check(asm.project, "Assumption not found")
     try:
         return clarification.review_assumption(asm_id, body.statement, resolve_user(request, body.user))
     except KeyError:
@@ -99,7 +130,9 @@ def confirm_all_assumptions(key: str, body: AssumptionReview, request: Request) 
     from app.governance.roles import resolve_user
     user = resolve_user(request, body.user)
     with session_scope() as s:
-        ids = [a.id for a in s.scalars(select(Assumption).where(Assumption.story_key == key, Assumption.status == "open"))]
+        project = _requirement(s, key).project
+        ids = [a.id for a in s.scalars(select(Assumption).where(Assumption.story_key == key, Assumption.project == project,
+                                                               Assumption.status == "open"))]
     for i in ids:
         clarification.review_assumption(i, None, user)
     return {"ok": True, "confirmed": len(ids)}
@@ -109,11 +142,10 @@ def confirm_all_assumptions(key: str, body: AssumptionReview, request: Request) 
 def project_context() -> dict:
     from app.agents import clarification
     return {"file": str(clarification.CONTEXT_FILE), "context": clarification.load_project_context(),
-            "decisions": clarification.decisions(settings.default_project), "max_blocking": clarification.MAX_BLOCKING}
+            "decisions": clarification.decisions(wsx.current()), "max_blocking": clarification.MAX_BLOCKING}
 
 
 class GenerateReq(BaseModel):
-    automate: bool = False
     user: str = "tester"
 
 
@@ -122,20 +154,32 @@ def generate(key: str, body: GenerateReq, request: Request) -> dict:
     from app.governance.roles import resolve_user
     user = resolve_user(request, body.user)
     with session_scope() as s:
-        r = s.scalar(select(Requirement).where(Requirement.external_id == key))
-        if not r:
-            raise HTTPException(404, "Story not found (run ingestion first)")
-        project = r.project
-    run_id = engine.start("story_to_tests", project, key, {"story_key": key, "automate": body.automate}, user=user)
+        project = _requirement(s, key).project
+    run_id = engine.start("story_to_tests", project, key, {"story_key": key}, user=user)
     return {"run_id": run_id}
+
+
+@router.post("/stories/{key}/automate")
+def automate_story(key: str, body: GenerateReq, request: Request) -> dict:
+    """Write automation for the story's published cases that are still manual. The scripts are reviewed before anything
+    is committed."""
+    from app.governance.roles import resolve_user
+    from app.testing.library import LibraryError
+    from app.workflows import automation
+    user = resolve_user(request, body.user)
+    with session_scope() as s:
+        project = _requirement(s, key).project
+    try:
+        run_id, n = automation.begin(project, key, user)
+    except LibraryError as e:
+        raise HTTPException(e.status, str(e))
+    return {"run_id": run_id, "cases": n}
 
 
 @router.get("/coverage/{key}")
 def coverage(key: str) -> dict:
     with session_scope() as s:
-        r = s.scalar(select(Requirement).where(Requirement.external_id == key))
-        if not r:
-            raise HTTPException(404)
+        r = _requirement(s, key)
         run = s.scalar(select(WorkflowRun).where(WorkflowRun.subject == key, WorkflowRun.workflow == "story_to_tests")
                        .order_by(WorkflowRun.started_at.desc()))
         conds = s.scalars(select(TestCondition).where(TestCondition.run_id == run.id)).all() if run else []
@@ -161,8 +205,9 @@ def coverage(key: str) -> dict:
 # --------------------------------------------------------------------------------- runs
 @router.get("/runs")
 def runs(workflow: Optional[str] = None, limit: int = 50) -> list[dict]:
+    project = wsx.current()
     with session_scope() as s:
-        q = select(WorkflowRun).order_by(WorkflowRun.started_at.desc()).limit(limit)
+        q = select(WorkflowRun).where(WorkflowRun.project == project).order_by(WorkflowRun.started_at.desc()).limit(max(1, min(limit, 200)))
         if workflow:
             q = q.where(WorkflowRun.workflow == workflow)
         return [_row(r) for r in s.scalars(q)]
@@ -171,14 +216,12 @@ def runs(workflow: Optional[str] = None, limit: int = 50) -> list[dict]:
 @router.get("/runs/{run_id}")
 def run(run_id: str) -> dict:
     with session_scope() as s:
-        wr = s.get(WorkflowRun, run_id)
-        if not wr:
-            raise HTTPException(404)
+        wr = _run_in_scope(s, run_id)
         return {
             "run": _row(wr),
             "approvals": [_row(a) for a in s.scalars(select(Approval).where(Approval.run_id == run_id).order_by(Approval.created_at))],
             "conditions": [_row(c) for c in s.scalars(select(TestCondition).where(TestCondition.run_id == run_id))],
-            "cases": [_row(c) for c in s.scalars(select(TestCase).where(TestCase.run_id == run_id).order_by(TestCase.case_key))],
+            "cases": _cases(s, run_id),
             "datasets": [_row(d) for d in s.scalars(select(TestDataSet).where(TestDataSet.run_id == run_id))],
             "scripts": [_row(x) for x in s.scalars(select(Script).where(Script.run_id == run_id))],
             "agent_runs": [_row(a, ("output",)) | {"output": a.output} for a in
@@ -192,9 +235,19 @@ def run(run_id: str) -> dict:
         }
 
 
+def _cases(s, run_id: str) -> list[dict]:
+    """A run's test cases, each with the code it was designed against."""
+    refs: dict[str, list[dict]] = {}
+    for r in s.scalars(select(CaseCodeRef).where(CaseCodeRef.run_id == run_id).order_by(CaseCodeRef.path, CaseCodeRef.start_line)):
+        refs.setdefault(r.case_key, []).append({"path": r.path, "start_line": r.start_line, "end_line": r.end_line, "symbol": r.symbol})
+    return [{**_row(c), "code_refs": refs.get(c.case_key, [])}
+            for c in s.scalars(select(TestCase).where(TestCase.run_id == run_id).order_by(TestCase.case_key))]
+
+
 @router.get("/runs/{run_id}/trace")
 def trace(run_id: str) -> dict:
     with session_scope() as s:
+        _run_in_scope(s, run_id)
         spans = [_row(x) for x in s.scalars(select(Span).where(Span.run_id == run_id).order_by(Span.start))]
         calls = [_row(x) for x in s.scalars(select(LLMCall).where(LLMCall.run_id == run_id).order_by(LLMCall.created_at))]
     return {"spans": spans, "llm_calls": calls}
@@ -212,6 +265,7 @@ def _decorate(a: Approval, wr, user: str) -> dict:
 def approvals(request: Request, status: str = "pending") -> list[dict]:
     from app.governance.roles import resolve_user
     user = resolve_user(request)
+    project = wsx.current()
     with session_scope() as s:
         q = select(Approval).order_by(Approval.created_at.desc())
         if status != "all":
@@ -219,6 +273,8 @@ def approvals(request: Request, status: str = "pending") -> list[dict]:
         out = []
         for a in s.scalars(q):
             wr = s.get(WorkflowRun, a.run_id)
+            if not wr or wr.project != project:
+                continue
             out.append({**_row(a), "workflow": wr.workflow if wr else "", "subject": wr.subject if wr else "",
                         **_decorate(a, wr, user)})
         return out
@@ -229,13 +285,10 @@ def approval(approval_id: str, request: Request) -> dict:
     from app.governance.roles import resolve_user
     user = resolve_user(request)
     with session_scope() as s:
-        a = s.get(Approval, approval_id)
-        if not a:
-            raise HTTPException(404)
-        out = {**_row(a), **_decorate(a, s.get(WorkflowRun, a.run_id), user)}
+        a, wr = _approval_in_scope(s, approval_id)
+        out = {**_row(a), **_decorate(a, wr, user)}
         if a.gate == "review":
-            out["cases"] = [_row(c) for c in s.scalars(select(TestCase).where(TestCase.run_id == a.run_id)
-                                                       .order_by(TestCase.case_key))]
+            out["cases"] = _cases(s, a.run_id)
             out["datasets"] = [_row(d) for d in s.scalars(select(TestDataSet).where(TestDataSet.run_id == a.run_id))]
         return out
 
@@ -251,12 +304,9 @@ def request_approval(approval_id: str, body: RequestIn, request: Request) -> dic
     from app.governance.roles import resolve_user
     user = resolve_user(request)
     with session_scope() as s:
-        a = s.get(Approval, approval_id)
-        if not a:
-            raise HTTPException(404)
+        a, wr = _approval_in_scope(s, approval_id)
         if a.status != "pending":
             raise HTTPException(409, "This approval is already decided.")
-        wr = s.get(WorkflowRun, a.run_id)
         d = _decorate(a, wr, user)
         if d["can_decide"]:
             raise HTTPException(409, "You can decide this yourself, no request is needed.")
@@ -271,18 +321,26 @@ def request_approval(approval_id: str, body: RequestIn, request: Request) -> dic
 
 
 class Decision(BaseModel):
-    status: str = "approved"            # approved | rejected | answered
+    status: Literal["approved", "rejected", "answered"] = "approved"     # answered: clarify gate only
     approve: bool = True
     answers: list[dict] = []            # clarify gate: [{id, answer}]
     proceed_with_assumptions: bool = False
     decisions: list[dict] = []          # review gate: [{case_key, decision: approve|edit|reject, edits, reason}]
     default: str = "approve"
     more: list[str] = []
-    automate: bool = False
     category: Optional[str] = None      # low-confidence triage gate
     edits: dict = {}                    # bug gate edits
+    title: Optional[str] = None         # publish_pr gate: the reviewer's edited pull request title and description
+    body: Optional[str] = None
     comment: str = ""
     user: str = "tester"
+
+    @model_validator(mode="after")
+    def _no_mixed_signals(self):
+        """A "no" in either field is a no: {"approve": false} must never be recorded as approved."""
+        if not self.approve or self.status == "rejected":
+            self.status, self.approve = "rejected", False
+        return self
 
 
 @router.post("/approvals/{approval_id}/decide")
@@ -290,13 +348,11 @@ def decide(approval_id: str, d: Decision, request: Request) -> dict:
     from app.governance.roles import authorize_gate_or_403, resolve_user
     user = resolve_user(request, d.user)
     with session_scope() as s:
-        a = s.get(Approval, approval_id)
-        if not a:
-            raise HTTPException(404)
-        run_id, gate_name = a.run_id, a.gate
-        wr = s.get(WorkflowRun, run_id)
-        started_by = wr.created_by if wr else ""
+        a, wr = _approval_in_scope(s, approval_id)
+        run_id, gate_name, started_by = a.run_id, a.gate, wr.created_by
     authorize_gate_or_403(user, gate_name, started_by, approval_id)
+    if d.status == "answered" and gate_name != "clarify":
+        raise HTTPException(422, "Only the clarify gate can be 'answered'; approve or reject this one.")
     try:
         engine.resume(run_id, approval_id, {**d.model_dump(), "user": user}, user=user)
     except ValueError as e:
@@ -306,17 +362,19 @@ def decide(approval_id: str, d: Decision, request: Request) -> dict:
 
 # ------------------------------------------------------------------------------- CI / triage
 @router.post("/ci/sync")
-def ci_sync(project: Optional[str] = None) -> dict:
-    return ops.sync_ci(project or settings.default_project)
+def ci_sync() -> dict:
+    return ops.sync_ci(wsx.current())
 
 
 @router.get("/ci/runs")
 def ci_runs() -> list[dict]:
+    project = wsx.current()
     with session_scope() as s:
         out = []
-        for tr in s.scalars(select(TestRun).order_by(TestRun.started_at.desc())):
+        for tr in s.scalars(select(TestRun).where(TestRun.project == project).order_by(TestRun.started_at.desc())):
             results = s.scalars(select(TestResult).where(TestResult.test_run_id == tr.id)).all()
-            fails = {f.test_name: _row(f) for f in s.scalars(select(Failure).where(Failure.ci_run_id == tr.external_id))}
+            fails = {f.test_name: _row(f) for f in s.scalars(select(Failure).where(Failure.ci_run_id == tr.external_id,
+                                                                                  Failure.project == project))}
             out.append({**_row(tr), "results": [{**_row(r), "failure": fails.get(r.test_name)} for r in results]})
         q = {q.test_name: _row(q) for q in s.scalars(select(QuarantinedTest))}
     return [{**r, "quarantined": q} for r in out]
@@ -331,27 +389,37 @@ class TriageReq(BaseModel):
 @router.post("/ci/triage")
 def triage_endpoint(body: TriageReq, request: Request) -> dict:
     from app.governance.roles import resolve_user
-    return triage(body, resolve_user(request, body.user))
+    return triage(body, resolve_user(request, body.user), wsx.current())
 
 
-def triage(body: TriageReq, user: str = "") -> dict:
-    project = settings.default_project
-    tests = [body.test] if body.test else [
-        t["test"] for t in mcp_gateway.call("api", "ci.get_run", {"run_id": body.ci_run_id}).get("results", [])
-        if t["status"] == "failed"]
+def triage(body: TriageReq, user: str = "", project: str = "") -> dict:
+    project = project or settings.default_project
+    if body.test:
+        tests = [body.test]
+    else:
+        with wsx.use(project):
+            tests = [t["test"] for t in mcp_gateway.call("api", "ci.get_run", {"run_id": body.ci_run_id}).get("results", [])
+                     if t["status"] == "failed"]
     ids = [engine.start("failure_triage", project, t, {"ci_run_id": body.ci_run_id, "test": t}, user=user or body.user)
            for t in tests]
     return {"run_ids": ids}
 
 
+def _webhook_workspace(candidate: str) -> str:
+    """Webhooks are authenticated by their own token; they may name a workspace that exists, else the default one."""
+    from app.workspaces import service as workspaces
+    key = (candidate or "").strip().upper()
+    return key if key in workspaces.all_keys() else settings.default_project
+
+
 @router.post("/webhooks/ci")
 def ci_webhook(body: dict) -> dict:
     """CI calls this when a pipeline finishes: sync results and triage every failure automatically."""
-    project = settings.default_project
+    project = _webhook_workspace(str(body.get("project", "")))
     ops.sync_ci(project)
     run_id = body.get("run_id")
     if body.get("status") == "failed" and run_id:
-        return triage(TriageReq(ci_run_id=run_id, user="ci-webhook"))
+        return triage(TriageReq(ci_run_id=run_id, user="ci-webhook"), project=project)
     return {"ok": True}
 
 
@@ -362,10 +430,11 @@ def jira_webhook(body: dict) -> dict:
     key = body.get("issue_key") or body.get("key")
     if not key:
         raise HTTPException(400, "issue_key required")
-    res = ingest_issue(settings.default_project, key)
+    project = _webhook_workspace(str(key).split("-")[0])
+    res = ingest_issue(project, key)
     started = None
     if body.get("status") == "Ready for QA":
-        started = engine.start("story_to_tests", settings.default_project, key, {"story_key": key}, user="jira-webhook",
+        started = engine.start("story_to_tests", project, key, {"story_key": key}, user="jira-webhook",
                                trigger="webhook")
     return {"reindexed": res, "run_id": started}
 
@@ -378,17 +447,17 @@ class ImpactReq(BaseModel):
 
 @router.post("/impact")
 def impact(body: ImpactReq) -> dict:
-    return ops.run_impact(settings.default_project, body.base, body.head)
+    return ops.run_impact(wsx.current(), body.base, body.head)
 
 
 @router.get("/insights")
 def insights() -> dict:
-    return ops.compute_metrics(settings.default_project)
+    return ops.compute_metrics(wsx.current())
 
 
 @router.post("/insights/report")
 def insights_report() -> dict:
-    return ops.insights_report(settings.default_project)
+    return ops.insights_report(wsx.current())
 
 
 class AskReq(BaseModel):
@@ -398,8 +467,9 @@ class AskReq(BaseModel):
 @router.post("/ask")
 def ask(body: AskReq) -> dict:
     from app.core.observability import RunContext, run_context
-    with run_context(RunContext(run_id="ask", project=settings.default_project, workflow="ask_qa")):
-        return AskQA(settings.default_project).answer(body.question)
+    project = wsx.current()
+    with run_context(RunContext(run_id="ask", project=project, workflow="ask_qa")):
+        return AskQA(project).answer(body.question)
 
 
 class VoiceReq(BaseModel):
@@ -414,26 +484,29 @@ def voice_bug(body: VoiceReq) -> dict:
     text = body.transcript or gateway.transcribe(body.filename, base64.b64decode(body.data_base64 or b""))
     ev = {"test": "voice-report", "ci_run_id": "manual", "error": text, "log_tail": "", "history": [], "changed_files": [],
           "commits": [], "diff": ""}
-    rep = BugReporter(settings.default_project).draft(ev, {"category": "product_bug", "explanation": "Reported by tester"})
+    project = wsx.current()
+    with wsx.use(project):
+        rep = BugReporter(project).draft(ev, {"category": "product_bug", "explanation": "Reported by tester"})
     return {"transcript": text, "draft": rep.model_dump()}
 
 
 # ------------------------------------------------------------------------------- defects
 @router.get("/defects")
 def defects() -> list[dict]:
+    project = wsx.current()
     with session_scope() as s:
-        return [_row(d) for d in s.scalars(select(Defect).order_by(Defect.created_at.desc()))]
+        return [_row(d) for d in s.scalars(select(Defect).where(Defect.project == project).order_by(Defect.created_at.desc()))]
 
 
 @router.post("/defects/{key}/fixed")
-def defect_fixed(key: str) -> dict:
-    return ops.retest_on_fix(settings.default_project, key)
-
-
-@router.post("/ingest")
-def ingest() -> dict:
-    from app.rag.ingest import ingest_all
-    return ingest_all(settings.default_project)
+def defect_fixed(key: str, request: Request) -> dict:
+    from app.governance.roles import require_role
+    require_role(request, "release_approvers")                # re-runs CI jobs
+    project = wsx.current()
+    with session_scope() as s:
+        if not s.scalar(select(Defect.id).where(Defect.external_id == key, Defect.project == project)):
+            raise HTTPException(404, "Defect not found in this workspace")
+    return ops.retest_on_fix(project, key)
 
 
 # ------------------------------------------------------------------------------- admin
@@ -486,7 +559,9 @@ def patch_agent(name: str, body: AgentPatch, request: Request) -> dict:
 
 
 @router.get("/admin/llm")
-def admin_llm(limit: int = 100) -> dict:
+def admin_llm(request: Request, limit: int = 100) -> dict:
+    from app.governance.roles import require_role
+    require_role(request, "admin_actions")
     with session_scope() as s:
         calls = [_row(c) for c in s.scalars(select(LLMCall).order_by(LLMCall.created_at.desc()).limit(limit))]
         by = s.execute(select(LLMCall.provider, LLMCall.model, func.count(), func.sum(case((LLMCall.fallback_used.is_(True), 1), else_=0)),
@@ -500,8 +575,29 @@ def admin_llm(limit: int = 100) -> dict:
          "cache_hits": int(r[8] or 0), "errors": int(r[9] or 0)} for r in by]}
 
 
+@router.get("/admin/observability")
+def observability_panel(days: int = 7) -> dict:
+    """Operations → Observability: model and tool health from QAForge's own records, and the Azure export."""
+    from app.reporting import metrics
+    days = max(1, min(days, 90))
+    insights = next(x for x in metrics.azure(days) if x["name"] == "Application Insights")
+    return {"area": metrics.observe(days, wsx.current()), "azure": insights}
+
+
+@router.post("/admin/observability/test")
+def observability_test(request: Request) -> dict:
+    from app.core import observability
+    from app.governance.roles import require_role
+    user = require_role(request, "admin_actions")
+    out = observability.test_appinsights()
+    audit(user, "observability_tested", "application_insights", {"ok": out["ok"]})
+    return out
+
+
 @router.get("/admin/audit")
-def admin_audit(limit: int = 200) -> list[dict]:
+def admin_audit(request: Request, limit: int = 200) -> list[dict]:
+    from app.governance.roles import require_role
+    require_role(request, "admin_actions")
     with session_scope() as s:
         return [_row(a) for a in s.scalars(select(AuditEvent).order_by(AuditEvent.ts.desc()).limit(limit))]
 
@@ -517,8 +613,9 @@ def admin_guardrails(limit: int = 200) -> dict:
 
 @router.get("/admin/memory")
 def admin_memory() -> list[dict]:
+    project = wsx.current()
     with session_scope() as s:
-        return [_row(m) for m in s.scalars(select(TeamMemory).order_by(TeamMemory.created_at.desc()))]
+        return [_row(m) for m in s.scalars(select(TeamMemory).where(TeamMemory.project == project).order_by(TeamMemory.created_at.desc()))]
 
 
 class MemoryPatch(BaseModel):
@@ -534,6 +631,7 @@ def patch_memory(mem_id: str, body: MemoryPatch, request: Request) -> dict:
         m = s.get(TeamMemory, mem_id)
         if not m:
             raise HTTPException(404)
+        wsx.check(m.project)
         if body.content is not None:
             m.content = body.content
         if body.active is not None:
@@ -574,15 +672,12 @@ def admin_evals_trend(points: int = 30, days: int = 180) -> dict:
 
 @router.get("/admin/knowledge")
 def admin_knowledge() -> dict:
+    project = wsx.current()
     with session_scope() as s:
         rows = s.execute(select(KnowledgeChunk.source_type, KnowledgeChunk.embed_model, func.count())
+                         .where(KnowledgeChunk.project == project)
                          .group_by(KnowledgeChunk.source_type, KnowledgeChunk.embed_model)).all()
     return {"chunks": [{"type": r[0], "embed_model": r[1], "count": r[2]} for r in rows]}
-
-
-@router.get("/admin/notifications")
-def notifications() -> list[dict]:
-    return mcp_gateway.call("api", "slack.list_messages", {}).get("messages", [])
 
 
 @router.get("/admin/mcp")

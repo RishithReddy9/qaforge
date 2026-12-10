@@ -4,3 +4,4 @@ pydantic>=2
 requests>=2.32
 pytest>=8
 pytest-playwright>=0.5
+coverage>=7

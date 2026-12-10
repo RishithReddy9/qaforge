@@ -6,7 +6,9 @@ from typing import Optional
 
 from app.agents.base import BaseAgent, dumps
 from app.agents import clarification
-from app.agents.schemas import (AnalysisReport, ConditionSet, CritiqueReport, ResolutionBatch, TestCaseSet,
+from app.agents.nfr_checks import nfr_standard_checks
+from app.core.observability import guardrail_event
+from app.agents.schemas import (AnalysisReport, Condition, ConditionSet, CritiqueReport, ResolutionBatch, TestCaseSet,
                                 TestDataBundle)
 from app.llm.gateway import gateway
 from app.guardrails.input_guards import scan_injection, wrap_untrusted
@@ -28,6 +30,51 @@ def extract_code_facts(code_hits: list[dict]) -> dict:
                 facts[m.group(1)] = m.group(2).strip("'\"")
                 facts[f"{m.group(1)}_ref"] = h["source_id"].split("::")[0]
     return facts
+
+
+def code_snippets(code_hits: list[dict], max_chars: int = 7000) -> tuple[str, list[dict]]:
+    """The retrieved code with file and line numbers, plus the list of what was shown (to check citations against)."""
+    blocks, shown, used = [], [], 0
+    for h in code_hits:
+        m = h.get("meta") or {}
+        if not m.get("path") or not m.get("line"):
+            continue
+        body = h["body"].splitlines()
+        start = int(m["line"])
+        end = int(m.get("end_line") or start + len(body) - 1)
+        if m.get("kind") == "constants":
+            numbered = "\n".join(f"{n:>4} | {text}" for n, text in zip(m.get("lines") or [], body))
+        else:
+            numbered = "\n".join(f"{start + i:>4} | {text}" for i, text in enumerate(body))
+        ref = f"{m['path']}:{start}-{end}"
+        block = f"### {ref}" + (f" ({m['symbol']})" if m.get("symbol") else "") + (f" [{', '.join(m['kinds'])}]" if m.get("kinds") else "") + f"\n{numbered}"
+        if used + len(block) > max_chars:
+            continue
+        used += len(block)
+        blocks.append(block)
+        shown.append({"ref": ref, "path": m["path"], "start_line": start, "end_line": end, "symbol": m.get("symbol", "")})
+    return "\n\n".join(blocks), shown
+
+
+def valid_code_refs(refs: list[str], shown: list[dict]) -> list[str]:
+    """Keep only citations of code the designer was actually shown (a model can invent plausible file names)."""
+    out: list[str] = []
+    for ref in refs:
+        text = str(ref).strip()
+        m = re.match(r"^(?P<path>[^:]+?)(?:::(?P<symbol>[\w.]+)|:(?P<start>\d+)(?:\s*-\s*(?P<end>\d+))?)?$", text)
+        if not m:
+            continue
+        for s in shown:
+            if s["path"] != m["path"]:
+                continue
+            if m["symbol"] and m["symbol"] != s["symbol"]:
+                continue
+            if m["start"] and not (int(m["start"]) <= s["end_line"] and int(m["end"] or m["start"]) >= s["start_line"]):
+                continue
+            if s["ref"] not in out:
+                out.append(s["ref"])
+            break
+    return out[:8]
 
 
 def _tokens(s: str) -> set[str]:
@@ -119,6 +166,22 @@ class RequirementsAnalyst(BaseAgent):
             return plan
 
 
+def add_missing_conditions(res: ConditionSet, required: list[dict]) -> None:
+    """The model is asked for the non-functional conditions; any kind it left out is added here, so every story is
+    covered. The critic then makes sure each condition gets at least one test case."""
+    have = {c.type for c in res.conditions}
+    used = {c.id for c in res.conditions}
+    n = 1
+    for check in required:
+        if check["type"] in have:
+            continue
+        while f"C{n}" in used:
+            n += 1
+        used.add(f"C{n}")
+        res.conditions.append(Condition(id=f"C{n}", name=check["name"], type=check["type"], source="project_context",
+                                        risk=check["risk"], rationale="Non-functional check for a story like this"))
+
+
 class TestDesigner(BaseAgent):
     __test__ = False
     name = "test_designer"
@@ -130,15 +193,20 @@ class TestDesigner(BaseAgent):
             std = clarification.standard_checks_for(ctx["story"].get("module", ""), story_text)
             from app.agents.ai_checks import ai_standard_checks
             std = std + [c for c in ai_standard_checks(story_text) if c["name"] not in {x["name"] for x in std}]
+            criteria = " ".join(a["text"] for a in ctx["story"].get("acceptance_criteria", []))
+            non_functional = nfr_standard_checks(f"{story_text} {criteria}")
+            std = std + non_functional
             user = (f"STORY:\n{wrap_untrusted(dumps(ctx['story']), 'jira')}\n\nPO ANSWERS: {dumps(answers)}\n\n"
                     f"ASSUMPTIONS (treat as requirements; 'resolved' ones are decided facts with a source):\n{dumps(assumptions, 5000)}\n\n"
                     f"STANDARD CHECKS for this module (include each as a condition, source 'project_context'):\n{dumps(std)}\n\n"
                     f"ANALYSIS: {dumps({k: analysis.get(k) for k in ('mismatches', 'suggested_acceptance_criteria', 'acceptance_criteria')})}\n\n"
                     f"RELATED BUGS:\n{_ctx([h for h in ctx['related'] if h['source_type'] == 'bug'])}\n\n"
-                    f"CODE FACTS: {dumps(ctx['code_facts'])}")
+                    f"CODE FACTS: {dumps(ctx['code_facts'])}\n\n"
+                    f"CODE SNIPPETS (file:line):\n{wrap_untrusted(code_snippets(ctx.get('code', []))[0], 'repository')}")
             res = self.ask(ConditionSet, user, prompt="test_designer_conditions",
                            hint={**ctx, "answers": answers, "mismatches": analysis.get("mismatches", []),
                                  "assumptions": assumptions, "standard_checks": std})
+            add_missing_conditions(res, non_functional)
             acc["output"] = res.model_dump()
             return res
 
@@ -154,6 +222,7 @@ class TestDesigner(BaseAgent):
                 m = re.search(r"at most (\d+)", ac["text"])
                 if m:
                     story_limit = int(m.group(1))
+            snippets, shown = code_snippets(ctx.get("code", []))
             user = (f"STORY:\n{wrap_untrusted(dumps(ctx['story']), 'jira')}\n\nPO ANSWERS: {dumps(answers)}\n\n"
                     f"ASSUMPTIONS (ids A-n; 'resolved' = decided fact with a source, 'open' = AI default awaiting PO "
                     f"confirmation). Put the id of every OPEN assumption a case depends on in that case's `assumptions`:\n"
@@ -161,6 +230,8 @@ class TestDesigner(BaseAgent):
                     f"TEST CONDITIONS:\n{dumps(conditions)}\n\n"
                     f"EXISTING CASES IN THIS MODULE (do not duplicate):\n{dumps([e['title'] for e in existing], 4000)}\n\n"
                     f"RELATED CONTEXT:\n{_ctx(ctx['related'], 5000)}\n\n"
+                    f"CODE SNIPPETS that implement this area. In each case's `code_refs` list the ones it exercises, "
+                    f"copied exactly as 'path:start-end':\n{wrap_untrusted(snippets, 'repository')}\n\n"
                     f"TEAM CONVENTIONS:\n- " + "\n- ".join(memory) + "\n\n"
                     f"LESSONS FROM PREVIOUS RUNS: {dumps(episodes, 1500)}\n\n"
                     + (f"CRITIC FEEDBACK TO FIX:\n{feedback}\n\n" if feedback else "")
@@ -172,6 +243,14 @@ class TestDesigner(BaseAgent):
             tagged = clarification.tag_cases_with_assumptions([c.model_dump() for c in res.cases], assumptions)
             for c, t in zip(res.cases, tagged):
                 c.assumptions = t["assumptions"]
+            invented = []
+            for c in res.cases:
+                kept = valid_code_refs(c.code_refs, shown)
+                if len(kept) < len(set(c.code_refs)):
+                    invented.append(c.id)
+                c.code_refs = kept
+            if invented:
+                guardrail_event("output", "code_reference_check", "flagged", {"cases": invented[:20]})
             acc["output"] = {"count": len(res.cases)}
             return res
 

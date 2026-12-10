@@ -1,4 +1,4 @@
-"""Small HTTP helper shared by the real-system MCP servers (Atlassian Cloud, TestRail, Jenkins)."""
+"""Small HTTP helper shared by the real-system MCP servers (Atlassian Cloud, GitHub, Jenkins)."""
 from __future__ import annotations
 
 import functools

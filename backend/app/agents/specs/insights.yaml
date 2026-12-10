@@ -7,7 +7,6 @@ output_schema: InsightsReport
 rag_scopes: []
 mcp_tools:
 - jira.search
-- testrail.search_cases
 - ci.list_runs
 - slack.post_message
 limits:

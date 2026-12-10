@@ -17,14 +17,14 @@ flowchart TB
     A9[Impact Analyzer] & A10[Insights] & A11[Ask-QA]
   end
   subgraph L4[4 AI platform]
-    GW[LLM gateway: tiers, GenAI Lab -> Groq -> Gemini, cache, cost]
+    GW[LLM gateway: tiers, GenAI Lab -> Azure -> Groq -> Gemini, cache, cost]
     RAG[RAG: hybrid vector+BM25, RRF, re-rank, ACL, citations]
     MEM[Memory: checkpoints, episodes, team memory]
     GR[Guardrails: input / action / output]
     EV[Evals]
   end
   subgraph L5[5 MCP tool layer - MCP gateway: allowlist, approvals, audit]
-    JIRA[Jira+Confluence: mock or Atlassian Cloud] & TR[TestRail: mock or real] & CIM[CI: mock or Jenkins] & DB[Test DB] & CODE[Local git code host] & DES[Figma+OpenAPI] & SL[Slack mock] & PW[Playwright MCP]
+    JIRA[Jira+Confluence: mock or Atlassian Cloud] & CIM[CI: mock or Jenkins] & DB[Test DB] & CODE[Local git code host] & DES[Figma+OpenAPI] & SL[Slack mock] & PW[Playwright MCP]
   end
   subgraph L6[6 Data]
     SQL[(SQLite: domain, runs, spans, audit)] & VEC[(Vectors in SQLite + FTS5)] & CK[(LangGraph checkpoints)] & FS[(mock_state, patches, evidence)]
@@ -47,7 +47,7 @@ flowchart LR
   CR -- revise, max 2 --> DC
   CR -- pass --> SD[save drafts] --> R{{review gate}}
   R -- more cases --> DC
-  R -- decisions --> AR[apply review] --> PUB[publish to TestRail + Jira] --> L[learn: team memory + episode]
+  R -- decisions --> AR[apply review] --> PUB[add to test library + Jira comment] --> L[learn: team memory + episode]
   L -- automate --> AU[automation: generate + sandbox] --> AG{{automation gate}} --> BR[branch + patch]
 ```
 
@@ -69,6 +69,10 @@ flowchart LR
 ```
 
 ## Key design decisions
+
+- **Workspaces isolate teams.** One set of tool-server processes serves all of them: the MCP gateway sends the active
+  workspace's mapping with every call. `WorkspaceMiddleware` enforces membership. See [WORKSPACES.md](WORKSPACES.md).
+- **Coverage comes from CI.** QAForge does not compute it.
 
 - **Agents request tiers, not models.** Models live only in `backend/app/llm/models.yaml`.
 - **Writes are approval-gated in the MCP gateway**, not in agent code: an agent can't write without an

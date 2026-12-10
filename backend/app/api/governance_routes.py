@@ -3,18 +3,21 @@ from __future__ import annotations
 
 from typing import Literal, Optional
 
+from fastapi.responses import Response
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import select
 
+from app.api.report_routes import require_all_workspaces
 from app.core.config import settings
 from app.core.observability import audit
 from app.db.models import EvalResult
 from app.db.session import session_scope
-from app.governance import audit_seal, registry, release, retention
+from app.governance import dashboard, audit_seal, registry, release, retention
 from app.governance.policy import is_production, policy
 from app.governance.readiness import compliance_checks, release_readiness
 from app.governance.roles import enforced, require_role, resolve_user, role_of
+from app.workspaces import context as wsx
 
 router = APIRouter(prefix="/api")
 
@@ -39,6 +42,24 @@ def compliance() -> list[dict]:
 @router.get("/governance/readiness")
 def readiness() -> dict:
     return release_readiness()
+
+
+@router.get("/governance/dashboard")
+def governance_dashboard(days: int = 30) -> dict:
+    return dashboard.dashboard(wsx.current(), max(1, min(days, 365)))
+
+
+@router.get("/governance/audit/events")
+def audit_events(search: str = "", days: int = 30, limit: int = 200) -> list[dict]:
+    return dashboard.audit_rows(search[:80], max(1, min(days, 365)), max(1, min(limit, 500)))
+
+
+@router.get("/governance/audit/export.csv")
+def audit_export(request: Request, search: str = "", days: int = 90) -> Response:
+    user = require_role(request, "admin_actions")
+    audit(user, "audit_exported", "audit_events", {"days": days, "search": search[:80]})
+    return Response(dashboard.audit_csv(search[:80], max(1, min(days, 365))), media_type="text/csv; charset=utf-8",
+                    headers={"Content-Disposition": "attachment; filename=qaforge-audit-log.csv"})
 
 
 @router.get("/governance/registry")
@@ -74,6 +95,8 @@ class ChangeDecision(BaseModel):
 def decide_change(change_id: str, body: ChangeDecision, request: Request) -> dict:
     require_role(request, "governance_approvers")       # blocks when roles are enforced, else only records 'would deny'
     user = resolve_user(request, body.user)
+    if len(body.note.strip()) < 10:                     # an auditor asks "why was this allowed": the answer is recorded
+        raise HTTPException(422, "Write why you are approving or rejecting this change (at least 10 characters).")
     try:
         return registry.decide_change(change_id, user, body.approve, body.note)
     except KeyError:
@@ -99,6 +122,7 @@ class SignoffIn(BaseModel):
 @router.post("/governance/signoffs")
 def sign_off(body: SignoffIn, request: Request) -> dict:
     require_role(request, "release_approvers")
+    require_all_workspaces()
     try:
         return release.sign_off(body.release, body.decision, resolve_user(request, body.user), body.note)
     except ValueError as e:

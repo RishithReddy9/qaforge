@@ -16,13 +16,13 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _common import STATE_DIR  # noqa: E402
+from _common import STATE_DIR, workspace_tools, ws_is_default, ws_value  # noqa: E402
 from _http import Api, ApiError, safe_tools  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 app = MCPServer("jenkins")
 safe_tools(app)
-JOB = os.getenv("JENKINS_JOB", "shoppay-ui-tests")
+workspace_tools(app)
 QUARANTINE = STATE_DIR / "quarantine.json"
 _api: Api | None = None
 
@@ -39,9 +39,19 @@ def _job_path(job: str) -> str:
     return "".join(f"/job/{p}" for p in job.split("/"))
 
 
+def current_job() -> str:
+    """The default workspace uses JENKINS_JOB; another workspace uses the job named in its 'workflow' field."""
+    job = os.getenv("JENKINS_JOB", "shoppay-ui-tests") if ws_is_default() else ws_value("github_workflow", "")
+    if not job:
+        raise ApiError("this workspace has no Jenkins job (set it in the workspace's workflow field)")
+    return job
+
+
 def _split(run_id: str) -> tuple[str, int]:
     job, _, num = run_id.rpartition("#")
-    return (job or JOB), int(num)
+    if job and not ws_is_default() and job != current_job():
+        raise ApiError(f"{run_id} belongs to another workspace's job")
+    return (job or current_job()), int(num)
 
 
 def _test_name(case: dict) -> str:
@@ -52,7 +62,8 @@ def _status(s: str) -> str:
     return {"PASSED": "passed", "FIXED": "passed", "FAILED": "failed", "REGRESSION": "failed"}.get(s, "skipped")
 
 
-def builds(job: str = JOB, limit: int = 10) -> list[dict]:
+def builds(job: str = "", limit: int = 10) -> list[dict]:
+    job = job or current_job()
     res = api().get(f"{_job_path(job)}/api/json", params={"tree": f"builds[number,result,timestamp,building,url]{{0,{limit}}}"})
     return res.get("builds", [])
 
@@ -89,8 +100,8 @@ def _artifact(job: str, num: int, path: str) -> str | None:
 @app.tool()
 def ci_list_runs(pipeline: str = "") -> dict:
     """List recent builds with pass/fail counts."""
-    job = pipeline or JOB
     try:
+        job = (pipeline or current_job()) if ws_is_default() else current_job()
         out = []
         for b in builds(job):
             cases = report(job, b["number"]) if not b.get("building") else []
@@ -155,7 +166,7 @@ def ci_get_test_history(test: str, limit: int = 10) -> dict:
     """Pass/fail history of a test across builds (oldest first)."""
     try:
         latest = max((b["number"] for b in builds()), default=0)
-        return {"test": test, "history": _history(JOB, test, latest, limit)}
+        return {"test": test, "history": _history(current_job(), test, latest, limit)}
     except ApiError as e:
         return {"error": str(e), "history": []}
 
@@ -163,12 +174,23 @@ def ci_get_test_history(test: str, limit: int = 10) -> dict:
 @app.tool()
 def ci_rerun_job(run_id: str, reason: str = "") -> dict:
     """Trigger a new build of the job (reversible, autonomy L3)."""
-    job, _ = _split(run_id) if "#" in run_id else (run_id or JOB, 0)
+    job, _ = _split(run_id) if "#" in run_id else (current_job(), 0)
     try:
         api().post(f"{_job_path(job)}/build")
         return {"ok": True, "queued": job, "reason": reason}
     except ApiError as e:
         return {"error": str(e)}
+
+
+@app.tool()
+def ci_get_coverage(run_id: str) -> dict:
+    """The coverage file a build archived (reports/coverage.xml or reports/lcov.info). Empty content = none."""
+    job, num = _split(run_id)
+    for path, fmt in (("reports/coverage.xml", "cobertura"), ("reports/lcov.info", "lcov")):
+        text = _artifact(job, num, path)
+        if text and len(text) <= 8_000_000:
+            return {"format": fmt, "content": text}
+    return {"format": "", "content": ""}
 
 
 @app.tool()

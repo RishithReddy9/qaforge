@@ -1,17 +1,19 @@
 "use client";
 // Sections shared by the Operations, Safety, Security, Evals, Governance and Reports pages.
 import { NativeSelect } from "@/components/ui/native-select";
-import { ArrowUpRight, FileText } from "lucide-react";
+import { FileText } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { API, fmtDate, get, send } from "../../lib/api";
 import { useLoad } from "../../lib/useLoad";
+import { useMay } from "../../lib/auth";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Empty, ErrorNote, Meter, Sparkline, Stat, Status, Verdict } from "../qf";
-import { PackLinks, ReleaseSignoff } from "./ReleaseSignoff";
+import { PackLinks } from "./ReleaseSignoff";
+import { TestCoverageReport } from "../TestCoverageReport";
 
 export function Agents() {
   const { data, error, load } = useLoad<any[]>("/api/admin/agents");
@@ -44,12 +46,13 @@ export function Agents() {
 }
 
 export function Llm() {
-  const { data } = useLoad<any>("/api/admin/llm");
+  const { data, error } = useLoad<any>("/api/admin/llm");
   const { data: cfg } = useLoad<any>("/api/config");
   const total = data?.by_model.reduce((a: number, r: any) => a + r.calls, 0) || 0;
   const fb = data?.by_model.reduce((a: number, r: any) => a + r.fallbacks, 0) || 0;
   return (
     <div className="space-y-5">
+      <ErrorNote error={error} />
       <div className="grid grid-cols-2 md:grid-cols-4 gap-3">
         <Stat label="LLM calls" value={total} />
         <Stat label="Fallback rate" value={total ? `${Math.round((100 * fb) / total)}%` : "0%"} tone={fb ? "amber" : "teal"} />
@@ -73,7 +76,7 @@ export function Llm() {
             {data.by_model.map((r: any) => (
               <TableRow key={r.provider + r.model}><TableCell className="py-1.5 pr-2"><Badge variant={r.provider === "genailab" ? "teal" : r.provider === "azure" ? "indigo" : "amber"}>{r.provider}</Badge></TableCell>
                 <TableCell className="pr-2 font-mono text-xs">{r.model}</TableCell><TableCell className="pr-2">{r.calls}</TableCell><TableCell className="pr-2">{r.fallbacks}</TableCell>
-                <TableCell className="pr-2 text-xs">{r.tokens_in.toLocaleString()} / {r.tokens_out.toLocaleString()}</TableCell><TableCell className="pr-2 text-xs">${r.cost_usd}</TableCell>
+                <TableCell className="pr-2 text-xs">{r.tokens_in.toLocaleString()} / {r.tokens_out.toLocaleString()}</TableCell><TableCell className="pr-2 text-xs">${Number(r.cost_usd).toFixed(4)}</TableCell>
                 <TableCell className="pr-2 text-xs">{r.avg_latency_ms} ms</TableCell><TableCell className="pr-2 text-xs">{r.cache_hits}</TableCell><TableCell className="text-xs">{r.errors}</TableCell></TableRow>
             ))}
           </TableBody></Table>
@@ -132,21 +135,6 @@ export function Guardrails() {
         </TableBody></Table>
       </CardContent></Card>
     </div>
-  );
-}
-
-export function Audit() {
-  const { data } = useLoad<any[]>("/api/admin/audit");
-  return (
-    <Card><CardHeader><CardTitle>Audit log — who did what, when, and why</CardTitle></CardHeader><CardContent>
-      <Table><TableHeader><TableRow><TableHead>When</TableHead><TableHead>Actor</TableHead><TableHead>Action</TableHead><TableHead>Target</TableHead><TableHead>Details</TableHead></TableRow></TableHeader><TableBody>
-        {data?.map((a) => (
-          <TableRow key={a.id} className="align-top"><TableCell className="py-1 pr-2 text-xs text-muted-foreground whitespace-nowrap">{fmtDate(a.ts)}</TableCell>
-            <TableCell className="pr-2 text-xs">{a.actor}</TableCell><TableCell className="pr-2 text-xs font-medium">{a.action}</TableCell><TableCell className="pr-2 text-xs font-mono">{a.target}</TableCell>
-            <TableCell className="text-[11px] font-mono text-muted-foreground">{JSON.stringify(a.details).slice(0, 220)}</TableCell></TableRow>
-        ))}
-      </TableBody></Table>
-    </CardContent></Card>
   );
 }
 
@@ -276,10 +264,9 @@ export function Evals() {
 export function Knowledge() {
   const { data } = useLoad<any>("/api/admin/knowledge");
   const [tools, setTools] = useState<any>(null);
-  const [busy, setBusy] = useState(false);
   return (
     <div className="space-y-5">
-      <Card><CardHeader><CardTitle>RAG knowledge base</CardTitle><CardAction>{<Button size="sm" variant="outline" disabled={busy} onClick={async () => { setBusy(true); try { await send("/api/ingest"); } finally { setBusy(false); } }}>{busy ? "Ingesting…" : "Re-ingest"}</Button>}</CardAction></CardHeader><CardContent>
+      <Card><CardHeader><CardTitle>RAG knowledge base</CardTitle><CardAction><Link className="text-xs font-semibold text-primary underline underline-offset-2" href="/admin#sync">Sync status →</Link></CardAction></CardHeader><CardContent>
         <Table><TableHeader><TableRow><TableHead>Source type</TableHead><TableHead>Embedding model</TableHead><TableHead>Chunks</TableHead></TableRow></TableHeader><TableBody>
           {data?.chunks.map((c: any) => (
             <TableRow key={c.type + c.embed_model}><TableCell className="py-1.5 pr-2"><Badge>{c.type}</Badge></TableCell><TableCell className="pr-2 font-mono text-xs">{c.embed_model || "none (keyword only)"}</TableCell><TableCell>{c.count}</TableCell></TableRow>
@@ -337,147 +324,43 @@ export function Safety() {
   );
 }
 
-function EvalBadge({ ev }: { ev: any }) {
-  if (!ev) return <Badge variant="gray">not recorded</Badge>;
-  if (!ev.total) return <Badge variant="amber">no eval run</Badge>;
-  if (!ev.ran_after_change) return <Badge variant="amber">not run since change</Badge>;
-  return <Badge variant={ev.all_passed ? "teal" : "rose"}>{ev.passed}/{ev.total} passed</Badge>;
-}
-
-export function Governance() {
-  const ready = useLoad<any>("/api/governance/readiness");
-  const changes = useLoad<any[]>("/api/governance/changes");
-  const reg = useLoad<any[]>("/api/governance/registry");
-  const audit = useLoad<any>("/api/governance/audit/verify");
-  const [diff, setDiff] = useState<any>(null);
-  const [msg, setMsg] = useState<string | null>(null);
-  const act = async (fn: () => Promise<any>) => { setMsg(null); try { await fn(); } catch (e: any) { setMsg(String(e.message || e)); } ready.load(); changes.load(); reg.load(); audit.load(); };
-  const r = ready.data;
-  const pending = (changes.data || []).filter((c) => c.status === "pending");
-  const decided = (changes.data || []).filter((c) => c.status !== "pending").slice(0, 10);
-  const view = (id: string) => act(async () => setDiff(await get(`/api/governance/changes/${id}`)));
-  return (
-    <div className="space-y-5">
-      {msg && <ErrorNote error={msg} />}
-      {r && (
-        <Verdict tone={r.ready ? "ok" : "bad"} word={r.ready ? "Ready" : "Not ready"}
-          aside={<><Stat label="Blockers" value={r.blockers.length} tone={r.blockers.length ? "rose" : "teal"} /><Stat label="Warnings" value={r.warnings.length} tone={r.warnings.length ? "amber" : "teal"} /></>}>
-          Release readiness for the <b>{r.environment}</b> environment.
-        </Verdict>
-      )}
-      <ReleaseSignoff ready={!!r?.ready} onSigned={() => { ready.load(); audit.load(); }} />
-      <Card><CardHeader><CardTitle>Release readiness checks</CardTitle><CardAction>{<Button variant="outline" onClick={() => act(() => send("/api/governance/registry/sync"))}>Re-scan changes</Button>}</CardAction></CardHeader><CardContent>
-        {r && (
-          <div className="space-y-3">
-            <Table><TableHeader><TableRow><TableHead>Check</TableHead><TableHead>Result</TableHead><TableHead>Severity</TableHead><TableHead>Detail</TableHead></TableRow></TableHeader><TableBody>
-              {r.checks.map((c: any) => (
-                <TableRow key={c.id}><TableCell className="py-1.5 pr-2 text-sm">{c.title}</TableCell><TableCell className="pr-2"><Badge variant={c.passed ? "teal" : c.severity === "blocker" ? "rose" : "amber"}>{c.passed ? "pass" : "fail"}</Badge></TableCell>
-                  <TableCell className="pr-2 text-xs text-muted-foreground">{c.severity}</TableCell><TableCell className="text-xs text-muted-foreground">{c.detail}</TableCell></TableRow>
-              ))}
-            </TableBody></Table>
-          </div>
-        )}
-      </CardContent></Card>
-      <Card><CardHeader><CardTitle>Pending changes (prompts, models, tools, policy, eval gate)</CardTitle></CardHeader><CardContent>
-        {!pending.length ? <Empty>No unapproved changes.</Empty> : (
-          <Table><TableHeader><TableRow><TableHead>Kind</TableHead><TableHead>Name</TableHead><TableHead>Since</TableHead><TableHead>Eval evidence</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
-            {pending.map((c) => (
-              <TableRow key={c.id}><TableCell data-label="Kind" className="py-1.5 pr-2 text-xs">{c.kind}</TableCell><TableCell data-label="Name" className="pr-2 font-mono text-xs">{c.name}</TableCell><TableCell data-label="Since" className="pr-2 text-xs text-muted-foreground">{fmtDate(c.ts)}</TableCell>
-                <TableCell data-label="Eval evidence" className="pr-2"><EvalBadge ev={c.evidence} /></TableCell>
-                <TableCell className="space-x-2 whitespace-nowrap">
-                  <Button size="sm" variant="ghost" onClick={() => view(c.id)}>View diff</Button>
-                  <Button size="sm" onClick={() => act(() => send(`/api/governance/changes/${c.id}/decision`, { approve: true }))}>Approve</Button>
-                  <Button size="sm" variant="danger" onClick={() => act(() => send(`/api/governance/changes/${c.id}/decision`, { approve: false }))}>Reject</Button></TableCell></TableRow>
-            ))}
-          </TableBody></Table>
-        )}
-        {decided.length > 0 && (
-          <div className="mt-5">
-            <h3 className="mb-2 font-mono text-[11px] font-medium uppercase tracking-[0.2em] text-muted-foreground">Recent decisions, with the evidence at the time</h3>
-            <Table><TableHeader><TableRow><TableHead>Name</TableHead><TableHead>Decision</TableHead><TableHead>By</TableHead><TableHead>Eval evidence</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
-              {decided.map((c) => (
-                <TableRow key={c.id}><TableCell data-label="Name" className="py-1.5 pr-2 font-mono text-xs">{c.name}</TableCell>
-                  <TableCell data-label="Decision" className="pr-2"><Badge variant={c.status === "approved" ? "teal" : c.status === "rejected" ? "rose" : "gray"}>{c.status}</Badge></TableCell>
-                  <TableCell data-label="By" className="pr-2 text-xs">{c.decided_by}</TableCell>
-                  <TableCell data-label="Eval evidence" className="pr-2"><EvalBadge ev={c.evidence} /></TableCell>
-                  <TableCell><Button size="sm" variant="ghost" onClick={() => view(c.id)}>View</Button></TableCell></TableRow>
-              ))}
-            </TableBody></Table>
-          </div>
-        )}
-        {diff && (
-          <div className="mt-4 space-y-3">
-            <div className="flex flex-wrap items-center gap-2 text-sm"><b className="font-mono text-xs">{diff.name}</b><EvalBadge ev={diff.evidence} />
-              {diff.evidence?.eval_ts && <span className="text-xs text-muted-foreground">eval run {fmtDate(diff.evidence.eval_ts)}</span>}</div>
-            {!!diff.evidence?.metrics?.length && (
-              <div className="max-h-64 overflow-auto rounded-lg border">
-                <Table><TableHeader><TableRow><TableHead>Metric</TableHead><TableHead>Value</TableHead><TableHead>Threshold</TableHead><TableHead>Result</TableHead></TableRow></TableHeader><TableBody>
-                  {diff.evidence.metrics.map((m: any) => (
-                    <TableRow key={m.metric}><TableCell data-label="Metric" className="py-1 pr-2 font-mono text-xs">{m.metric}</TableCell><TableCell data-label="Value" className="pr-2 text-xs">{Number(m.value.toFixed(3))}</TableCell><TableCell data-label="Threshold" className="pr-2 text-xs text-muted-foreground">{m.threshold ?? "—"}</TableCell>
-                      <TableCell data-label="Result"><Badge variant={m.passed ? "teal" : "rose"}>{m.passed ? "pass" : "fail"}</Badge></TableCell></TableRow>
-                  ))}
-                </TableBody></Table>
-              </div>
-            )}
-            <pre className="max-h-80 overflow-auto rounded-lg border bg-muted p-3 font-mono text-xs">{diff.diff || "(no textual diff)"}</pre>
-          </div>
-        )}
-      </CardContent></Card>
-      <Card><CardHeader><CardTitle>Audit log integrity</CardTitle><CardAction>{<Button variant="outline" onClick={() => act(() => send("/api/governance/audit/seal"))}>Seal now</Button>}</CardAction></CardHeader><CardContent>
-        {audit.data && (<div className="flex items-center gap-3 text-sm"><Badge variant={audit.data.ok ? "teal" : "rose"}>{audit.data.ok ? "intact" : "TAMPERED"}</Badge>
-          <span className="text-xs text-muted-foreground">{audit.data.events} events · {audit.data.seals} seals · {audit.data.unsealed_events} unsealed</span></div>)}
-        {audit.data && !audit.data.ok && <ul className="mt-2 text-xs text-rose">{audit.data.problems.map((p: string) => <li key={p}>{p}</li>)}</ul>}
-      </CardContent></Card>
-      <Card><CardHeader><CardTitle>Registered artifacts</CardTitle><CardAction>{<Button variant="outline" onClick={() => act(() => send("/api/governance/retention/run", { dry_run: true }).then((x) => setMsg("Retention dry run: " + JSON.stringify(x))))}>Retention dry run</Button>}</CardAction></CardHeader><CardContent>
-        <Table><TableHeader><TableRow><TableHead>Kind</TableHead><TableHead>Name</TableHead><TableHead>Version</TableHead><TableHead>Hash</TableHead><TableHead>State</TableHead></TableRow></TableHeader><TableBody>
-          {(reg.data || []).map((i) => (
-            <TableRow key={i.id}><TableCell className="py-1 pr-2 text-xs">{i.kind}</TableCell><TableCell className="pr-2 font-mono text-xs">{i.name}</TableCell><TableCell className="pr-2 text-xs">v{i.version}</TableCell>
-              <TableCell className="pr-2 font-mono text-xs text-muted-foreground">{i.hash}</TableCell><TableCell><Badge variant={i.approved ? "teal" : "amber"}>{i.approved ? "approved" : "changed"}</Badge></TableCell></TableRow>
-          ))}
-        </TableBody></Table>
-      </CardContent></Card>
-    </div>
-  );
-}
-
 export function Reports() {
-  const links: [string, string, string][] = [
-    ["Release readiness report", "HTML", "/api/reports/readiness.html"],
-    ["Release readiness", "JSON", "/api/reports/readiness"],
-    ["AI system card", "HTML", "/api/reports/system-card.html"],
-    ["Audit log export, last 30 days", "CSV", "/api/reports/audit.csv"],
+  const admin = useMay("admin_actions");
+  // [title, what it is, page to view, file downloads]
+  const reports: [string, string, string, [string, string][]][] = [
+    ["Release readiness report", "Checks, eval scores and activity", "/api/reports/readiness.html", [["Export PDF", "/api/reports/readiness.pdf"]]],
+    ["AI system card", "What the agents do and how they are controlled", "/api/reports/system-card.html", [["Export PDF", "/api/reports/system-card.pdf"]]],
+    ...(admin ? [["Audit log, last 30 days", "Who did what, and when", "", [["Export PDF", "/api/reports/audit.pdf"], ["CSV", "/api/reports/audit.csv"]]] as [string, string, string, [string, string][]]] : []),
   ];
   const runs = useLoad<any[]>("/api/runs?limit=25");
+  const link = "text-xs font-semibold text-primary underline underline-offset-2";
   return (
     <div className="space-y-6">
+      <TestCoverageReport />
       <Card><CardHeader><CardTitle>Release evidence pack</CardTitle><CardAction><PackLinks query="days=30" label="Download the evidence pack" /></CardAction></CardHeader><CardContent>
         <p className="text-sm text-muted-foreground">Readiness, evals, red-team, approvals and the audit export in one file, built from the last 30 days.
           For the frozen copy of a signed-off release, use the links in <Link className="text-primary underline" href="/governance">Governance → Release sign-off</Link>.</p>
       </CardContent></Card>
-      <div>
-        <h2 className="mb-3 font-mono text-[11px] font-medium uppercase tracking-[0.2em] text-muted-foreground">Self-contained files you can email or archive</h2>
-        <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
-          {links.map(([t, kind, h]) => (
-            <a key={h} href={`${API}${h}`} target="_blank" rel="noreferrer"
-              className="group flex min-h-32 flex-col justify-between rounded-xl bg-card p-4 shadow-xs ring-1 ring-foreground/10 transition-all hover:-translate-y-0.5 hover:shadow-md hover:ring-ember/60">
-              <div className="flex items-start justify-between">
-                <FileText className="size-5 text-primary" aria-hidden />
-                <span className="rounded bg-muted px-1.5 py-0.5 font-mono text-[10px] font-bold text-muted-foreground">{kind}</span>
-              </div>
-              <div className="mt-6 flex items-end justify-between gap-2">
-                <span className="text-sm font-extrabold leading-snug text-heading">{t}</span>
-                <ArrowUpRight className="size-4 shrink-0 text-muted-foreground transition-colors group-hover:text-ember-ink" aria-hidden />
-              </div>
-            </a>
-          ))}
-        </div>
+      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
+        {reports.map(([title, about, view, files]) => (
+          <div key={title} className="flex min-h-36 flex-col justify-between gap-4 rounded-xl bg-card p-4 shadow-xs ring-1 ring-foreground/10">
+            <div className="flex items-start gap-3">
+              <FileText className="size-5 shrink-0 text-primary" aria-hidden />
+              <div><div className="text-sm font-extrabold leading-snug text-heading">{title}</div><div className="mt-1 text-xs text-muted-foreground">{about}</div></div>
+            </div>
+            <div className="flex flex-wrap gap-4">
+              {view && <a className={link} href={`${API}${view}`} target="_blank" rel="noreferrer" aria-label={`View ${title}`}>View</a>}
+              {files.map(([label, href]) => <a key={href} className={link} href={`${API}${href}`} aria-label={`${label}: ${title}`}>{label}</a>)}
+            </div>
+          </div>
+        ))}
       </div>
       <Card><CardHeader><CardTitle>Per-run reports</CardTitle></CardHeader><CardContent>
         {!runs.data?.length ? <Empty>No runs yet.</Empty> : (
           <Table><TableHeader><TableRow><TableHead>Run</TableHead><TableHead>Workflow</TableHead><TableHead>Subject</TableHead><TableHead>Status</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
             {runs.data.slice(0, 25).map((r: any) => (
               <TableRow key={r.id}><TableCell className="py-2 pr-3 font-mono text-xs">{r.id}</TableCell><TableCell className="pr-3 text-xs">{r.workflow}</TableCell><TableCell className="pr-3 text-xs">{r.subject}</TableCell><TableCell className="pr-3"><Status s={r.status} /></TableCell>
-                <TableCell className="text-right"><a className="text-xs font-semibold text-primary underline underline-offset-2" href={`${API}/api/reports/run/${r.id}.html`} target="_blank" rel="noreferrer">Open report</a></TableCell></TableRow>
+                <TableCell className="text-right"><span className="inline-flex gap-3"><a className={link} href={`${API}/api/reports/run/${r.id}.html`} target="_blank" rel="noreferrer">View</a><a className={link} href={`${API}/api/reports/run/${r.id}.pdf`}>Export PDF</a></span></TableCell></TableRow>
             ))}
           </TableBody></Table>
         )}
@@ -486,34 +369,3 @@ export function Reports() {
   );
 }
 
-const SECURITY_CHECKS = ["roles_enforced", "sign_in_with_mfa", "auth_cookie_secure", "no_external_providers", "content_safety", "approvals_enforced", "autonomy_within_policy", "audit_chain"];
-
-export function SecurityPosture() {
-  const { data, error } = useLoad<any>("/api/governance/readiness");
-  const checks = (data?.checks || []).filter((c: any) => SECURITY_CHECKS.includes(c.id));
-  const failing = checks.filter((c: any) => !c.passed);
-  const blockers = failing.filter((c: any) => c.severity === "blocker").length;
-  const warnings = failing.length - blockers;
-  return (
-    <div className="space-y-5">
-      <ErrorNote error={error} />
-      {data && (
-        <Verdict tone={blockers ? "bad" : warnings ? "warn" : "ok"} word={`${checks.length - failing.length}/${checks.length || "—"}`}
-          aside={<><Stat label="Blockers" value={blockers} tone={blockers ? "rose" : "teal"} /><Stat label="Warnings" value={warnings} tone={warnings ? "amber" : "teal"} /><Stat label="Environment" value={data.environment || "—"} hint="GOV_ENVIRONMENT" /></>}>
-          security controls passing: sign-in, roles, data handling and the audit trail.
-        </Verdict>
-      )}
-      <Card><CardHeader><CardTitle>Security controls</CardTitle></CardHeader><CardContent>
-        {!checks.length ? <Empty>Loading…</Empty> : (
-          <Table><TableHeader><TableRow><TableHead>Control</TableHead><TableHead>Result</TableHead><TableHead>Severity</TableHead><TableHead>Detail</TableHead></TableRow></TableHeader><TableBody>
-            {checks.map((c: any) => (
-              <TableRow key={c.id}><TableCell className="py-2 pr-3 text-sm font-semibold">{c.title}</TableCell>
-                <TableCell className="pr-3"><Badge variant={c.passed ? "teal" : c.severity === "blocker" ? "rose" : "amber"}>{c.passed ? "pass" : "fail"}</Badge></TableCell>
-                <TableCell className="pr-3 text-xs text-muted-foreground">{c.severity}</TableCell><TableCell className="text-xs text-muted-foreground">{c.detail}</TableCell></TableRow>
-            ))}
-          </TableBody></Table>
-        )}
-      </CardContent></Card>
-    </div>
-  );
-}

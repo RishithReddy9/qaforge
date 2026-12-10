@@ -6,13 +6,12 @@ QAForge ships with mocks. This guide switches it to **real** systems you can set
 |---|---|---|---|
 | Stories, bugs | **Jira Cloud** (Free plan, up to 10 users) | Free | `mcp-servers/atlassian_cloud.py` — Jira REST (enhanced JQL search) |
 | QA docs | **Confluence Cloud** (Free plan) | Free | same server — Confluence REST v2 |
-| Test cases | **TestRail Cloud** | 30-day free trial | `mcp-servers/testrail_real.py` — TestRail API v2 |
 | CI (cloud, nothing to install) | **GitHub Actions** | Free (2,000 min/month on private repos, unlimited on public) | `mcp-servers/github_actions_ci.py` — Actions REST API, JUnit + DOM-snapshot artifact |
 | CI (alternative) | Jenkins on your laptop | Free | `mcp-servers/jenkins_ci.py` — only if you are allowed to install it |
 | Real browser | **Microsoft Playwright MCP** | Free | official `@playwright/mcp` server via `npx` |
 
 The real servers expose the same tools as the mocks, so every agent, workflow and screen works unchanged.
-You can switch each area independently (e.g. real Jira, mock TestRail).
+You can switch each area independently (e.g. real Jira, simulated CI).
 
 Total setup time: about 40 minutes. Do the steps in order; each ends with a check.
 
@@ -20,7 +19,7 @@ Total setup time: about 40 minutes. Do the steps in order; each ends with a chec
 
 ## 0. Prerequisites
 
-- QAForge runs with its built-in Jira, TestRail and CI simulators (demo data) until you connect real systems; model keys are always required.
+- QAForge runs with its built-in Jira and CI simulators (demo data) until you connect real systems; model keys are always required.
 - Run every command below **from the activated virtual environment** (`.venv`), because the Jenkins job will
   use the same Python.
 - Node.js 20+ and Google Chrome installed (for the real browser).
@@ -47,25 +46,7 @@ Total setup time: about 40 minutes. Do the steps in order; each ends with a chec
    CONFLUENCE_SPACE_KEY=QA
    ```
 
-## 2. TestRail (30-day trial)
-
-1. Go to **testrail.com → Free trial** → choose Cloud → your site is e.g. `https://qaforge-demo.testrail.io`.
-2. Enable the API: **Administration → Site Settings → API → Enable API** (tick "Enable session authentication
-   for API" too) → Save.
-3. Create an API key: top-right **your name → My Settings → API Keys → Add Key** → copy it.
-4. In `.env`:
-   ```ini
-   TESTRAIL_MODE=real
-   TESTRAIL_URL=https://qaforge-demo.testrail.io
-   TESTRAIL_USER=you@example.com
-   TESTRAIL_API_KEY=<key>
-   TESTRAIL_PROJECT=ShopPay
-   ```
-   The seed script creates the `ShopPay` project for you.
-
-> The trial lasts 30 days. Afterwards, set `TESTRAIL_MODE=mock` (or buy a licence).
-
-## 3. CI in the cloud: GitHub Actions (nothing to install)
+## 2. CI in the cloud: GitHub Actions (nothing to install)
 
 The UI tests of the sample app run on GitHub's machines. GitHub cannot call a webhook on your laptop, so QAForge
 **polls** the GitHub API every minute (`CI_POLL_SECONDS`), downloads each finished run's `reports` artifact
@@ -125,7 +106,7 @@ see runs but no test details: ask IT to allow it, or use the Jenkins alternative
    JENKINS_JOB=shoppay-ui-tests
    ```
 
-## 4. Real browser (Playwright MCP)
+## 3. Real browser (Playwright MCP)
 
 ```ini
 PLAYWRIGHT_MCP_ENABLED=true
@@ -140,11 +121,11 @@ tree so generated tests use real labels and test ids.
 
 ---
 
-## 5. Check, seed, run
+## 4. Check, seed, run
 
 ```bash
 python scripts/dev.py connect-check      # PASS/FAIL per system with hints
-python scripts/dev.py seed-real          # loads the demo scenario into Jira, Confluence, TestRail and your CI (GitHub or Jenkins)
+python scripts/dev.py seed-real          # loads the demo scenario into Jira, Confluence and your CI (GitHub or Jenkins)
 python scripts/dev.py reset              # re-ingests everything from the real systems
 python scripts/dev.py dev                # API, sample app and web app
 ```
@@ -153,7 +134,6 @@ python scripts/dev.py dev                # API, sample app and web app
 - **Jira:** 5 stories (the "Partial refunds" story is labelled `ready-for-qa` and has the injected comment),
   15 bugs (closed ones moved to Done). Real keys are new (e.g. `PAY-16`); the mapping is in `data/real_seed_map.json`.
 - **Confluence:** 3 pages: refund rules, QA conventions, how we test refunds.
-- **TestRail:** project `ShopPay` with 40 existing cases in sections per module.
 - **GitHub Actions:** uploads the sample app (tests, `requirements.txt`, `.github/workflows/ui-tests.yml`) to your repo and
   starts two runs (about 2 minutes each) so there is pass/fail history. The workflow starts the app, runs the Playwright
   tests, and uploads `junit.xml` plus a DOM snapshot of every test.
@@ -164,7 +144,7 @@ python scripts/dev.py dev                # API, sample app and web app
 
 ---
 
-## 6. Demo with real tools
+## 5. Demo with real tools
 
 1. **GitHub → Actions → ui-tests → Run workflow** (or Jenkins → Build Now), 2–3 times so there is history.
    The flaky demo test fails about half the time. Keep `dev.py dev` running.
@@ -181,8 +161,8 @@ python scripts/dev.py dev                # API, sample app and web app
      from the next build on (it reads QAForge's quarantine file).
 3. **Dashboard → Generate tests for PAY-xx (Partial refunds)**: QAForge reads the story and comments from
    your Jira, the docs from Confluence, posts the PO questions as a **Jira comment**, and after your review
-   **publishes the cases to TestRail** (section `payments.refunds`) and comments the summary on the story.
-4. Check the results in Jira, TestRail and Jenkins themselves.
+   **adds the cases to the test library** and comments the summary on the story.
+4. Check the results in Jira and Jenkins themselves, and the cases on the Test cases page.
 
 ---
 
@@ -194,8 +174,6 @@ python scripts/dev.py dev                # API, sample app and web app
 | Jira 404 project | `JIRA_PROJECT_KEY` must match the project key exactly |
 | "The requested API has been removed" | You're on old code: QAForge uses `/rest/api/2/search/jql` |
 | Confluence space not found | Create space with key `QA` or set `CONFLUENCE_SPACE_KEY` |
-| TestRail 403 "API disabled" | Administration → Site Settings → API → Enable API |
-| TestRail 400 on add_case | Your project uses a different template/required custom fields — make them optional, or use the "Test Case (Text)" template |
 | Jenkins 403 | Use the API token (not your password) as `JENKINS_API_TOKEN` |
 | Jenkins build fails at `pytest` | Run `python scripts/dev.py browsers`; re-run `seed-real jenkins` from the activated venv so the job uses that Python |
 | Jenkins "Scripts not permitted" | Manage Jenkins → In-process Script Approval → Approve |

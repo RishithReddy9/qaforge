@@ -18,27 +18,46 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _common import ROOT, STATE_DIR  # noqa: E402
+from _common import ROOT, STATE_DIR, workspace_tools, ws, ws_is_default, ws_value  # noqa: E402
 from _http import Api, ApiError, explain  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 app = MCPServer("code-local")
-REPO = Path(os.getenv("CODE_REPO_PATH", ROOT / "sample-app")).resolve()
-SKIP = {".git", "__pycache__", "node_modules", ".pytest_cache", "_history", ".venv"}
+workspace_tools(app)
+REPO = Path(os.getenv("CODE_REPO_PATH", ROOT / "sample-app")).resolve()      # the default workspace's repository
+SKIP = {".git", "__pycache__", "node_modules", ".pytest_cache", "_history", ".venv", "venv", ".next", "dist", "build"}
 TEXT_EXT = {".py", ".js", ".ts", ".tsx", ".html", ".css", ".yaml", ".yml", ".json", ".md", ".ini", ".txt", ".java", ".cs", ".go"}
 
 
+def repo_dir() -> Path:
+    """The repository of the workspace this call is for. A non-default workspace without a source folder has none."""
+    c = ws()
+    if c and c.get("source_path"):
+        return Path(c["source_path"]).resolve()
+    if ws_is_default():
+        return REPO
+    raise ValueError("this workspace has no source folder")
+
+
 def _git(*args: str, env: dict | None = None, input_: str | None = None, timeout: int = 30) -> str:
-    r = subprocess.run(["git", *args], cwd=REPO, capture_output=True, text=True, env={**os.environ, **(env or {})},
+    r = subprocess.run(["git", *args], cwd=repo_dir(), capture_output=True, text=True, env={**os.environ, **(env or {})},
                        input=input_, timeout=timeout)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip() or f"git {' '.join(args)} failed")
     return r.stdout
 
 
+def _ref(ref: str) -> str:
+    """A ref that starts with '-' would be read by git as an option (--output=<file> writes anywhere)."""
+    if ref.startswith("-"):
+        raise ValueError(f"invalid git ref: {ref}")
+    return ref
+
+
 def _safe(path: str) -> Path:
-    p = (REPO / path).resolve()
-    if REPO not in p.parents and p != REPO:
+    root = repo_dir()
+    p = (root / path).resolve()
+    if root not in p.parents and p != root:
         raise ValueError("Path escapes the repository")
     return p
 
@@ -46,11 +65,15 @@ def _safe(path: str) -> Path:
 @app.tool()
 def code_list_files() -> dict:
     """List source files in the repository."""
+    try:
+        root = repo_dir()
+    except ValueError as e:
+        return {"repo": "", "files": [], "error": str(e)}
     files = []
-    for p in REPO.rglob("*"):
-        if p.is_file() and not any(part in SKIP for part in p.relative_to(REPO).parts) and p.suffix in TEXT_EXT:
-            files.append(str(p.relative_to(REPO)).replace("\\", "/"))
-    return {"repo": REPO.name, "files": sorted(files)}
+    for p in root.rglob("*"):
+        if p.is_file() and not any(part in SKIP for part in p.relative_to(root).parts) and p.suffix in TEXT_EXT:
+            files.append(str(p.relative_to(root)).replace("\\", "/"))
+    return {"repo": root.name, "files": sorted(files)}
 
 
 @app.tool()
@@ -58,7 +81,7 @@ def code_read_file(path: str, ref: str = "") -> dict:
     """Read a file from the working tree, or from a git ref (branch/commit) if given."""
     try:
         if ref:
-            return {"path": path, "ref": ref, "content": _git("show", f"{ref}:{path}")}
+            return {"path": path, "ref": ref, "content": _git("show", f"{_ref(ref)}:{path}")}
         return {"path": path, "content": _safe(path).read_text(encoding="utf-8")}
     except Exception as e:
         return {"error": str(e)}
@@ -70,7 +93,7 @@ def code_search(pattern: str, limit: int = 50) -> dict:
     rx = re.compile(pattern, re.I)
     hits = []
     for f in code_list_files()["files"]:
-        for i, line in enumerate((REPO / f).read_text(encoding="utf-8", errors="ignore").splitlines(), start=1):
+        for i, line in enumerate((repo_dir() / f).read_text(encoding="utf-8", errors="ignore").splitlines(), start=1):
             if rx.search(line):
                 hits.append({"file": f, "line": i, "text": line.strip()[:200]})
                 if len(hits) >= limit:
@@ -82,8 +105,9 @@ def code_search(pattern: str, limit: int = 50) -> dict:
 def code_get_diff(base: str = "HEAD~1", head: str = "HEAD") -> dict:
     """Unified diff and changed files between two refs."""
     try:
-        files = [f for f in _git("diff", "--name-only", base, head).splitlines() if f]
-        return {"base": base, "head": head, "files": files, "diff": _git("diff", base, head)[:20000]}
+        refs = (_ref(base), _ref(head), "--")
+        files = [f for f in _git("diff", "--name-only", *refs).splitlines() if f]
+        return {"base": base, "head": head, "files": files, "diff": _git("diff", *refs)[:20000]}
     except Exception as e:
         return {"error": str(e), "files": [], "diff": ""}
 
@@ -171,7 +195,7 @@ def code_publish_branch_pr(branch: str, title: str, body: str = "", base: str = 
     branch, never forces, refuses changes under .github/workflows. If a PR for the branch is already open it is returned.
     Returns {ok, pr_url, pr_number, existing, files}; on failure {ok: false, error}."""
     try:
-        repo_slug = os.getenv("GITHUB_REPO", "")
+        repo_slug = ws_value("github_repo", "GITHUB_REPO")
         if "/" not in repo_slug:
             return _fail("GITHUB_REPO must look like owner/name (check .env)")
         if not os.getenv("GITHUB_ACTIONS_TOKEN"):
@@ -191,15 +215,17 @@ def code_publish_branch_pr(branch: str, title: str, body: str = "", base: str = 
         try:
             _git("rev-parse", "--verify", "--quiet", f"refs/heads/{branch}")
         except RuntimeError:
-            return _fail(f"branch '{branch}' does not exist in the local repository ({REPO.name}). Create it first.")
+            return _fail(f"branch '{branch}' does not exist in the local repository ({repo_dir().name}). Create it first.")
         try:
             remote = _git("remote", "get-url", "origin").strip()
         except RuntimeError:
             return _fail("the repository has no 'origin' remote. Clone it from GitHub (CODE_REPO_PATH) or add the remote.")
-        if repo_slug.lower() not in remote.lower():
+        # the whole owner/name must match (not a substring such as owner/name-copy); local Windows remotes use backslashes
+        where = remote.replace("\\", "/").rstrip("/").lower().removesuffix(".git")
+        if not where.endswith((f"/{repo_slug.lower()}", f":{repo_slug.lower()}")):
             return _fail(f"refused: origin ({_scrub(remote)}) is not GITHUB_REPO ({repo_slug}). Nothing was pushed.")
         base_ref = next((r for r in (f"origin/{base}", base)
-                         if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{r}^{{commit}}"], cwd=REPO,
+                         if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{r}^{{commit}}"], cwd=repo_dir(),
                                            capture_output=True).returncode == 0), "")
         if not base_ref:
             return _fail(f"base branch '{base}' was not found locally (git fetch origin {base})")

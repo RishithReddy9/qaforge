@@ -13,6 +13,7 @@ QAForge never deploys or merges anything. It gives CI a pass or fail, and GitHub
 | Bug-prone files | Commits and fix commits per changed file in the last 90 days |
 | Tests that matter | `qaforge_map.yaml`: tests of the touched modules, of modules that depend on them, and regression tests of past bugs |
 | Proof | A finished CI run for **this exact commit**, the status of those tests, quarantined tests, open P1 defects, project readiness |
+| Code coverage | Line coverage of the changed files **measured by CI** for this commit (Cobertura or lcov). Without it the factor is estimated from the module map and labelled "estimated" |
 
 ## Score and verdict
 
@@ -20,7 +21,8 @@ Score = 100 minus points lost per factor (size, blast radius, critical areas, ri
 CI evidence, quarantine, bug history, coupling, hotspots, readiness). Scoring is deterministic: no LLM decides pass or fail.
 
 **PASS** needs all of: score at least `min_score`, impact points at most `max_impact_penalty`, and none of the hard blockers
-(no CI run for the commit, a failing selected test, a failing test elsewhere, an untested critical module, open P1 above `max_open_p1`).
+(no CI run for the commit, a failing selected test, a failing test elsewhere, an untested critical module, open P1 above `max_open_p1`,
+an open critical or high security finding reported by a scanner).
 Impact level is minimal up to the limit, moderate up to 2.5 times it, high above.
 
 Thresholds live in `backend/app/governance/policy.yaml` under `release_gate`. Editing them is a governed policy change.

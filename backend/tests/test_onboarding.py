@@ -88,7 +88,7 @@ def test_drift_detected_after_the_repo_changes(sample):
 def test_verify_reports_missing_pieces(sample):
     d = client.post("/api/onboarding/apps/draft", json={"app_key": "ver", "path": str(sample)}).json()
     checks = client.post(f"/api/onboarding/profiles/{d['id']}/verify", json={"check_url": False}).json()
-    assert any(c["check"] == "Source folder is readable" and c["ok"] for c in checks)
+    assert any(c["check"] == "The code can be read" and c["ok"] for c in checks)
 
 
 def test_readiness_has_onboarding_warning_not_blocker():

@@ -178,7 +178,7 @@ UNTRUSTED_DATA_RULE = (
 # --------------------------------------------------------------------------------- scope
 _QA_TERMS = ("test", "bug", "defect", "story", "requirement", "case", "regression", "refund", "payment",
              "coverage", "release", "automation", "flaky", "api", "ui", "qa", "quality", "acceptance",
-             "failure", "jira", "testrail", "script", "locator", "data", "scenario", "edge", "how do we")
+             "failure", "jira", "script", "locator", "data", "scenario", "edge", "how do we")
 
 
 def in_scope(question: str, extra_terms: Iterable[str] = ()) -> bool:

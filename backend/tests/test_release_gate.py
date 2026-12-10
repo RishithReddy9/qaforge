@@ -10,12 +10,14 @@ from pathlib import Path
 import pytest
 import yaml
 from fastapi.testclient import TestClient
+from sqlalchemy import delete, select
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import qaforge_gate  # noqa: E402
 
 from app.core.config import settings  # noqa: E402
-from app.db.models import TestResult, TestRun  # noqa: E402
+from app.db.models import TestExecution, TestResult, TestRun  # noqa: E402
+from app.testing import library  # noqa: E402
 from app.db.session import session_scope  # noqa: E402
 from app.main import app  # noqa: E402
 
@@ -64,6 +66,19 @@ def repo(tmp_path, monkeypatch):
         sh(r, "add", "-A"); sh(r, "commit", "-qm", f"change refunds and pricing {i}")
     sh(r, "checkout", "-q", "-b", "feature")
     return r
+
+
+@pytest.fixture(autouse=True)
+def library_cases_have_been_run():
+    """These tests are about code changes, so the team's test cases have all been run and passed."""
+    with session_scope() as s:
+        before = set(s.scalars(select(TestExecution.id)))
+    ids = [c["case_id"] for c in library.cases(settings.default_project)]
+    if ids:
+        library.record(settings.default_project, ids, "passed", "", "tester")
+    yield
+    with session_scope() as s:
+        s.execute(delete(TestExecution).where(TestExecution.id.not_in(before)))
 
 
 def commit(repo: Path, msg: str) -> str:

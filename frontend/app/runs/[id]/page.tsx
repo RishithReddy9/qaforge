@@ -3,10 +3,13 @@ import Link from "next/link";
 import { use, useState } from "react";
 import { fmtDate, get } from "../../lib/api";
 import { usePoll } from "../../lib/usePoll";
+import { AutomateButton } from "../../components/Automation";
 import GatePanel from "../../components/GatePanel";
 import RunStepper from "../../components/RunStepper";
+import { TypeFilterBar } from "../../components/TypeFilterBar";
+import { isNonFunctional, matchesType, TypeFilter } from "../../lib/testTypes";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { BadgeTone, Empty, ErrorNote, Json, PageHeader, SkeletonRows, Stat, Status } from "../../components/qf";
@@ -17,6 +20,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   const { id } = use(params);
   const { data, error, reload } = usePoll<any>(`/api/runs/${id}`, 2000, (d) => !d || LIVE.has(d.run.status));
   const [trace, setTrace] = useState<any>(null);
+  const [type, setType] = useState<TypeFilter>("all");
 
   if (!data) return <div><ErrorNote error={error} />{!error && <SkeletonRows rows={6} />}</div>;
   const r = data.run;
@@ -28,7 +32,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   return (
     <div>
       <PageHeader kicker={r.workflow.replace(/_/g, " ")} title={<>{r.subject} <span className="text-muted-foreground text-base font-normal">· {r.id}</span></>}>
-        {r.workflow === "story_to_tests" && <Link href={`/stories/${r.subject}`}><Button variant="outline">Story workspace</Button></Link>}
+        {["story_to_tests", "automate_story"].includes(r.workflow) && <Link href={`/stories/${r.subject}`}><Button variant="outline">Story workspace</Button></Link>}
         <Button variant="outline" onClick={async () => setTrace(await get(`/api/runs/${id}/trace`))}>Show trace</Button>
       </PageHeader>
       <ErrorNote error={error} />
@@ -47,15 +51,17 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
       {pending.map((a: any) => <GatePanel key={a.id} approvalId={a.id} onDone={reload} />)}
       {r.status === "running" && <div className="mb-5 text-sm text-primary animate-pulse">● Working: {r.current_step}…</div>}
 
-      {summary && (
+      {r.workflow === "story_to_tests" && r.status === "completed" && <AutomateNext storyKey={r.subject} />}
+
+      {(summary || r.result?.automation || r.result?.pull_request) && (
         <Card className="mb-5"><CardHeader><CardTitle>Outcome</CardTitle></CardHeader><CardContent>
           <div className="flex flex-wrap gap-2 text-sm">
-            {Object.entries(summary).filter(([k, v]) => !["lessons_learned", "status_counts"].includes(k) && typeof v !== "object").map(([k, v]) => (
+            {Object.entries(summary || {}).filter(([k, v]) => !["lessons_learned", "status_counts"].includes(k) && typeof v !== "object").map(([k, v]) => (
               <Badge key={k} variant="indigo">{k.replace(/_/g, " ")}: {String(v)}</Badge>
             ))}
-            {summary.status_counts && Object.entries(summary.status_counts).map(([k, v]) => <Badge key={k} variant="teal">{k}: {String(v)}</Badge>)}
+            {summary?.status_counts && Object.entries(summary.status_counts).map(([k, v]) => <Badge key={k} variant="teal">{k}: {String(v)}</Badge>)}
           </div>
-          {summary.lessons_learned?.length > 0 && (
+          {summary?.lessons_learned?.length > 0 && (
             <div className="mt-3 text-sm"><b>Learned for next time:</b><ul className="list-disc pl-5">{summary.lessons_learned.map((l: string) => <li key={l}>{l}</li>)}</ul></div>
           )}
           {r.result?.automation && (r.result.automation.result?.ok
@@ -95,12 +101,14 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 
           {data.cases.length > 0 && (
             <Card><CardHeader><CardTitle>{`Test cases (${data.cases.length})`}</CardTitle></CardHeader><CardContent>
-              <Table><TableHeader><TableRow><TableHead>Case</TableHead><TableHead>Title</TableHead><TableHead>Technique</TableHead><TableHead>Covers</TableHead><TableHead>P</TableHead><TableHead>Status</TableHead><TableHead>TestRail</TableHead></TableRow></TableHeader><TableBody>
-                {data.cases.map((c: any) => (
+              <div className="mb-3"><TypeFilterBar cases={data.cases} value={type} onChange={setType} /></div>
+              <Table><TableHeader><TableRow><TableHead>Case</TableHead><TableHead>Title</TableHead><TableHead>Technique</TableHead><TableHead>Covers</TableHead><TableHead>P</TableHead><TableHead>Status</TableHead><TableHead>Library ID</TableHead></TableRow></TableHeader><TableBody>
+                {data.cases.filter((c: any) => matchesType(c, type)).map((c: any) => (
                   <TableRow key={c.id} className="align-top">
                     <TableCell className="py-2 pr-2 font-mono text-[11px] text-muted-foreground">{c.case_key}</TableCell>
-                    <TableCell className="pr-2"><div className="text-heading">{c.title}</div><div className="text-xs text-muted-foreground mt-0.5">{c.expected}</div></TableCell>
-                    <TableCell className="pr-2"><Badge variant="indigo">{c.technique}</Badge></TableCell>
+                    <TableCell className="pr-2"><div className="text-heading">{c.title}</div><div className="text-xs text-muted-foreground mt-0.5">{c.expected}</div>
+                      {c.code_refs?.length > 0 && <div className="mt-1 break-all font-mono text-[10px] text-muted-foreground">{c.code_refs.map((r: any) => `${r.path}:${r.start_line}`).join(" · ")}</div>}</TableCell>
+                    <TableCell className="pr-2"><Badge variant={isNonFunctional(c) ? "teal" : "indigo"}>{c.technique}</Badge></TableCell>
                     <TableCell className="pr-2 text-xs">{c.covers.join(", ")}</TableCell>
                     <TableCell className="pr-2"><Badge variant={c.priority === "P1" ? "rose" : "gray"}>{c.priority}</Badge></TableCell>
                     <TableCell className="pr-2"><Status s={c.status} /></TableCell>
@@ -208,6 +216,26 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
         </CardContent></Card>
       )}
     </div>
+  );
+}
+
+/** After publishing: the one next step is to automate what is still manual. */
+function AutomateNext({ storyKey }: { storyKey: string }) {
+  const { data } = usePoll<any>("/api/tests", 8000, () => true);
+  const mine: any[] = (data?.cases || []).filter((c: any) => c.story?.key === storyKey);
+  if (!mine.length) return null;
+  const automated = mine.filter((c) => c.automation === "automated").length;
+  return (
+    <Card className="mb-5"><CardContent className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <div className="font-display text-xl font-extrabold text-heading">Published to the test library</div>
+        <p className="text-sm text-muted-foreground">{mine.length} test cases for {storyKey}: {automated} automated, {mine.length - automated} manual.</p>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <Link href="/tests" className={buttonVariants({ variant: "outline" })}>View test cases</Link>
+        <AutomateButton storyKey={storyKey} cases={mine} />
+      </div>
+    </CardContent></Card>
   );
 }
 

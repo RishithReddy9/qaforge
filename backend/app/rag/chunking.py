@@ -61,33 +61,81 @@ def api_chunks(spec: dict) -> list[ChunkIn]:
     return out
 
 
-def code_chunks(path: str, content: str, module: str = "") -> list[ChunkIn]:
+_ROUTE = re.compile(r"@\w+(?:\.\w+)*\.(?:get|post|put|patch|delete|route|websocket|api_route)\s*\(|\b(?:app|router)\.(?:get|post|put|patch|delete)\s*\(\s*['\"]/")
+_AUTH = re.compile(r"(?i)\b\w*(?:authori[sz]|authenticat|permission|require_role|require_auth|login_required|current_user|check_access|csrf|jwt|api_key)\w*")
+_VALIDATION = re.compile(r"raise\s+\w*(?:ValueError|ValidationError|HTTPException|Invalid\w*|BadRequest)|\b(?:Field|Query|Path)\s*\([^)]*\b(?:ge|le|gt|lt|min_length|max_length|pattern)\s*=|@(?:field_|model_)?validator|\.(?:fullmatch|match)\s*\(|throw new \w*(?:Validation|Range|Type)?Error")
+
+
+def code_kinds(segment: str) -> list[str]:
+    """What a piece of code does, as far as a tester cares: exposes a route, validates input, checks who is calling."""
+    return [name for name, pat in (("route", _ROUTE), ("validation", _VALIDATION), ("auth", _AUTH)) if pat.search(segment)]
+
+
+def _symbol_chunk(path: str, module: str, symbol: str, lines: list[str], start: int, end: int) -> ChunkIn:
+    seg = "\n".join(lines[start - 1:end])
+    kinds = code_kinds(seg)
+    tag = f" [{', '.join(kinds)}]" if kinds else ""
+    return ChunkIn("code", f"{path}::{symbol}", f"{path}:{start}-{end} · {symbol}{tag}", seg[:6000],
+                   {"path": path, "module": module, "symbol": symbol, "line": start, "end_line": end, "kinds": kinds})
+
+
+def _python_chunks(path: str, content: str, module: str) -> list[ChunkIn]:
+    try:
+        tree = ast.parse(content)
+    except SyntaxError:
+        return []
+    lines = content.splitlines()
     out: list[ChunkIn] = []
-    if path.endswith(".py"):
-        try:
-            tree = ast.parse(content)
-        except SyntaxError:
-            tree = None
-        if tree is not None:
-            lines = content.splitlines()
-            consts = [lines[n.lineno - 1] for n in tree.body if isinstance(n, ast.Assign)
-                      and all(isinstance(t, ast.Name) and t.id.isupper() for t in n.targets)]
-            if consts:
-                out.append(ChunkIn("code", f"{path}::constants", f"{path} constants", "\n".join(consts),
-                                   {"path": path, "module": module, "kind": "constants",
-                                    "lines": [n.lineno for n in tree.body if isinstance(n, ast.Assign)]}))
-            for node in tree.body:
-                if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)):
-                    seg = "\n".join(lines[node.lineno - 1: node.end_lineno])
-                    out.append(ChunkIn("code", f"{path}::{node.name}", f"{path} · {node.name}", seg[:6000],
-                                       {"path": path, "module": module, "symbol": node.name,
-                                        "line": node.lineno}))
-            if out:
-                return out
+    consts = [n for n in tree.body if isinstance(n, ast.Assign)
+              and all(isinstance(t, ast.Name) and t.id.isupper() for t in n.targets)]
+    if consts:
+        out.append(ChunkIn("code", f"{path}::constants", f"{path} constants", "\n".join(lines[n.lineno - 1] for n in consts),
+                           {"path": path, "module": module, "kind": "constants", "line": consts[0].lineno,
+                            "end_line": consts[-1].end_lineno, "lines": [n.lineno for n in consts]}))
+    defs = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    for node in tree.body:
+        if not isinstance(node, defs):
+            continue
+        start = min([node.lineno, *[d.lineno for d in node.decorator_list]])     # the route decorator belongs to the function
+        out.append(_symbol_chunk(path, module, node.name, lines, start, node.end_lineno))
+        if isinstance(node, ast.ClassDef):
+            for sub_node in node.body:
+                if isinstance(sub_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    s = min([sub_node.lineno, *[d.lineno for d in sub_node.decorator_list]])
+                    out.append(_symbol_chunk(path, module, f"{node.name}.{sub_node.name}", lines, s, sub_node.end_lineno))
+    return out
+
+
+_JS_START = re.compile(r"^\s*(?:export\s+(?:default\s+)?)?(?:async\s+)?(?:function\s+(\w+)|class\s+(\w+)|(?:const|let)\s+(\w+)\s*=\s*(?:async\s*)?(?:\([^)]*\)|\w+)\s*=>)"
+                       r"|^\s*(?:app|router)\.(get|post|put|patch|delete)\s*\(\s*['\"]([^'\"]+)")
+
+
+def _js_chunks(path: str, content: str, module: str) -> list[ChunkIn]:
+    lines = content.splitlines()
+    starts: list[tuple[int, str]] = []
+    for i, line in enumerate(lines, 1):
+        m = _JS_START.match(line)
+        if m and (len(line) - len(line.lstrip()) == 0 or m.group(4)):
+            starts.append((i, m.group(1) or m.group(2) or m.group(3) or f"{m.group(4).upper()} {m.group(5)}"))
+    out = []
+    for n, (start, name) in enumerate(starts):
+        end = (starts[n + 1][0] - 1) if n + 1 < len(starts) else len(lines)
+        out.append(_symbol_chunk(path, module, name, lines, start, end))
+    return out
+
+
+def code_chunks(path: str, content: str, module: str = "") -> list[ChunkIn]:
+    """One chunk per function, method, class or route, with its line range. Files with no such structure are cut
+    into 80-line blocks."""
+    out = _python_chunks(path, content, module) if path.endswith(".py") else \
+        _js_chunks(path, content, module) if path.endswith((".js", ".jsx", ".ts", ".tsx", ".mjs")) else []
+    if out:
+        return out
     lines = content.splitlines()
     for i in range(0, max(1, len(lines)), 80):
         seg = "\n".join(lines[i:i + 80])
         if seg.strip():
-            out.append(ChunkIn("code", f"{path}:{i + 1}", f"{path} (lines {i + 1}-{min(i + 80, len(lines))})", seg,
-                               {"path": path, "module": module, "line": i + 1}))
+            end = min(i + 80, len(lines))
+            out.append(ChunkIn("code", f"{path}:{i + 1}", f"{path} (lines {i + 1}-{end})", seg,
+                               {"path": path, "module": module, "line": i + 1, "end_line": end, "kinds": code_kinds(seg)}))
     return out

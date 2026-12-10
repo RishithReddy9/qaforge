@@ -19,7 +19,7 @@ from app.db.models import AppProfile
 from app.db.session import session_scope
 from app.onboarding import scanner
 
-REQUIRED = [("name", "Application name"), ("repo.local_path", "Source folder (or repository URL)"),
+REQUIRED = [("name", "Application name"), ("repo.local_path", "The code (a repository or a folder)"),
             ("run.test", "Command that runs the tests"), ("run.base_url", "Base URL of the app under test"),
             ("modules", "At least one module")]
 
@@ -27,7 +27,8 @@ REQUIRED = [("name", "Application name"), ("repo.local_path", "Source folder (or
 def allowed_roots() -> list[Path]:
     env = os.getenv("ONBOARDING_ROOTS", "")
     roots = [Path(p) for p in env.split(os.pathsep) if p] if env else [ROOT_DIR, ROOT_DIR.parent, Path.home()]
-    return [r.expanduser().resolve() for r in roots]
+    from app.workspaces.repo import root as managed_repos
+    return [r.expanduser().resolve() for r in [*roots, managed_repos()]]      # plus the copies QAForge clones itself
 
 
 def check_path(path: str) -> Path:
@@ -120,8 +121,14 @@ def draft(app_key: str, path: str, user: str, repo_url: str = "", name: str = ""
     return out
 
 
+def _downloaded(path: str) -> bool:
+    """True when the folder is the copy QAForge cloned itself, so the screen shows the repository, not the folder."""
+    from app.workspaces.repo import root
+    return bool(path) and root().resolve() in Path(path).resolve().parents
+
+
 def to_dict(r: AppProfile) -> dict:
-    return {"id": r.id, "app_key": r.app_key, "version": r.version, "status": r.status, "profile": r.profile,
+    return {"code_downloaded": _downloaded(_get(r.profile, "repo.local_path") or ""), "id": r.id, "app_key": r.app_key, "version": r.version, "status": r.status, "profile": r.profile,
             "gaps": gaps(r.profile), "created_by": r.created_by, "created_at": r.created_at.isoformat(),
             "confirmed_by": r.confirmed_by, "confirmed_at": r.confirmed_at.isoformat() if r.confirmed_at else None,
             "note": r.note, "scan_summary": {k: (r.scan or {}).get(k) for k in ("files", "languages", "facts_hash")}}
@@ -247,9 +254,10 @@ def verify(profile_id: str, check_url: bool = False) -> list[dict]:
     path = _get(p, "repo.local_path")
     try:
         check_path(path or "")
-        checks.append({"check": "Source folder is readable", "ok": True, "detail": path})
+        shown = _get(p, "repo.url") if _downloaded(path) else path
+        checks.append({"check": "The code can be read", "ok": True, "detail": shown})
     except Exception as e:  # noqa: BLE001
-        checks.append({"check": "Source folder is readable", "ok": False, "detail": str(e)})
+        checks.append({"check": "The code can be read", "ok": False, "detail": str(e)})
     for k in ("install", "start", "test"):
         v = _get(p, f"run.{k}")
         checks.append({"check": f"{k} command is set", "ok": bool(v), "detail": v or "missing"})

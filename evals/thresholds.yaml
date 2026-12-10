@@ -3,6 +3,7 @@ analyst.question_recall: 0.5
 analyst.mismatch_detected: 1.0
 designer.ac_coverage: 1.0
 designer.technique_coverage: 0.75
+designer.nonfunctional_coverage: 0.75    # usability, accessibility, reliability, security (first guess, not yet run on real models)
 designer.keyword_recall: 0.6
 designer.grounded_ratio: 0.8
 designer.duplicate_rate_max: 0.2     # lower is better

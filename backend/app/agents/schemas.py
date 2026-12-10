@@ -9,7 +9,8 @@ from pydantic import BaseModel, Field, field_validator
 # Live models don't always use the exact enum spelling ("Boundary Value Analysis", "High", 85).
 # These normalisers map common variants onto the schema's values instead of failing validation.
 _ALIASES = {
-    "technique": {"boundary": ["boundary", "bva"], "equivalence": ["equivalence", "partition", "ep"],
+    "technique": {"usability": ["usability"], "accessibility": ["accessib", "a11y"], "compatibility": ["compatib", "cross browser"],
+                  "reliability": ["reliab", "resilien", "recovery"], "boundary": ["boundary", "bva"], "equivalence": ["equivalence", "partition", "ep"],
                   "decision_table": ["decision"], "state_transition": ["state"], "past_bug": ["bug", "regression"],
                   "negative": ["negative", "error"], "security": ["security", "auth", "permission"],
                   "exploratory": ["explor"], "happy_path": ["happy", "positive", "functional"]},
@@ -18,7 +19,8 @@ _ALIASES = {
                  "test_data": ["data"]},
     "strategy": {"test_id": ["testid", "test_id", "data-test"], "role": ["role", "aria"], "text": ["text"],
                  "css": ["css", "id"], "xpath": ["xpath"]},
-    "ctype": {"input": ["input"], "rule": ["rule", "business"], "state": ["state"], "risk": ["risk", "bug"],
+    "ctype": {"usability": ["usability"], "accessibility": ["accessib", "a11y"], "compatibility": ["compatib", "cross browser"],
+              "reliability": ["reliab", "resilien", "recovery"], "input": ["input"], "rule": ["rule", "business"], "state": ["state"], "risk": ["risk", "bug"],
               "integration": ["integrat", "notif"], "security": ["secur", "auth"], "ui": ["ui", "display"]},
 }
 
@@ -137,7 +139,8 @@ class AnalysisReport(BaseModel):
 class Condition(BaseModel):
     id: str = Field(description="C1, C2, ...")
     name: str
-    type: Literal["input", "rule", "state", "risk", "integration", "security", "ui"]
+    type: Literal["input", "rule", "state", "risk", "integration", "security", "ui",
+                  "usability", "accessibility", "compatibility", "reliability"]
     source: str = Field(description="AC id, PO answer, bug id or code ref this comes from")
     risk: Literal["low", "medium", "high"]
     rationale: str = ""
@@ -156,7 +159,8 @@ class TestCaseDraft(BaseModel):
     title: str
     covers: list[str] = Field(description="AC ids and condition ids covered")
     technique: Literal["equivalence", "boundary", "decision_table", "state_transition", "past_bug",
-                       "negative", "security", "exploratory", "happy_path"]
+                       "negative", "security", "exploratory", "happy_path",
+                       "usability", "accessibility", "compatibility", "reliability"]        # these four + security = non-functional
     priority: Literal["P1", "P2", "P3"]
     preconditions: list[str]
     steps: list[str]
@@ -165,7 +169,9 @@ class TestCaseDraft(BaseModel):
     sources: list[str] = Field(description="Ids of the story/AC/answers/bugs/code used")
     confidence: float = Field(ge=0, le=1)
     assumptions: list[str] = []
+    code_refs: list[str] = Field(default=[], description="'path:start-end' of the CODE SNIPPETS this case exercises; only refs you were shown")
 
+    _cr = field_validator("code_refs", mode="before")(lambda cls, v: [] if v is None else [v] if isinstance(v, str) else v)
     _t = field_validator("technique", mode="before")(lambda cls, v: _norm(v, "technique", "happy_path"))
     _p = field_validator("priority", mode="before")(lambda cls, v: _prio(v))
     _c = field_validator("confidence", mode="before")(lambda cls, v: _unit(v))
@@ -327,6 +333,7 @@ class GroundingVerdicts(BaseModel):
 # ------------------------------------------------------------------------- memory
 class MemoryLessons(BaseModel):
     lessons: list[str]
+
 
 
 # ------------------------------------------------------------------------------ onboarding

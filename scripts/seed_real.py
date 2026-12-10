@@ -1,8 +1,8 @@
 """Load the QAForge demo scenario (story 'Partial refunds', 15 bugs, docs, 40 test cases, a CI job) into your
-REAL free/trial accounts: Atlassian Cloud (Jira + Confluence), TestRail and CI (GitHub Actions in the cloud, or a local Jenkins).
+REAL free/trial accounts: Atlassian Cloud (Jira + Confluence) and CI (GitHub Actions in the cloud, or a local Jenkins).
 
 Usage:  python scripts/dev.py seed-real            (all systems whose mode is real in .env)
-        python scripts/dev.py seed-real jira       (only one: jira | confluence | testrail | github | jenkins)
+        python scripts/dev.py seed-real jira       (only one: jira | confluence | github | jenkins)
         python scripts/dev.py push-sample          (upload changed sample-app files to your GitHub repo)
 
 Idempotent: items that already exist (same summary/title) are skipped. Seeded Jira issues carry the label
@@ -169,58 +169,6 @@ def seed_confluence() -> None:
     print(f"{OK} Confluence ready: {site}/wiki/spaces/{space}")
 
 
-# --------------------------------------------------------------------------------- TestRail
-def seed_testrail() -> None:
-    print("\n[TestRail]")
-    base, name = os.getenv("TESTRAIL_URL", ""), os.getenv("TESTRAIL_PROJECT", "ShopPay")
-    api = Api(base, os.getenv("TESTRAIL_USER", ""), os.getenv("TESTRAIL_API_KEY", ""))
-
-    def call(method, ep, body=None):
-        return api.request(method, f"/index.php?/api/v2/{ep}", json=body, headers={"Content-Type": "application/json"})
-
-    def listify(res, key):
-        return res if isinstance(res, list) else res.get(key, [])
-
-    try:
-        projects = listify(call("GET", "get_projects"), "projects")
-    except ApiError as e:
-        sys.exit(f"{ERR} {e}\n     Enable the API: Administration → Site Settings → API → Enable API (and session/key auth).")
-    proj = next((p for p in projects if p["name"].lower() == name.lower()), None)
-    if not proj:
-        proj = call("POST", "add_project", {"name": name, "suite_mode": 1,
-                                            "announcement": "ShopPay demo project for QAForge"})
-        print(f"{OK} created project {name}")
-    else:
-        print(f"{OK} project {name} exists (id {proj['id']})")
-    pid = proj["id"]
-    suites = listify(call("GET", f"get_suites/{pid}"), "suites")
-    suite_id = suites[0]["id"] if suites else None
-    q = f"&suite_id={suite_id}" if suite_id else ""
-    sections = {s["name"]: s["id"] for s in listify(call("GET", f"get_sections/{pid}{q}"), "sections")}
-    titles = {c["title"] for c in listify(call("GET", f"get_cases/{pid}{q}"), "cases")}
-    prios = {p["name"].lower(): p["id"] for p in call("GET", "get_priorities")}
-    tmpl = next((t["id"] for t in call("GET", f"get_templates/{pid}") if "text" in t["name"].lower()), None)
-    added = 0
-    for module, title, prio in S.TESTRAIL_TITLES:
-        if title in titles:
-            continue
-        if module not in sections:
-            body = {"name": module}
-            if suite_id:
-                body["suite_id"] = suite_id
-            sections[module] = call("POST", f"add_section/{pid}", body)["id"]
-        case = {"title": title, "custom_steps": f"1. Open the relevant ShopPay screen\n2. {title}",
-                "custom_expected": "Behaviour matches the title"}
-        pr = prios.get({"P1": "critical", "P2": "high", "P3": "medium"}[prio])
-        if pr:
-            case["priority_id"] = pr
-        if tmpl:
-            case["template_id"] = tmpl
-        call("POST", f"add_case/{sections[module]}", case)
-        added += 1
-    print(f"{OK} {added} test cases added ({len(titles)} already existed). Open: {base}/index.php?/projects/overview/{pid}")
-
-
 # ---------------------------------------------------------------------------------- Jenkins
 def seed_jenkins() -> None:
     print("\n[Jenkins]")
@@ -337,7 +285,7 @@ def seed_github() -> None:
 
 
 SYSTEMS = {"jira": ("ATLASSIAN_MODE", "cloud", seed_jira), "confluence": ("ATLASSIAN_MODE", "cloud", seed_confluence),
-           "testrail": ("TESTRAIL_MODE", "real", seed_testrail), "jenkins": ("CI_MODE", "jenkins", seed_jenkins),
+           "jenkins": ("CI_MODE", "jenkins", seed_jenkins),
            "github": ("CI_MODE", "github", seed_github)}
 
 if __name__ == "__main__":

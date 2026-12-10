@@ -14,6 +14,8 @@ DEFAULTS: dict[str, Any] = {
     "critical_modules": [],              # module names or globs, for example "payments.*"
     "critical_paths": [],                # file globs, for example "app/refunds.py"
     "min_source_lines_for_tests": 30,    # a source change this big must come with a test change
+    "min_changed_coverage": 80,          # target line coverage (%) of changed files, when CI measured it
+    "require_p1_tests_passed": True,     # every P1 test case in the library must have a recent pass (manual or CI)
     "allow_override": True,
     "override_four_eyes": True,          # the person who overrides must not be the one who started the run
     "override_min_reason_chars": 20,
@@ -35,7 +37,8 @@ def modules_for(path: str, module_map: dict) -> list[str]:
 
 def assess(facts: dict, policy: dict, ctx: dict) -> dict:
     """ctx: module_map, ci (dict test->status or None), quarantined (set), bug_modules (dict module->[bug ids]),
-    open_p1 (int), readiness (int)."""
+    open_p1 (int), readiness (int), coverage (measured by CI for this commit, or None),
+    tests (library summary or None)."""
     pol = {**DEFAULTS, **(policy or {})}
     mm = ctx.get("module_map") or {}
     files = facts.get("files", [])
@@ -63,9 +66,10 @@ def assess(facts: dict, policy: dict, ctx: dict) -> dict:
     factors: list[dict] = []
     blockers: list[dict] = []
 
-    def add(fid: str, name: str, pen: float, cap: float, detail: str, evidence: Optional[list] = None) -> None:
+    def add(fid: str, name: str, pen: float, cap: float, detail: str, evidence: Optional[list] = None,
+            measured: Optional[bool] = None) -> None:
         factors.append({"id": fid, "name": name, "penalty": _r(min(pen, cap)), "max": cap, "detail": detail, "evidence": (evidence or [])[:12],
-                        "impact": fid in IMPACT_FACTORS})
+                        "impact": fid in IMPACT_FACTORS, **({} if measured is None else {"measured": measured})})
 
     def block(bid: str, text: str, fix: str) -> None:
         blockers.append({"id": bid, "text": text, "fix": fix})
@@ -99,13 +103,30 @@ def assess(facts: dict, policy: dict, ctx: dict) -> dict:
         ("Changes " + ", ".join({"deps": "dependencies", "ci": "CI or pipeline files", "migration": "database migrations", "config": "configuration"}[k] for k in hit) + ".")
         if hit else "No dependency, pipeline, migration or configuration files changed.", [f["path"] for f in files if set(f.get("kind", [])) & set(hit)])
 
-    # 5 test coverage of the impact
+    # 5 test coverage of the impact: measured by CI when we have it for this commit, otherwise estimated (and labelled so)
     uncovered_direct = [m for m in direct_mods if not (mm["modules"][m].get("tests") if mm.get("modules") else None)]
     uncovered_indirect = [m for m in indirect_mods if not (mm["modules"][m].get("tests") if mm.get("modules") else None)]
     pen = 8 * len(uncovered_direct) + 3 * len(uncovered_indirect)
-    add("coverage", "Test coverage of what is impacted", pen, 20,
-        (f"No mapped tests for: {', '.join(uncovered_direct + uncovered_indirect)}." if pen else
-         f"Every impacted module has tests ({len(direct_mods)} changed, {len(indirect_mods)} affected by dependency)."), uncovered_direct + uncovered_indirect)
+    cov = ctx.get("coverage")
+    changed_src = [f["path"] for f in src if f.get("status") != "deleted" and "test" not in f.get("kind", []) and not f["path"].endswith("__init__.py")]
+    if cov and changed_src:
+        hits = {p: cov["files"][p] for p in changed_src if p in cov["files"]}
+        absent = [p for p in changed_src if p not in cov["files"]]
+        covered, total = sum(h[0] for h in hits.values()), sum(h[1] for h in hits.values())
+        pct = 100 * covered / total if total else 0.0
+        target = pol["min_changed_coverage"]
+        low = [f"{p} {100 * c / t:.0f}%" for p, (c, t) in hits.items() if t and 100 * c / t < target]
+        measured_pen = (max(0.0, target - pct) * 0.25 if total else 0) + 4 * len(absent)
+        add("coverage", "Test coverage of the changed code (measured)", measured_pen, 20,
+            f"Measured by CI (run {cov['run_id']}{', demo data' if cov.get('demo') else ''}): "
+            + (f"{pct:.0f}% of the lines in the changed files are covered (target {target}%)." if total else "none of the changed files appear in the report.")
+            + (f" Not in the report at all: {', '.join(absent[:5])}." if absent else ""), low + absent, measured=True)
+    else:
+        add("coverage", "Test coverage of what is impacted (estimated)", pen, 20,
+            "Estimated from the module map, not measured (CI published no coverage for this commit). "
+            + (f"No mapped tests for: {', '.join(uncovered_direct + uncovered_indirect)}." if pen else
+               f"Every impacted module has tests ({len(direct_mods)} changed, {len(indirect_mods)} affected by dependency)."),
+            uncovered_direct + uncovered_indirect, measured=False)
     for m in uncovered_direct:
         if _matches(m, pol["critical_modules"]):
             block("critical_untested", f"Critical module {m} is changed and has no mapped tests.", f"Add tests for {m} and map them in qaforge_map.yaml.")
@@ -155,6 +176,22 @@ def assess(facts: dict, policy: dict, ctx: dict) -> dict:
             block("other_failed", f"{len(failing_other)} other test(s) fail on this commit: {', '.join(failing_other[:5])}.", "Resolve the failing tests before release.")
         q = [t for t in selected if t in quar]
         add("quarantine", "Quarantined tests among the impacted", 2 * len(q), 8, (f"{len(q)} impacted test(s) are quarantined as flaky, so they prove less." if q else "No impacted test is quarantined."), q)
+
+    # test case results: recorded by people in QAForge, or by CI for automated cases
+    t = ctx.get("tests")
+    if t is not None and t["total"]:
+        failed, unrun = t["p1_failed"], t["p1_not_run"]
+        pen = 5 * len(failed) + 10 * t["not_run"] / t["total"]
+        add("cases", "Test case results", pen, 15,
+            f"{t['passed']} passed, {t['failed']} failed, {t['blocked']} blocked, {t['not_run']} not run in the last {t['max_age_days']} days. "
+            f"P1: {t['p1_total'] - len(failed) - len(unrun)} of {t['p1_total']} passed.", failed + unrun)
+        if pol["require_p1_tests_passed"]:
+            if failed:
+                block("p1_failed", f"{len(failed)} P1 test case(s) failed or are blocked: {', '.join(failed[:5])}.",
+                      "Fix the problem, run the cases again and record the result on the Test cases page.")
+            if unrun:
+                block("p1_not_run", f"{len(unrun)} P1 test case(s) have not been run: {', '.join(unrun[:5])}.",
+                      "Run them and record the results on the Test cases page (or link automated tests to them).")
 
     # 7 bug history of changed modules
     bugs = {m: ctx.get("bug_modules", {}).get(m, []) for m in direct_mods}

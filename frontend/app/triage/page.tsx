@@ -4,6 +4,7 @@ import { useState } from "react";
 import { currentUser, fmtDate, send } from "../lib/api";
 import { usePoll } from "../lib/usePoll";
 import { useToast } from "../lib/toast";
+import { useMay } from "../lib/auth";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -17,6 +18,7 @@ export default function Triage() {
   const { data: defects } = usePoll<any[]>("/api/defects", 4000, () => true);
   const [busy, setBusy] = useState("");
   const { toast } = useToast();
+  const mayRetest = useMay("release_approvers");
 
   const triage = async (ci_run_id: string, test?: string) => {
     setBusy(test || ci_run_id);
@@ -78,7 +80,7 @@ export default function Triage() {
                 <TableCell className="pr-3"><Badge variant={d.severity === "P1" ? "rose" : "gray"}>{d.severity}</Badge></TableCell>
                 <TableCell className="pr-3"><Status s={d.status} /></TableCell>
                 <TableCell className="pr-3"><Badge variant={d.source === "ai" ? "indigo" : "gray"}>{d.source}</Badge></TableCell>
-                <TableCell>{d.source === "ai" && d.status === "filed" && (
+                <TableCell>{mayRetest && d.source === "ai" && d.status === "filed" && (
                   <Button size="sm" variant="outline" onClick={async () => { const r = await send(`/api/defects/${d.external_id}/fixed`); toast(`Retest queued for: ${r.rerun_tests.join(", ") || "no linked tests"}`, "success"); }}>Mark fixed → retest</Button>)}</TableCell>
               </TableRow>
             ))}

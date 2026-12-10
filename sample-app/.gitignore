@@ -4,3 +4,6 @@ reports/
 .playwright-mcp/
 test-results/
 app.log
+.coverage
+.coverage.*
+app.pid

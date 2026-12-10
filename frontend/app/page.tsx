@@ -1,6 +1,7 @@
 "use client";
 import { ArrowRight, Check } from "lucide-react";
 import Link from "next/link";
+import { format } from "./components/MetricCharts";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import { cn } from "@/lib/utils";
@@ -15,6 +16,7 @@ import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/componen
 import { Skeleton } from "@/components/ui/skeleton";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Empty, ErrorNote, Meter, PageHeader, SkeletonRows, Stat, Status } from "./components/qf";
+import { CoverageCard } from "./components/CoverageCard";
 
 export default function Dashboard() {
   const router = useRouter();
@@ -37,11 +39,11 @@ export default function Dashboard() {
   const { data: redteam } = usePoll<any>("/api/safety/latest", 20000, () => true);
   const { data: evalRows } = usePoll<any[]>("/api/admin/evals", 20000, () => true);
   const evals = (() => { const m = new Map<string, any>(); evalRows?.forEach((e) => { if (!m.has(e.metric)) m.set(e.metric, e); }); return [...m.values()]; })();
-  const realConn = conns ? ["ATLASSIAN_MODE", "TESTRAIL_MODE", "CI_MODE"].some((k) => Object.values<any>(conns).some((sys) => sys[k] && sys[k].value && sys[k].value !== "mock")) : false;
+  const realConn = conns ? ["ATLASSIAN_MODE", "CI_MODE"].some((k) => Object.values<any>(conns).some((sys) => sys[k] && sys[k].value && sys[k].value !== "mock")) : false;
   const decided = (allApprovals || []).some((a) => a.status !== "pending");
   const failed = (ci || []).flatMap((r) => r.results.filter((x: any) => x.status === "failed"));
   const checklist = [
-    { done: realConn, label: "Connect your tools", hint: "Jira, TestRail, GitHub and a model. Optional: demo data works without them.", href: "/connections", cta: "Open Connections" },
+    { done: realConn, label: "Connect your tools", hint: "Jira, GitHub and a model. Optional: demo data works without them.", href: "/connections", cta: "Open Setup" },
     { done: (runs?.length ?? 0) > 0, label: "Generate your first tests", hint: "Pick a story and let the agents draft test cases.", href: "/stories", cta: "Open Stories" },
     { done: decided, label: "Make your first approval", hint: "Review what the agent proposes and approve or reject it.", href: "/review", cta: "Open Review queue" },
     { done: (gateRuns?.length ?? 0) > 0, label: "Check a release", hint: "Score a change before it goes to production.", href: "/release-gate", cta: "Open Release gate" },
@@ -105,13 +107,12 @@ export default function Dashboard() {
         </section>
 
         <div data-tour="trust" className="grid grid-cols-2 gap-3 lg:col-span-2">
-          <Link href="/governance" className="group block"><Stat label="Governance" value={ready ? (ready.ready ? "Ready" : `${ready.blockers.length} blocker${ready.blockers.length === 1 ? "" : "s"}`) : "—"}
+          <Link href="/governance" className="group col-span-2 block"><Stat label="Governance & security" value={ready ? (ready.ready ? "Ready" : `${ready.blockers.length} blocker${ready.blockers.length === 1 ? "" : "s"}`) : "—"}
             hint={ready ? `${ready.warnings.length} warning${ready.warnings.length === 1 ? "" : "s"} · ${ready.environment}` : ""} tone={ready ? (ready.ready ? "teal" : "rose") : undefined} /></Link>
           <Link href="/safety" className="group block"><Stat label="Red-team block rate" value={redteam?.ran ? `${Math.round((redteam.guard_rate || 0) * 100)}%` : "not run"}
             hint="prompt injection, PII, secrets" tone={redteam?.ran ? (redteam.guard_rate === 1 ? "teal" : "rose") : "amber"} /></Link>
           <Link href="/evals" className="group block"><Stat label="Evals" value={evals.length ? (evals.some((e) => !e.passed) ? "failing" : "passing") : "not run"}
             hint="latest scorecard" tone={evalTone} /></Link>
-          <Link href="/security" className="group block"><Stat label="Security" value={ready ? `${ready.checks.filter((c: any) => c.passed).length}/${ready.checks.length}` : "—"} hint="readiness checks passing" tone="indigo" /></Link>
         </div>
       </div>
 
@@ -140,9 +141,14 @@ export default function Dashboard() {
           <Stat label="Traceability" value={m ? `${m.traceability}%` : "—"} hint="stories with tests" />
           <Stat label="Failing tests" value={m?.failing_tests ?? "—"} hint={m?.last_run || ""} tone={m?.failing_tests ? "rose" : "teal"} />
           <Stat label="Failures triaged" value={m ? `${m.failures_triaged}/${m.failures_total}` : "—"} hint={`${m?.quarantined_tests ?? 0} quarantined`} />
-          <Stat label="AI cost" value={m ? `$${m.total_cost_usd}` : "—"} hint={m ? `${(m.total_tokens / 1000).toFixed(1)}k tokens` : ""} />
+          <Link href="/metrics" className="group block"><Stat label="AI cost" value={m ? format(m.total_cost_usd, "usd") : "—"} hint={m ? `${(m.total_tokens / 1000).toFixed(1)}k tokens · see metrics` : ""} /></Link>
+          <Link href="/tests" className="group block"><Stat label="Test cases passed" value={m?.tests ? `${m.tests.passed}/${m.tests.total}` : "—"}
+            hint={m?.tests ? `${m.tests.failed + m.tests.blocked} failed or blocked · ${m.tests.not_run} not run` : ""}
+            tone={!m?.tests ? "navy" : m.tests.failed + m.tests.blocked ? "rose" : m.tests.not_run ? "amber" : "teal"} /></Link>
         </div>
       </div>
+
+      <CoverageCard />
 
       <div className="grid gap-5 lg:grid-cols-3">
         <Card className="lg:col-span-2"><CardHeader><CardTitle>Recent workflow runs</CardTitle><CardAction>{<Link className="text-xs font-semibold text-primary" href="/admin#runs">Traces →</Link>}</CardAction></CardHeader><CardContent>

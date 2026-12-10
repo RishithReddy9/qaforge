@@ -12,6 +12,7 @@ import { ToastProvider } from "../lib/toast";
 import CommandPalette from "./CommandPalette";
 import PageReveal from "./PageReveal";
 import Sidebar from "./Sidebar";
+import WorkspaceSwitcher from "./WorkspaceSwitcher";
 import { TourProvider, useTour } from "./Tour";
 
 const PUBLIC = ["/login", "/setup"];
@@ -26,10 +27,10 @@ function UserMenu() {
   return (
     <div data-tour="user-menu">
       <DropdownMenu>
-        <DropdownMenuTrigger className="flex items-center gap-2 rounded-full border bg-card py-1 pr-3 pl-1 transition-colors hover:bg-muted" aria-label="Account menu">
+        <DropdownMenuTrigger className="flex shrink-0 items-center gap-2 rounded-full border bg-card py-1 pr-1 pl-1 transition-colors hover:bg-muted sm:pr-3" aria-label="Account menu">
           <span className="grid size-7 place-items-center rounded-full bg-primary text-xs font-extrabold text-primary-foreground">{(me.display_name || me.username).slice(0, 1).toUpperCase()}</span>
           <span className="hidden max-w-[140px] truncate text-sm font-semibold sm:block">{me.display_name || me.username}</span>
-          <span className={cn("rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase", tone)}>{me.role}</span>
+          <span className={cn("hidden rounded-full px-1.5 py-0.5 font-mono text-[10px] font-bold uppercase sm:inline", tone)}>{me.role}</span>
         </DropdownMenuTrigger>
         <DropdownMenuContent align="end" sideOffset={8} className="w-60">
           <div className="px-2 py-2">
@@ -68,13 +69,14 @@ function Frame({ children }: { children: ReactNode }) {
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[100] focus:rounded focus:bg-card focus:p-2">Skip to content</a>
       <Sidebar open={drawer} onClose={() => setDrawer(false)} />
       <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-14 items-center gap-3 border-b bg-background/80 px-4 backdrop-blur sm:px-6 lg:px-8">
+        <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur sm:px-6 lg:px-8">
           <Button variant="outline" size="icon" className="bg-card lg:hidden" aria-label="Open menu" onClick={() => setDrawer(true)}><Menu /></Button>
-          <Button variant="outline" onClick={() => setPalette(true)} className="h-9 max-w-md flex-1 justify-start gap-2 bg-card px-3 font-normal text-muted-foreground hover:border-ember/60">
+          <Button variant="outline" onClick={() => setPalette(true)} className="h-9 max-w-md min-w-0 flex-1 justify-start gap-2 overflow-hidden bg-card px-3 font-normal text-muted-foreground hover:border-ember/60">
             <Search aria-hidden /><span className="flex-1 truncate text-left">Search or jump to…</span>
             <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] sm:block">Ctrl K</kbd>
           </Button>
-          <div className="flex-1" />
+          <div className="hidden flex-1 sm:block" />
+          <WorkspaceSwitcher />
           <UserMenu />
         </header>
         <main id="main" className="mx-auto w-full max-w-[1400px] min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-9 lg:px-8">

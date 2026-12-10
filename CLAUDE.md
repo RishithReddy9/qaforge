@@ -1,13 +1,14 @@
 # QAForge — notes for Claude Code
 
 QAForge is an agentic QA platform: Jira stories → clarifying questions → test cases (critic loop) → human review →
-TestRail + automation + pull request → CI failure triage → release gate. **A person approves every step that writes to
+the test library (QAForge's own) + automation + pull request → test results → CI failure triage → release gate. **A person approves every step that writes to
 an outside system.** It is a personal hackathon project (sample/demo data only, no company data) deployed on Azure.
 
 **Priorities, in this order:** Safety · Security · Evals · Governance · Reporting. Features that do not serve these or the
 core flow above are not wanted. When in doubt, cut, don't add.
 
-Design: `docs/QAForge_Solution_Design.pdf` · Architecture: `docs/ARCHITECTURE.md` · Roadmap for you: `docs/ROADMAP.md`.
+Design: `docs/QAForge_Solution_Design.pdf` · Architecture: `docs/ARCHITECTURE.md` · Roadmap for you: `docs/ROADMAP.md` ·
+Workspaces, sync, coverage: `docs/WORKSPACES.md`.
 
 ## Stack
 Python 3.12+ / FastAPI / SQLAlchemy (SQLite) / LangGraph (SQLite checkpointer) / MCP Python SDK v2
@@ -20,13 +21,14 @@ numpy + FTS5 for RAG / Next.js 16 + React 19 + Tailwind 4 frontend. Deployed on 
 - `python scripts/dev.py test` — backend tests (offline; use a **test-only** fake model)
 - `python scripts/dev.py evals` / `check` — eval scorecard / quality gate (**needs real model keys**)
 - `python scripts/dev.py reset` — wipe and re-seed data · `python scripts/dev.py models` — smoke-test configured models
+- `python scripts/dev.py ingest` — developer shortcut only; the app syncs by itself (`SYNC_INTERVAL_MINUTES`)
 - Frontend: `cd frontend && npm run build` must pass (it type-checks).
 
 ## There is NO mock LLM mode — do not add one
 The application always calls real models. The old `QAFORGE_LLM_MODE`, `llm/mock.py` and `settings.is_mock_llm` are gone.
 Tests install a fake provider from `backend/tests/support/fake_llm.py` (`fake_llm.install()` in `conftest.py`); it lives
 in `tests/` only. Agents pass the structured data behind a prompt as `inputs=` to `gateway.complete()`; real providers ignore it,
-the fake uses it. Never add a code path in `app/` that returns canned model output. The built-in Jira/TestRail/CI
+the fake uses it. Never add a code path in `app/` that returns canned model output. The built-in Jira/CI
 *simulators* (`mcp-servers/*_mock.py`, `ATLASSIAN_MODE=mock` etc.) are demo data for tools, not a model mode; keep them.
 
 ## Rules
@@ -42,14 +44,33 @@ the fake uses it. Never add a code path in `app/` that returns canned model outp
    A tester sees "Send approval request to lead" instead of the decision buttons (`can_decide()` in `governance/roles.py`).
 9. Database: **only add new tables** (`create_all` does not alter existing ones). Never rename/alter columns.
 10. Secrets: never commit `.env`, never print keys, never ask for keys in chat. Name the `.env` key to set instead.
-11. TLS: never recommend disabling verification globally. The only scoped escape hatch is `OTEL_EXPORTER_OTLP_INSECURE_SKIP_VERIFY` (trace export).
+11. TLS: never recommend disabling verification. Behind an inspecting proxy the trace exporter uses the OS certificate store.
 12. Auth/MFA/roles: `docs/AUTH_AND_ROLES.md`. Sessions are httpOnly cookies + `X-QAForge-CSRF: 1`. `QAFORGE_AUTH=off` means roles are not enforced.
 13. Python on the office laptop uses the OLD `scripts/dev.py`: never make the app depend on changes to it. Docs use `pip`/`python`.
 
+## Workspaces
+14. A workspace key is a Jira project key and is what every `project` column holds. Never trust a project sent by the browser:
+    in a request use `workspaces.context.current()`, and call `context.check(obj.project)` before returning or changing any
+    object found by id. New endpoints that touch project data need a membership test in `tests/test_workspaces.py`.
+15. MCP servers must not read project/repo settings from env at import. Use `ws_value()` in `mcp-servers/_common.py`; the
+    gateway sends the mapping with every call. Only the default workspace may fall back to `.env`.
+16. Background work for a workspace runs inside `context.use(key)` or a `RunContext(project=key)`.
+18. Coverage is measured by CI, never computed here. Label anything estimated.
+20. QAForge is the system of record for test cases and results (`app/testing/library.py`). TestRail was removed on purpose:
+    do not add it back. A case enters the library only through an approved review gate.
+19. QAForge clones each workspace's repository itself (`app/workspaces/repo.py`, `data/repos/`). Never write to or reset a
+    folder a person chose (`source_path`).
+
 ## Product surface (sidebar)
-Work: Dashboard, Stories, Review queue, Triage board, Ask-QA · Trust: Release gate, Safety, Security, Evals, Governance, Reports ·
-Operate: App onboarding, Connections, Operations, Users. Removed on purpose: Test drive, AI app testing, Notifications, mock mode.
+Work: Dashboard, Stories, Test cases (grouped by story), Review queue, Triage board, Ask-QA · Trust: Release gate, Metrics, Safety, Evals,
+Governance & security, Reports · Operate: Setup (connect, workspace, members, describe the app), Operations (incl. Observability, Sync),
+Developer tools (download every report), Users. Header: workspace switcher.
+Removed on purpose: Test drive, AI app testing, Notifications, mock mode, manual re-ingest, code scanning / security findings / AI code
+review, a separate Security page, Langfuse and generic OTLP export (traces go to Azure Application Insights only).
+Automation is never part of test generation: a person starts it for a story after its cases are published (`workflows/automation.py`).
 AI-specific checks run automatically for stories about AI features (`agents/ai_checks.py`).
+Metrics page = `app/reporting/metrics.py` (one shape per area, one view). Cost = token counts × list prices in `models.yaml`
+(`app/llm/pricing.py`); a new model needs a price there. A model without one is shown as unpriced, never as free.
 
 ---
 
@@ -83,8 +104,8 @@ Avoid generic AI aesthetics. Make creative, distinctive choices.
 
 ## Notes for applying this to the current frontend
 - The UI is "not fluid" yet: pages are cards and tables with little hierarchy. Redesign around the five trust areas, keep the flows.
-- `frontend/app/components/ui.tsx` has hand-rolled Card/Badge/Btn/Table/Stat and a few inline `style=` props (ScoreRing, progress bars).
-  Replace them with shadcn primitives and Tailwind classes, page by page; keep the same props where easy so pages keep working.
+- shadcn primitives live in `frontend/components/ui/`; app-specific blocks (Stat, Meter, Verdict, PageHeader) in
+  `frontend/app/components/qf.tsx`.
 - Colours are CSS variables used as Tailwind tokens (`bg-navy`, `text-teal`, `border-line` …) with `.dark` overrides in `globals.css`.
   Re-theme through the variables, keep dark mode working, and keep the QR code on a white background (MFA screen).
 - Keep: custom guided tour (`data-tour` attributes), Ctrl+K command palette, toasts, responsive tables (`data-label` stacking),

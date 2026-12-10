@@ -10,7 +10,7 @@ import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { API, fmtDate, send } from "../../lib/api";
-import { useAuth } from "../../lib/auth";
+import { useAuth, useMay } from "../../lib/auth";
 import { useToast } from "../../lib/toast";
 import { useLoad } from "../../lib/useLoad";
 import { Empty, ErrorNote } from "../qf";
@@ -18,6 +18,7 @@ import { Empty, ErrorNote } from "../qf";
 const link = "text-xs font-semibold text-primary underline underline-offset-2";
 
 export function PackLinks({ query, label }: { query: string; label: string }) {
+  if (!useMay("release_approvers")) return <span className="text-xs text-muted-foreground">lead or admin only</span>;
   return (
     <span className="inline-flex gap-3">
       <a className={link} href={`${API}/api/reports/evidence.html?${query}`} aria-label={`${label} as HTML`}>HTML</a>

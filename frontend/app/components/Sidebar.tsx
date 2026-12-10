@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { get } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { NAV_GROUPS } from "../lib/nav";
+import { NAV_GROUPS, navVisible } from "../lib/nav";
 
 export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const path = usePathname();
@@ -51,7 +51,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
         </div>
         <nav className="flex-1 space-y-4 overflow-y-auto px-3 pb-3">
           {NAV_GROUPS.map((g) => {
-            const items = g.items.filter((n) => !n.adminOnly || me?.permissions?.manage_users);
+            const items = g.items.filter((n) => navVisible(n, me));
             if (!items.length) return null;
             const hide = closed[g.id] && !items.some((n) => (n.href === "/" ? path === "/" : path.startsWith(n.href)));
             const trust = g.id === "trust";

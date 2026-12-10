@@ -5,6 +5,7 @@
     1. kill switch for the agent,  2. per-agent tool allowlist (agent spec `mcp_tools`),
     3. approval for write tools (`approval_required`), 4. audit + trace of every call.
 * Tool output is returned as data; agents wrap it as <untrusted_data> before giving it to a model.
+* Every call carries the active workspace's mapping (`ws_context`), so one server process serves all workspaces.
 """
 from __future__ import annotations
 
@@ -45,14 +46,14 @@ class ToolError(Exception):
 # System actors that are not LLM agents (ingestion jobs, the REST API)
 SYSTEM_ALLOWLISTS = {
     "ingestion": ["jira.list_all", "jira.get_issue", "jira.search", "confluence.search", "confluence.get_page",
-                  "testrail.search_cases", "openapi.get_spec", "code.list_files", "code.read_file", "ci.list_runs",
-                  "ci.get_run"],
-    "api": ["jira.get_issue", "jira.search", "ci.list_runs", "ci.get_run", "ci.get_test_evidence",
-            "testrail.search_cases", "slack.list_messages", "code.recent_commits", "code.get_diff",
+                  "openapi.get_spec", "code.list_files", "code.read_file", "ci.list_runs",
+                  "ci.get_run", "ci.get_coverage"],
+    "api": ["jira.get_issue", "jira.search", "ci.list_runs", "ci.get_run", "ci.get_test_evidence", "ci.get_coverage",
+            "slack.list_messages", "code.recent_commits", "code.get_diff",
             "testdb.describe", "testdb.query"],
-    "connect_check": ["jira.search", "confluence.search", "testrail.search_cases", "ci.list_runs",
+    "connect_check": ["jira.search", "confluence.search", "ci.list_runs",
                       "browser.browser_navigate", "browser.browser_snapshot", "browser.browser_close"],
-    "evals": ["jira.get_issue", "jira.search", "testrail.search_cases", "ci.list_runs", "ci.get_test_evidence", "ci.get_test_history",
+    "evals": ["jira.get_issue", "jira.search", "ci.list_runs", "ci.get_test_evidence", "ci.get_test_history",
               "code.search", "code.read_file", "code.get_diff"],
 }
 
@@ -112,6 +113,7 @@ class _ServerWorker:
         self.ready = asyncio.Event()
         self.error: Optional[BaseException] = None
         self.tools: list[str] = []
+        self.ws_tools: set[str] = set()      # tools that accept the workspace mapping
         self.task = asyncio.create_task(self._run())
 
     async def _connect(self, stack: AsyncExitStack):
@@ -151,7 +153,10 @@ class _ServerWorker:
         try:
             async with AsyncExitStack() as stack:
                 session = await self._connect(stack)
-                self.tools = [t.name for t in (await session.list_tools()).tools]
+                listed = (await session.list_tools()).tools
+                self.tools = [t.name for t in listed]
+                self.ws_tools = {t.name for t in listed
+                                 if "ws_context" in ((getattr(t, "input_schema", None) or getattr(t, "inputSchema", None) or {}).get("properties") or {})}
                 self.ready.set()
                 while True:
                     item = await self.queue.get()
@@ -168,10 +173,12 @@ class _ServerWorker:
             self.ready.set()
             log.error("MCP server %s failed: %s", self.name, e)
 
-    async def call(self, tool: str, args: dict, timeout: float) -> Any:
+    async def call(self, tool: str, args: dict, timeout: float, mapping: Optional[dict] = None) -> Any:
         await asyncio.wait_for(self.ready.wait(), timeout=timeout)
         if self.error:
             raise ToolError(f"MCP server '{self.name}' is unavailable: {self.error}")
+        if mapping is not None and tool in self.ws_tools:
+            args = {**args, "ws_context": mapping}
         fut = asyncio.get_running_loop().create_future()
         await self.queue.put((tool, args, fut))
         return await asyncio.wait_for(fut, timeout=timeout)
@@ -212,8 +219,9 @@ class MCPGateway:
         return spec.mcp_tools if spec else []
 
     def check_policy(self, actor: str, logical: str, approval_id: Optional[str]) -> None:
-        from app.db.models import AgentSetting, Approval
+        from app.db.models import AgentSetting, Approval, WorkflowRun
         from app.db.session import session_scope
+        from app.workspaces.context import active_key
 
         with session_scope() as s:
             st = s.get(AgentSetting, actor)
@@ -230,8 +238,11 @@ class MCPGateway:
                 raise ApprovalRequired(f"'{logical}' is a write action and needs a human approval")
             with session_scope() as s:
                 a = s.get(Approval, approval_id)
-                ok = a is not None and a.status in ("approved", "answered") and (
+                ok = a is not None and a.status == "approved" and (
                     logical in (a.payload or {}).get("tools", []))
+                run = s.get(WorkflowRun, a.run_id) if a is not None else None
+                if run is not None and run.project != active_key():
+                    ok = False          # an approval given in one workspace authorises nothing in another
             if not ok:
                 guardrail_event("action", "write_approval", "blocked", {"tool": logical, "approval": approval_id})
                 raise ApprovalRequired(f"Approval {approval_id} does not authorise '{logical}'")
@@ -239,21 +250,29 @@ class MCPGateway:
     # ---------------------------------------------------------------------------- calls
     def call(self, actor: str, logical: str, args: Optional[dict] = None, approval_id: Optional[str] = None,
              timeout: float = 60) -> Any:
-        args = args or {}
+        from app.workspaces.context import mapping as workspace_mapping
+
+        args = dict(args or {})
+        args.pop("ws_context", None)                      # only the gateway decides which workspace a call is for
         self.check_policy(actor, logical, approval_id)
         server, real = resolve(logical)
-        with span(logical, "tool", agent=actor, server=server, write=is_write(logical)) as sp:
-            fut = self._submit(self._acall(server, real, args, timeout))
+        ws_map = workspace_mapping()
+        run_id = args.get("run_id")
+        if logical.startswith("ci.") and isinstance(run_id, str) and run_id.startswith(f"{ws_map['key']}/"):
+            args["run_id"] = run_id.split("/", 1)[1]      # stored with a workspace prefix when two repos share a run id
+        with span(logical, "tool", agent=actor, server=server, write=is_write(logical), workspace=ws_map["key"]) as sp:
+            fut = self._submit(self._acall(server, real, args, timeout, ws_map))
             res = fut.result(timeout=timeout + 15)
             data = _parse_result(res)
             sp["ok"] = not (isinstance(data, dict) and "error" in data)
         if is_write(logical) or (isinstance(data, dict) and data.get("error")):
-            audit(actor, "tool_call", logical, {"args": _short(args), "result": _short(data), "approval": approval_id})
+            audit(actor, "tool_call", logical, {"args": _short(args), "result": _short(data), "approval": approval_id,
+                                                "workspace": ws_map["key"]})
         return data
 
-    async def _acall(self, server: str, tool: str, args: dict, timeout: float) -> Any:
+    async def _acall(self, server: str, tool: str, args: dict, timeout: float, mapping: dict) -> Any:
         w = await self._worker(server)
-        return await w.call(tool, args, timeout)
+        return await w.call(tool, args, timeout, mapping)
 
     def list_tools(self) -> dict[str, list[str]]:
         async def _all():

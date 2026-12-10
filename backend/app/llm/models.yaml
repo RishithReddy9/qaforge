@@ -37,18 +37,22 @@ embeddings:
 speech_to_text:
   primary: genailab/azure/genailab-maas-whisper
 
-# Per-model capabilities and prices. Unknown prices are 0: fill them in from your rate cards
-# (USD per 1M tokens) so the cost dashboard is accurate.
+# Per-model capabilities and prices (USD per 1M tokens). Prices are public list prices checked on 2026-12-10;
+# change them to your own rate card if you are billed differently. 0 = unknown (the Metrics page says so).
+#   Groq: one price tracker reports a rise in December 2026; check groq.com/pricing.
+#   Gemini 3.6 Flash: 0.75 / 3.75 is promotional until 2026-12-31, then 1.50 / 7.50.
+# Azure deployments take the price of the model named in the deployment, or set AZURE_PRICE_IN_PER_M and
+# AZURE_PRICE_OUT_PER_M in .env.
 models:
-  genailab/genailab-maas-gpt-5.4:        {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 0, price_out: 0}
-  genailab/genailab-maas-gpt-5.4-mini:   {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 0, price_out: 0}
-  genailab/genailab-maas-gpt-5.4-nano:   {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 0, price_out: 0}
+  genailab/genailab-maas-gpt-5.4:        {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 2.5, price_out: 15.0}
+  genailab/genailab-maas-gpt-5.4-mini:   {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 0.75, price_out: 4.5}
+  genailab/genailab-maas-gpt-5.4-nano:   {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 0.2, price_out: 1.25}
   genailab/genailab-maas-gpt-5.3-codex:  {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 0, price_out: 0}
-  genailab/genailab-maas-sonnet-4.6:     {json_mode: false, tools: true, context: 200000, temperature: true, price_in: 0, price_out: 0}
-  groq/openai/gpt-oss-120b:              {json_mode: true, tools: true, context: 131000, temperature: true, price_in: 0, price_out: 0}
-  groq/openai/gpt-oss-20b:               {json_mode: true, tools: true, context: 131000, temperature: true, price_in: 0, price_out: 0}
-  gemini/gemini-3.6-flash:               {json_mode: true, tools: true, context: 1000000, temperature: true, price_in: 0, price_out: 0}
-  gemini/gemini-3.5-flash-lite:          {json_mode: true, tools: true, context: 1000000, temperature: true, price_in: 0, price_out: 0}
+  genailab/genailab-maas-sonnet-4.6:     {json_mode: false, tools: true, context: 200000, temperature: true, price_in: 3.0, price_out: 15.0}
+  groq/openai/gpt-oss-120b:              {json_mode: true, tools: true, context: 131000, temperature: true, price_in: 0.15, price_out: 0.6}
+  groq/openai/gpt-oss-20b:               {json_mode: true, tools: true, context: 131000, temperature: true, price_in: 0.075, price_out: 0.3}
+  gemini/gemini-3.6-flash:               {json_mode: true, tools: true, context: 1000000, temperature: true, price_in: 0.75, price_out: 3.75}
+  gemini/gemini-3.5-flash-lite:          {json_mode: true, tools: true, context: 1000000, temperature: true, price_in: 0.3, price_out: 2.5}
 
 # Available in GenAI Lab but not wired to a tier. Move any of these into a tier above to use it.
 available_unassigned:

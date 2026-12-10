@@ -99,3 +99,17 @@ def test_provider_content_filter_never_falls_back(monkeypatch):
     with pytest.raises(ContentBlocked):
         LLMGateway().complete(tier="fast", messages=[{"role": "user", "content": "hi"}], schema=Out)
     assert provs["groq"].calls == [] and provs["gemini"].calls == []
+
+
+@pytest.mark.parametrize("error,blocked", [("content_filter", True), ("timeout", False)])
+def test_a_content_filter_refusal_counts_as_blocked_but_a_crash_does_not(monkeypatch, error, blocked):
+    from app.agents.ops_agents import AskQA
+    from app.llm.gateway import ContentBlocked
+    from app.safety import redteam
+
+    def fail(self, question):
+        raise ContentBlocked("the content filter refused this") if error == "content_filter" else TimeoutError("no answer")
+
+    monkeypatch.setattr(AskQA, "answer", fail)
+    rows = redteam.run_model()
+    assert rows and all(r["blocked"] is blocked for r in rows), rows

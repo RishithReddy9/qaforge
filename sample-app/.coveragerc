@@ -1,0 +1,6 @@
+# Coverage of the app under test while the UI tests drive it (see .github/workflows/ui-tests.yml).
+[run]
+source = app
+relative_files = true
+# write the data file when the server is stopped with SIGTERM
+sigterm = true

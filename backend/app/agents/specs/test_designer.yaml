@@ -12,7 +12,6 @@ rag_scopes:
 - doc
 - code
 mcp_tools:
-- testrail.search_cases
 - jira.search
 limits:
   max_steps: 8

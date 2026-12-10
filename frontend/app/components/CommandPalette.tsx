@@ -4,7 +4,7 @@ import { useEffect, useMemo, useState } from "react";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { get } from "../lib/api";
 import { useAuth } from "../lib/auth";
-import { ALL_NAV } from "../lib/nav";
+import { ALL_NAV, navVisible } from "../lib/nav";
 import { useTheme } from "../lib/theme";
 import { useTour } from "./Tour";
 
@@ -27,7 +27,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
 
   const items = useMemo<Item[]>(() => {
     const go = (href: string) => () => { router.push(href); onClose(); };
-    const nav = ALL_NAV.filter((n) => !n.adminOnly || me?.permissions?.manage_users)
+    const nav = ALL_NAV.filter((n) => navVisible(n, me))
       .map((n) => ({ id: n.href, label: n.label, hint: n.hint, group: "Go to", run: go(n.href) }));
     const acts: Item[] = [
       { id: "tour", label: "Take the tour", hint: "A short walkthrough of QAForge", group: "Actions", run: () => { onClose(); start("main"); } },

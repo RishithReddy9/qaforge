@@ -1,1 +1,1 @@
-"""Connections: saved settings for Jira/Confluence, TestRail and GitHub Actions, discovery of projects/spaces/repos."""
+"""Connections: saved settings for Jira/Confluence and GitHub Actions, discovery of projects/spaces/repos."""

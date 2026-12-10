@@ -20,6 +20,11 @@ from app.governance.policy import policy
 RANK = {"tester": 1, "lead": 2, "admin": 3}
 
 
+def person(name: str) -> str:
+    """The human behind a machine label ('service:asha' -> 'asha'), so a token cannot be used to get round four-eyes."""
+    return (name or "").removeprefix("service:").removeprefix("ci:")
+
+
 def role_of(user: str) -> str:
     r = policy().get("roles", {})
     assigned = (r.get("assignments") or {}).get(user)
@@ -63,7 +68,7 @@ def authorize_gate(user: str, gate: str, run_started_by: str = "") -> tuple[bool
     allowed = (r.get("gate_permissions") or {}).get(gate)
     if allowed is not None and not _allowed(role, allowed):
         return False, f"role '{role}' may not decide '{gate}' gates (allowed: {', '.join(allowed)})"
-    if gate in (r.get("four_eyes_gates") or []) and run_started_by and user == run_started_by:
+    if gate in (r.get("four_eyes_gates") or []) and run_started_by and person(user) == person(run_started_by):
         return False, f"'{gate}' needs a second person: {user} started this run and cannot approve it"
     return True, ""
 
@@ -82,6 +87,13 @@ def authorize_gate_or_403(user: str, gate: str, run_started_by: str, target: str
     audit(user, "authorization_denied" if enforced() else "authorization_would_deny", target, {"gate": gate, "reason": why})
     if enforced():
         raise HTTPException(403, why)
+
+
+def has_permission(request: Request, permission: str) -> bool:
+    """For deciding what to show. True when roles are not enforced. Use require_role() to refuse a request."""
+    if not enforced():
+        return True
+    return _allowed(role_of(resolve_user(request)), policy().get("roles", {}).get(permission, []))
 
 
 def require_role(request: Request, permission: str) -> str:

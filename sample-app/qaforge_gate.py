@@ -233,6 +233,9 @@ def hotspots(repo: str, head: str, changed: list[str]) -> list[dict]:
 
 
 def collect(repo: str, base: str, head: str) -> dict:
+    for ref in (base, head):                 # a ref that starts with '-' would be read by git as an option
+        if ref.startswith("-"):
+            raise RuntimeError(f"invalid git ref: {ref}")
     head_sha = git(repo, "rev-parse", head).strip()
     files, mb = changed_files(repo, base, head)
     all_files = tree_files(repo, head)

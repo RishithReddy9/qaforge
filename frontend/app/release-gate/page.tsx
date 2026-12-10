@@ -9,6 +9,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Empty, ErrorNote, Meter, PageHeader, ScoreRing, SkeletonRows, Stat, Verdict } from "../components/qf";
 import { useToast } from "../lib/toast";
 import { useTour } from "../components/Tour";
+import { useMay } from "../lib/auth";
 
 const tone = (v: string) => (v === "PASS" ? "teal" : v === "OVERRIDDEN" ? "amber" : "rose");
 const vTone = (v: string) => (v === "PASS" ? "ok" : v === "OVERRIDDEN" ? "warn" : "bad") as "ok" | "warn" | "bad";
@@ -22,6 +23,7 @@ export default function ReleaseGate() {
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
   const { start } = useTour();
+  const may = useMay("release_approvers");
 
   const load = () => Promise.all([get("/api/gate/policy"), get("/api/gate/runs")]).then(([p, r]) => { setPol(p); setRuns(r); }).catch((e) => setErr(String(e.message || e)));
   useEffect(() => { load(); }, []);
@@ -35,7 +37,7 @@ export default function ReleaseGate() {
     <div className="space-y-5">
       <PageHeader eyebrow="Trust · Release gate" title="Release gate" kicker="A change goes to production only when the score and the impact meet the threshold">
         <Button variant="outline" onClick={() => start("gate")}>How this works</Button>
-        <span data-tour="gate-form"><Button onClick={evalSample} disabled={busy}>{busy ? "Evaluating…" : "Evaluate the sample app's latest commit"}</Button></span>
+        <span data-tour="gate-form"><Button onClick={evalSample} disabled={busy || !may} title={may ? undefined : "Only a lead or admin can run this"}>{busy ? "Evaluating…" : "Evaluate the latest commit"}</Button></span>
       </PageHeader>
       <ErrorNote error={err} />
 
@@ -52,7 +54,7 @@ export default function ReleaseGate() {
       )}
 
       <Card><CardHeader><CardTitle>Recent runs</CardTitle></CardHeader><CardContent>
-        {!pol && !err ? <SkeletonRows /> : runs.length === 0 ? <Empty>No runs yet. Add the release-gate job to your pipeline, or evaluate the sample app above.</Empty> : (
+        {!pol && !err ? <SkeletonRows /> : runs.length === 0 ? <Empty>No runs yet. Add the release-gate job to your pipeline, or evaluate the latest commit above.</Empty> : (
           <Table><TableHeader><TableRow><TableHead>When</TableHead><TableHead>Commit</TableHead><TableHead>PR</TableHead><TableHead>Score</TableHead><TableHead>Impact</TableHead><TableHead>Verdict</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
             {runs.map((r) => (
               <TableRow key={r.id}>
@@ -92,9 +94,9 @@ export default function ReleaseGate() {
                 const t = f.penalty === 0 ? "ok" : f.penalty / f.max > 0.5 ? "bad" : "warn";
                 return (
                   <div key={f.id} title={f.detail}>
-                    <div className="mb-1.5 flex justify-between text-sm"><span className="font-semibold text-heading">{f.name}</span><span className="font-mono text-xs text-muted-foreground">{f.penalty === 0 ? "no points lost" : `−${f.penalty} of ${f.max}`}</span></div>
+                    <div className="mb-1.5 flex justify-between text-sm"><span className="font-semibold text-heading">{f.name}{f.measured !== undefined && <Badge className="ml-2" variant={f.measured ? "teal" : "amber"}>{f.measured ? "measured" : "estimated"}</Badge>}</span><span className="font-mono text-xs text-muted-foreground">{f.penalty === 0 ? "no points lost" : `−${f.penalty} of ${f.max}`}</span></div>
                     <Meter value={pct} tone={t} label={f.name} />
-                    {f.penalty > 0 && <div className="mt-1 text-xs text-muted-foreground">{f.detail}</div>}
+                    {(f.penalty > 0 || f.measured !== undefined) && <div className="mt-1 text-xs text-muted-foreground">{f.detail}</div>}
                   </div>);
               })}
             </div>

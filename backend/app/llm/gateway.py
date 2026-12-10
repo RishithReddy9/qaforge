@@ -32,6 +32,7 @@ from app.core.observability import current_run, guardrail_event, span
 from app.safety import agent_limits
 from app.guardrails.input_guards import redactor
 from app.guardrails.output_guards import SchemaError, validate_schema
+from app.llm import pricing
 from app.llm.providers import get_provider, is_content_filter, is_external, is_retriable, is_unavailable
 
 log = logging.getLogger("qaforge.llm")
@@ -93,8 +94,7 @@ def model_caps(ref: str) -> dict:
     default_reasoning = provider in ("genailab", "azure") and (
         "gpt-5" in model or "codex" in model or re.match(r"o\d", model.lower().split("/")[-1]) is not None)
     return {"json_mode": caps.get("json_mode", True), "tools": caps.get("tools", True),
-            "context": caps.get("context", 128000), "temperature": caps.get("temperature", not default_reasoning),
-            "price_in": caps.get("price_in", 0) or 0, "price_out": caps.get("price_out", 0) or 0}
+            "context": caps.get("context", 128000), "temperature": caps.get("temperature", not default_reasoning)}
 
 
 _VAR = re.compile(r"\$\{([^}]*)\}")
@@ -267,7 +267,7 @@ class LLMGateway:
                 tin, tout = tin + tin2, tout + tout2
                 data = validate_schema(text, schema)  # raises SchemaError → caller moves to next fallback
         latency = int((time.perf_counter() - t0) * 1000)
-        cost = (tin * caps["price_in"] + tout * caps["price_out"]) / 1_000_000
+        cost = pricing.cost_of(ref, tin, tout)
         if settings.llm_cache_enabled:
             self._cache_put(key, ref, text, tin, tout)
         return LLMResult(text, data, provider_name, model, tin, tout, latency, cost)

@@ -5,9 +5,9 @@ Work in this order. Each item is a separate commit/PR. Keep human approvals on, 
 
 ## State of the project (verified before hand-off)
 - Backend tests: pass (offline, test-only fake model). Frontend: builds; pages render (Dashboard, Security, Safety, Evals, Governance, Reports, Operations).
-- **Not verified:** anything against real models, real Jira/TestRail/GitHub, the Azure VM deployment after these changes, dark mode on the new pages, mobile layout of the new pages.
+- **Not verified:** anything against real models, real Jira/GitHub, the Azure VM deployment after these changes, dark mode on the new pages, mobile layout of the new pages.
 - Removed: mock LLM mode, Test drive, AI app testing (page, API, tables' models, demo ShopBot, runner), Notifications tab.
-- Kept on purpose: built-in Jira/TestRail/CI simulators (demo data), onboarding, AI-feature standard checks in the Test Designer.
+- Kept on purpose: built-in Jira/CI simulators (demo data), onboarding, AI-feature standard checks in the Test Designer.
 
 ## 1. UI redesign (see "Frontend aesthetics" in CLAUDE.md)
 1. `cd frontend && npx shadcn@latest init` (Tailwind 4, Next 16), then add Button, Card, Dialog, Form, Tabs, Table, Badge, Tooltip, Sheet, Command, Sonner as needed.
@@ -54,7 +54,12 @@ _Done: both Safety items (red-team attacks in `evals/golden/redteam.json`; Safet
 - Governance: change approvals with eval evidence attached, readiness profile per environment, release sign-off record.
 - Reporting: PDF/HTML "release evidence pack" (readiness, evals, red-team, approvals, audit export) per release; scheduled weekly summary.
 
-## 6. Known gaps
-- Real Jira/TestRail/GitHub flows are only tested against fake servers.
+## 6. Workspaces, sync, code security, coverage
+_Done: see [WORKSPACES.md](WORKSPACES.md). Not done / not verified: gitleaks and the Docker build with it; the sample
+workflow's coverage step on a real GitHub run; real Jira/GitHub with several workspaces; deleted issues or pages are
+not removed from the index; thresholds for the security evals are uncalibrated._
+
+## 7. Known gaps
+- Real Jira/GitHub flows are only tested against fake servers.
+- TestRail was removed: test cases and results live in QAForge. There is no import of existing TestRail cases.
 - Release gate semantic impact review by an LLM is not implemented (deterministic only).
-- Reviewers can still tick "generate automation" on the review gate as a tester; the code gates themselves are protected.

@@ -58,9 +58,19 @@ def enrol(c):
     return secret, r.json()["recovery_codes"]
 
 
+def join_default_workspace(*usernames):
+    """Testers and leads only see workspaces they belong to; admins see all."""
+    from app.db.models import WorkspaceMember
+    with session_scope() as s:
+        for u in usernames:
+            if not s.get(WorkspaceMember, ("PAY", u)):
+                s.add(WorkspaceMember(workspace_key="PAY", username=u))
+
+
 def add_user(admin_client, username, role="tester", password=PW):
     r = post(admin_client, "/api/auth/users", username=username, role=role, password=password)
     assert r.status_code == 200, r.text
+    join_default_workspace(username)
     with session_scope() as s:                                  # skip the forced first-login password change (tested separately)
         s.scalar(select(User).where(User.username == username)).must_change_password = False
     return r.json()
@@ -248,6 +258,8 @@ def test_new_users_must_change_the_temporary_password_and_roles_follow_governanc
     blocked = c.get("/api/insights")
     assert blocked.status_code == 403 and blocked.json()["code"] == "must_change_password"
     assert post(c, "/api/auth/password", current=temp, new=PW).status_code == 200
+    assert c.get("/api/insights").status_code == 403                            # signed in, but not in any workspace yet
+    join_default_workspace("lena")
     assert c.get("/api/insights").status_code == 200
     me = c.get("/api/auth/me").json()
     assert me["role"] == "lead" and me["permissions"]["gates"]["heal"] and not me["permissions"]["manage_users"]
@@ -315,6 +327,8 @@ def test_sso_proxy_identity_when_trusted(monkeypatch):
     c = TestClient(app)
     assert c.get("/api/auth/me", headers={"X-Forwarded-User": "priya"}).status_code == 401
     monkeypatch.setattr(settings, "gov_trust_proxy_user", True)
+    assert c.get("/api/insights", headers={"X-Forwarded-User": "priya"}).status_code == 403     # known, but in no workspace
+    join_default_workspace("priya")
     assert c.get("/api/insights", headers={"X-Forwarded-User": "priya"}).status_code == 200
     assert c.get("/api/auth/me", headers={"X-Forwarded-User": "priya"}).json()["username"] == "priya"
 
@@ -337,6 +351,7 @@ def test_readiness_reports_sign_in_and_mfa():
 # ------------------------------------------------------------------ ask a lead to approve a code gate
 def _client_for(username, role, monkeypatch):
     service.create_user(username, PW, username.title(), "", role, created_by="test", must_change=False)
+    join_default_workspace(username)
     c = TestClient(app)
     r = post(c, "/api/auth/login", username=username, password=PW)
     assert r.status_code == 200 and r.json()["stage"] == "active", r.text
@@ -387,109 +402,50 @@ def test_lead_who_started_the_run_may_ask_another_lead(monkeypatch):
     assert lead.post(f"/api/approvals/{apr}/request-approval", json={"note": "second pair of eyes"}, headers=H).status_code == 200
 
 
-def test_otlp_session_uses_os_trust_store_with_verification_on():
+def test_trace_export_uses_os_trust_store_with_verification_on():
     from app.core import observability
     sess = observability._os_trust_session()
     assert sess is not None and sess.verify is True
-    assert type(sess.get_adapter("https://cloud.langfuse.com")).__name__ == "_Adapter"
+    assert type(sess.get_adapter("https://westeurope.in.applicationinsights.azure.com")).__name__ == "_Adapter"
 
 
-def test_otlp_skip_verify_really_ignores_a_bad_certificate(tmp_path, monkeypatch):
-    """The exporter sends verify=True on each request; the skip option must still win (opt-in, trace exporter only)."""
-    import ssl
-    import subprocess
-    import threading
-    import http.server
-    key, crt = tmp_path / "k.pem", tmp_path / "c.pem"
-    subprocess.run(["openssl", "req", "-x509", "-newkey", "rsa:2048", "-nodes", "-keyout", str(key), "-out", str(crt),
-                    "-days", "1", "-subj", "/CN=localhost"], check=True, capture_output=True)
-    srv = http.server.HTTPServer(("127.0.0.1", 0), http.server.SimpleHTTPRequestHandler)
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(str(crt), str(key))
-    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    import requests
+def test_application_insights_check_says_what_happened(monkeypatch):
+    from opentelemetry.sdk.trace.export import SpanExportResult
+
     from app.core import observability
-    monkeypatch.setenv("NO_PROXY", "127.0.0.1")
-    url = f"https://127.0.0.1:{srv.server_address[1]}/"
-    with pytest.raises(requests.exceptions.SSLError):
-        requests.get(url, verify=True, timeout=5)
-    # same flow the exporter uses: build via the module's code path
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_INSECURE_SKIP_VERIFY", "true")
-    monkeypatch.setattr(observability.settings, "otel_endpoint", "https://127.0.0.1:1/v1/traces", raising=False)
-    captured = {}
-    import opentelemetry.exporter.otlp.proto.http.trace_exporter as te
-    class Spy:
-        def __init__(self, endpoint=None, session=None, **k): captured["session"] = session
-        def export(self, spans): return None
-        def shutdown(self): return None
-        def force_flush(self, timeout_millis=0): return True
-    monkeypatch.setattr(te, "OTLPSpanExporter", Spy)
-    monkeypatch.setattr(observability, "_otel_tracer", None)
-    observability._get_otel()
-    try:
-        assert captured["session"].get(url, verify=True, timeout=5).status_code in (200, 404)
-    finally:
-        srv.shutdown()
+    monkeypatch.delenv("APPLICATIONINSIGHTS_CONNECTION_STRING", raising=False)
+    out = observability.test_appinsights()
+    assert out["ok"] is False and "APPLICATIONINSIGHTS_CONNECTION_STRING" in out["detail"]
+
+    monkeypatch.setenv("APPLICATIONINSIGHTS_CONNECTION_STRING", "InstrumentationKey=never-show-this")
+    sent = []
+
+    class Exporter:
+        def __init__(self, result):
+            self.result = result
+
+        def export(self, spans):
+            sent.extend(spans)
+            return self.result
+
+    monkeypatch.setattr(observability, "_appinsights_exporter", lambda **kw: Exporter(SpanExportResult.SUCCESS))
+    assert observability.test_appinsights()["ok"] is True and sent[-1].name == "qaforge:connection-test"
+    monkeypatch.setattr(observability, "_appinsights_exporter", lambda **kw: Exporter(SpanExportResult.FAILURE))
+    assert observability.test_appinsights()["ok"] is False
+
+    def broken(**kw):
+        raise ValueError("bad InstrumentationKey=never-show-this")
+    monkeypatch.setattr(observability, "_appinsights_exporter", broken)
+    out = observability.test_appinsights()
+    assert out["ok"] is False and "never-show-this" not in out["detail"]
 
 
-def test_otlp_skip_verify_survives_exporter_resetting_verify(tmp_path):
-    """The OpenTelemetry exporter sets session.verify=True at start-up; the skip option must still work."""
-    import datetime
-    import ssl
-    import threading
-    from http.server import BaseHTTPRequestHandler, HTTPServer
-    from cryptography import x509
-    from cryptography.hazmat.primitives import hashes, serialization
-    from cryptography.hazmat.primitives.asymmetric import rsa
-    from cryptography.x509.oid import NameOID
+def test_the_real_azure_exporter_accepts_our_settings(monkeypatch):
+    """Builds the real exporter (no network) so a library change that rejects our arguments is caught."""
     from app.core import observability
-
-    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
-    name = x509.Name([x509.NameAttribute(NameOID.COMMON_NAME, "localhost")])
-    now = datetime.datetime.now(datetime.timezone.utc)
-    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-            .serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(days=1))
-            .not_valid_after(now + datetime.timedelta(days=1))
-            .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
-            .sign(key, hashes.SHA256()))
-    (tmp_path / "c.pem").write_bytes(cert.public_bytes(serialization.Encoding.PEM))
-    (tmp_path / "k.pem").write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.TraditionalOpenSSL,
-                                                       serialization.NoEncryption()))
-
-    class H(BaseHTTPRequestHandler):
-        def do_GET(self):
-            self.send_response(200); self.end_headers(); self.wfile.write(b"ok")
-        def log_message(self, *a): pass
-
-    srv = HTTPServer(("127.0.0.1", 0), H)
-    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER); ctx.load_cert_chain(tmp_path / "c.pem", tmp_path / "k.pem")
-    srv.socket = ctx.wrap_socket(srv.socket, server_side=True)
-    threading.Thread(target=srv.serve_forever, daemon=True).start()
-    url = f"https://localhost:{srv.server_address[1]}/"
-    try:
-        import requests
-        with pytest.raises(requests.exceptions.SSLError):
-            requests.get(url, timeout=5)                                    # control: a self-signed cert is refused
-        sess = observability._no_verify_session()
-        sess.verify = True                                                  # what the exporter does at start-up
-        assert sess.get(url, timeout=5).status_code == 200
-    finally:
-        srv.shutdown()
-
-
-def test_langfuse_keys_become_basic_auth_header(monkeypatch):
-    import base64
-    from app.core import observability
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS", raising=False)
-    monkeypatch.setattr(settings, "langfuse_public_key", "pk-lf-abc")
-    monkeypatch.setattr(settings, "langfuse_secret_key", "sk-lf-xyz")
-    h = observability._otlp_headers()
-    assert base64.b64decode(h["Authorization"].split()[1]).decode() == "pk-lf-abc:sk-lf-xyz"
-    monkeypatch.setenv("OTEL_EXPORTER_OTLP_HEADERS", "Authorization=Basic custom")
-    assert observability._otlp_headers() == {}                      # the standard setting wins
-    monkeypatch.delenv("OTEL_EXPORTER_OTLP_HEADERS")
-    monkeypatch.setattr(settings, "langfuse_secret_key", "")
-    assert observability._otlp_headers() == {}
+    monkeypatch.setenv("APPLICATIONINSIGHTS_CONNECTION_STRING",
+                       "InstrumentationKey=00000000-0000-0000-0000-000000000000;IngestionEndpoint=https://example.invalid/")
+    assert observability._appinsights_exporter(disable_offline_storage=True) is not None
 
 
 # ------------------------------------------------------------------------- Security page: sessions and sign-in events

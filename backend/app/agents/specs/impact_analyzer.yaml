@@ -12,7 +12,6 @@ rag_scopes:
 mcp_tools:
 - code.get_diff
 - code.recent_commits
-- testrail.search_cases
 - slack.post_message
 limits:
   max_steps: 4

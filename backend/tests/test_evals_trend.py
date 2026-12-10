@@ -81,7 +81,7 @@ def test_invented_terms_really_appear_nowhere_in_the_sources():
     """If a source mentions a term, the deterministic invented-term check would punish a correct case."""
     gr = json.loads((EVALS / "golden" / "grounding_pay412.json").read_text(encoding="utf-8"))
     root = EVALS.parent
-    blob = " ".join((root / "seed" / n).read_text(encoding="utf-8", errors="ignore").lower() for n in ("atlassian.json", "testrail.json", "design.json"))
+    blob = " ".join((root / "seed" / n).read_text(encoding="utf-8", errors="ignore").lower() for n in ("atlassian.json", "test_library.json", "design.json"))
     blob += " ".join(p.read_text(encoding="utf-8", errors="ignore").lower() for p in (root / "sample-app" / "app").rglob("*") if p.is_file() and p.suffix in {".py", ".html", ".md"})
     import re
     for t in gr["invented_terms"]:

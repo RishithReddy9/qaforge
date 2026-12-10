@@ -77,7 +77,7 @@ class TestCase(Base):
     requirement_id: Mapped[Optional[str]] = mapped_column(String(40), index=True, nullable=True)
     run_id: Mapped[Optional[str]] = mapped_column(String(40), index=True, nullable=True)
     case_key: Mapped[str] = mapped_column(String(60), index=True)       # e.g. TC-PAY412-07
-    external_id: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)  # TestRail id once published
+    external_id: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)  # library id (C1234) once published
     module: Mapped[str] = mapped_column(String(80), default="")
     title: Mapped[str] = mapped_column(String(300))
     preconditions: Mapped[list] = mapped_column(JSON, default=list)
@@ -556,3 +556,99 @@ class AuthSession(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     last_seen: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
     expires_at: Mapped[datetime] = mapped_column(DateTime)
+
+
+# ------------------------------------------------------------------------------------------------ workspaces
+class Workspace(Base):
+    """One team's slice of QAForge: a Jira project and everything that belongs with it, saved together.
+    `key` IS the Jira project key, and is what the `project` column of every other table holds."""
+    __tablename__ = "workspaces"
+    key: Mapped[str] = mapped_column(String(20), primary_key=True)
+    name: Mapped[str] = mapped_column(String(200))
+    confluence_space: Mapped[str] = mapped_column(String(60), default="")
+    testrail_project: Mapped[str] = mapped_column(String(200), default="")     # unused (TestRail was removed); columns are never dropped
+    github_repo: Mapped[str] = mapped_column(String(200), default="")
+    github_workflow: Mapped[str] = mapped_column(String(120), default="")
+    github_branch: Mapped[str] = mapped_column(String(120), default="")
+    source_path: Mapped[str] = mapped_column(String(500), default="")
+    created_by: Mapped[str] = mapped_column(String(80), default="system")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, onupdate=utcnow)
+
+
+class WorkspaceMember(Base):
+    __tablename__ = "workspace_members"
+    workspace_key: Mapped[str] = mapped_column(String(20), primary_key=True)
+    username: Mapped[str] = mapped_column(String(80), primary_key=True)
+    added_by: Mapped[str] = mapped_column(String(80), default="")
+    added_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class SyncRun(Base):
+    """One automatic or manual sync of a workspace. The newest successful `started_at` is the incremental cursor."""
+    __tablename__ = "sync_runs"
+    id: Mapped[str] = _id("sync_")
+    workspace_key: Mapped[str] = mapped_column(String(20), index=True)
+    trigger: Mapped[str] = mapped_column(String(20), default="schedule")      # startup | schedule | manual
+    requested_by: Mapped[str] = mapped_column(String(80), default="system")
+    status: Mapped[str] = mapped_column(String(20), default="running")        # running | ok | failed
+    full: Mapped[bool] = mapped_column(Boolean, default=False)
+    attempts: Mapped[int] = mapped_column(Integer, default=0)
+    counts: Mapped[dict] = mapped_column(JSON, default=dict)
+    errors: Mapped[list] = mapped_column(JSON, default=list)
+    started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+    ended_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class CaseCodeRef(Base):
+    """The code a generated test case was designed against (checked against what the designer was actually shown)."""
+    __tablename__ = "case_code_refs"
+    id: Mapped[str] = _id("ref_")
+    workspace_key: Mapped[str] = mapped_column(String(20), index=True)
+    run_id: Mapped[str] = mapped_column(String(40), index=True)
+    case_key: Mapped[str] = mapped_column(String(60), index=True)
+    path: Mapped[str] = mapped_column(String(400))
+    start_line: Mapped[int] = mapped_column(Integer, default=0)
+    end_line: Mapped[int] = mapped_column(Integer, default=0)
+    symbol: Mapped[str] = mapped_column(String(200), default="")
+
+
+# ------------------------------------------------------------------------------------------------ code coverage
+class CoverageReport(Base):
+    """Line coverage MEASURED by CI (Cobertura or lcov). One row per run (scope=run), per module and per file."""
+    __tablename__ = "coverage_reports"
+    id: Mapped[str] = _id("cov_")
+    workspace_key: Mapped[str] = mapped_column(String(20), index=True)
+    ci_run_id: Mapped[str] = mapped_column(String(60), index=True)
+    commit: Mapped[str] = mapped_column(String(60), default="")
+    format: Mapped[str] = mapped_column(String(12), default="cobertura")
+    scope: Mapped[str] = mapped_column(String(10), index=True)                 # run | module | file
+    name: Mapped[str] = mapped_column(String(400), default="")
+    lines_covered: Mapped[int] = mapped_column(Integer, default=0)
+    lines_total: Mapped[int] = mapped_column(Integer, default=0)
+    demo: Mapped[bool] = mapped_column(Boolean, default=False)                 # from the built-in CI simulator
+    run_started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+# ---------------------------------------------------------------------------------- test case library and results
+class TestExecution(Base):
+    """A person's result for a test case. Append-only: the newest row is the current result, older ones are history."""
+    __test__ = False
+    __tablename__ = "test_executions"
+    id: Mapped[str] = _id("exec_")
+    project: Mapped[str] = mapped_column(String(20), index=True)
+    case_id: Mapped[str] = mapped_column(String(40), index=True)              # test_cases.id
+    status: Mapped[str] = mapped_column(String(10))                           # passed | failed | blocked
+    notes: Mapped[str] = mapped_column(Text, default="")
+    executed_by: Mapped[str] = mapped_column(String(80))
+    executed_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class CaseAutomation(Base):
+    """An automated test that proves a case, found from @pytest.mark.case("<id>") in the repository's tests."""
+    __tablename__ = "case_automation"
+    project: Mapped[str] = mapped_column(String(20), primary_key=True)
+    case_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    test_name: Mapped[str] = mapped_column(String(200), primary_key=True)
+    path: Mapped[str] = mapped_column(String(400), default="")

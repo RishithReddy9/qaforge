@@ -15,15 +15,13 @@ from app.core.observability import audit
 SYSTEMS: dict[str, dict[str, str]] = {
     "jira": {"ATLASSIAN_MODE": "mode", "ATLASSIAN_SITE_URL": "text", "ATLASSIAN_EMAIL": "text", "ATLASSIAN_API_TOKEN": "secret",
              "JIRA_PROJECT_KEY": "text", "CONFLUENCE_SPACE_KEY": "text"},
-    "testrail": {"TESTRAIL_MODE": "mode", "TESTRAIL_URL": "text", "TESTRAIL_USER": "text", "TESTRAIL_API_KEY": "secret",
-                 "TESTRAIL_PROJECT": "text"},
     "github": {"CI_MODE": "mode", "GITHUB_REPO": "text", "GITHUB_ACTIONS_TOKEN": "secret", "GITHUB_WORKFLOW": "text",
                "GITHUB_BRANCH": "text"},
     "general": {"QAFORGE_DEFAULT_PROJECT": "text"},
 }
-MODES = {"ATLASSIAN_MODE": {"mock", "cloud"}, "TESTRAIL_MODE": {"mock", "real"}, "CI_MODE": {"mock", "github", "jenkins"}}
+MODES = {"ATLASSIAN_MODE": {"mock", "cloud"}, "CI_MODE": {"mock", "github", "jenkins"}}
 ALL_KEYS = {k: kind for system in SYSTEMS.values() for k, kind in system.items()}
-DEFAULTS = {"ATLASSIAN_MODE": "mock", "TESTRAIL_MODE": "mock", "CI_MODE": "mock", "JIRA_PROJECT_KEY": "PAY",
+DEFAULTS = {"ATLASSIAN_MODE": "mock", "CI_MODE": "mock", "JIRA_PROJECT_KEY": "PAY",
             "CONFLUENCE_SPACE_KEY": "QA", "GITHUB_WORKFLOW": "ui-tests.yml", "GITHUB_BRANCH": "main", "QAFORGE_DEFAULT_PROJECT": "PAY"}
 
 
@@ -79,7 +77,7 @@ def _clean(key: str, value: Any) -> Optional[str]:
         return ""
     if kind == "mode" and v not in MODES[key]:
         raise ValueError(f"{key} must be one of: {', '.join(sorted(MODES[key]))}")
-    if key in ("ATLASSIAN_SITE_URL", "TESTRAIL_URL") and v:
+    if key == "ATLASSIAN_SITE_URL" and v:
         if not v.startswith(("https://", "http://")):
             raise ValueError(f"{key} must start with https://")
         v = v.rstrip("/")
@@ -131,7 +129,6 @@ def apply_live() -> None:
     for k, v in _saved().items():
         os.environ[k] = v
     settings.atlassian_mode = effective("ATLASSIAN_MODE")
-    settings.testrail_mode = effective("TESTRAIL_MODE")
     settings.ci_mode = effective("CI_MODE")
     settings.default_project = effective("QAFORGE_DEFAULT_PROJECT") or settings.default_project
     from app.mcp_client.gateway import mcp_gateway

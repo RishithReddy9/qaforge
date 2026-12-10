@@ -1,11 +1,10 @@
 "use client";
-import { Checkbox } from "@/components/ui/checkbox";
-import { Label } from "@/components/ui/label";
 import Link from "next/link";
 import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { currentUser, fmtDate, send } from "../../lib/api";
 import Assumptions from "./Assumptions";
+import { AutomateButton, AutomationBadge } from "../../components/Automation";
 import { useToast } from "../../lib/toast";
 import { usePoll } from "../../lib/usePoll";
 import { Badge } from "@/components/ui/badge";
@@ -19,29 +18,43 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
   const router = useRouter();
   const { data, error, reload } = usePoll<any>(`/api/stories/${key}`, 4000, () => true);
   const { data: cov } = usePoll<any>(`/api/coverage/${key}`, 5000, () => true);
-  const [automate, setAutomate] = useState(false);
+  const { data: library } = usePoll<any>("/api/tests", 8000, () => true);
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
 
   const start = async () => {
     setBusy(true);
     try {
-      const r = await send(`/api/stories/${key}/generate`, { automate, user: currentUser() });
+      const r = await send(`/api/stories/${key}/generate`, { user: currentUser() });
       router.push(`/runs/${r.run_id}`);
     } catch (e: any) { toast(e.message, "error"); setBusy(false); }
   };
 
   const issue = data?.issue;
   const req = data?.requirement;
+  const mine: any[] = (library?.cases || []).filter((c: any) => c.story?.key === key);
   return (
     <div>
       <PageHeader title={<>{key} · {issue?.summary || ""}</>} kicker="Story workspace">
-        <Label className="mr-2 text-sm font-normal text-muted-foreground">
-          <Checkbox checked={automate} onCheckedChange={(v) => setAutomate(v === true)} /> also generate automation
-        </Label>
-        <Button onClick={start} disabled={busy}>{busy ? "Starting…" : "Generate test cases"}</Button>
+        <Button variant={mine.length ? "outline" : "default"} onClick={start} disabled={busy}>{busy ? "Starting…" : "Generate test cases"}</Button>
+        <AutomateButton storyKey={key} cases={mine} />
       </PageHeader>
       <ErrorNote error={error} />
+      {mine.length > 0 && (
+        <Card className="mb-5"><CardHeader><CardTitle>{`Published test cases (${mine.length})`}</CardTitle></CardHeader><CardContent>
+          <Table><TableHeader><TableRow><TableHead>Case</TableHead><TableHead>Title</TableHead><TableHead>Execution</TableHead><TableHead>Result</TableHead></TableRow></TableHeader><TableBody>
+            {mine.map((c: any) => (
+              <TableRow key={c.case_id}>
+                <TableCell data-label="Case" className="font-mono text-xs">{c.id}</TableCell>
+                <TableCell data-label="Title" className="whitespace-normal text-sm">{c.title}</TableCell>
+                <TableCell data-label="Execution"><AutomationBadge value={c.automation} /></TableCell>
+                <TableCell data-label="Result"><Status s={c.result} /></TableCell>
+              </TableRow>
+            ))}
+          </TableBody></Table>
+          <Link href="/tests" className="mt-3 inline-block text-sm font-semibold text-primary hover:underline">Record results on the Test cases page</Link>
+        </CardContent></Card>
+      )}
       <div className="grid lg:grid-cols-3 gap-5">
         <Card className="lg:col-span-2"><CardHeader><CardTitle>Story (from Jira via MCP)</CardTitle></CardHeader><CardContent>
           {!issue ? <Empty>Loading…</Empty> : (

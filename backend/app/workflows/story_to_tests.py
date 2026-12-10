@@ -1,26 +1,25 @@
 """Workflow 1 (PDF 8.1): story → analysed requirement → test conditions → test cases + test data (parallel) →
-critic reflection loop → tester review → publish to TestRail → learn → optional automation.
+critic reflection loop → tester review → publish to the test library → learn.
 
-Human gates: (1) clarify the story, (2) review the cases, (3) review generated automation."""
+Human gates: (1) clarify the story, (2) review the cases. Automation is a separate workflow (automation.py) that a
+person starts once the cases are published."""
 from __future__ import annotations
 
-from typing import Any, TypedDict
+from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from app.agents import clarification
 from app.agents.design_agents import Critic, RequirementsAnalyst, TestDataAgent, TestDesigner, similarity
-from app.agents.ops_agents import AutomationEngineer
 from app.agents.schemas import RunPlan
-from app.core.observability import audit
-from app.db.models import Feedback, Requirement, Script, TestCase, TestCondition, TestDataSet
+from app.db.models import CaseCodeRef, Feedback, Requirement, TestCase, TestCondition, TestDataSet
 from app.db.session import session_scope
 from app.llm.gateway import gateway
 from app.mcp_client.gateway import mcp_gateway
 from app.memory.service import add_episode, learn_from_feedback
 from app.rag.graph import link
-from app.workflows.publish import publish_pr
+from app.testing import library
 from app.workflows.engine import bump, gate, register, save_result, set_step
 
 MAX_CRITIC_LOOPS = 2
@@ -30,7 +29,6 @@ class StoryState(TypedDict, total=False):
     run_id: str
     project: str
     story_key: str
-    automate: bool
     gate_counts: dict
     plan: dict
     ctx: dict
@@ -46,9 +44,6 @@ class StoryState(TypedDict, total=False):
     review: dict
     review_approval: str
     published: list
-    scripts: dict
-    automation: dict
-    pull_request: dict
     summary: dict
     outcome: str
 
@@ -69,9 +64,8 @@ def gather(state: StoryState) -> dict:
     set_step(state["run_id"], "gather_context")
     analyst = RequirementsAnalyst(state["project"])
     ctx = analyst.gather_context(state["story_key"])
-    designer = TestDesigner(state["project"])
     module = ctx["story"].get("module", "")
-    existing = designer.tool("testrail.search_cases", {"module": module, "limit": 200}).get("cases", [])
+    existing = library.search(state["project"], module)
     return {"ctx": ctx, "existing": existing}
 
 
@@ -230,6 +224,15 @@ def save_drafts(state: StoryState) -> dict:
                            priority=c["priority"], technique=c["technique"], covers=c["covers"], data_ref=c.get("data_ref"),
                            sources=c["sources"], confidence=c["confidence"], assumptions=c.get("assumptions", []),
                            review_note="Flagged by critic" if c["id"] in flagged else ""))
+        s.execute(delete(CaseCodeRef).where(CaseCodeRef.run_id == state["run_id"]))
+        symbols = {f"{m.get('path')}:{m.get('line')}": m.get("symbol", "") for h in state["ctx"].get("code", [])
+                   for m in [h.get("meta") or {}]}
+        for c in state["cases"]:
+            for ref in c.get("code_refs", []):               # already checked against what the designer was shown
+                path, _, span_ = ref.rpartition(":")
+                start, _, end = span_.partition("-")
+                s.add(CaseCodeRef(workspace_key=state["project"], run_id=state["run_id"], case_key=c["id"], path=path,
+                                  start_line=int(start), end_line=int(end or start), symbol=symbols.get(f"{path}:{start}", "")))
         for d in state.get("datasets") or []:
             if not s.scalar(select(TestDataSet.id).where(TestDataSet.run_id == state["run_id"], TestDataSet.ref == d["ref"])):
                 s.add(TestDataSet(run_id=state["run_id"], ref=d["ref"], description=d["description"], records=d["records"]))
@@ -241,9 +244,9 @@ def review_gate(state: StoryState) -> dict:
     decision, apr_id = gate(state, "review", f"Review {len(state['cases'])} test cases for {state['story_key']}",
                             {"story_key": state["story_key"], "case_keys": [c["id"] for c in state["cases"]],
                              "critique": crit, "conditions": state["conditions"]},
-                            tools=["testrail.add_cases", "jira.add_comment"])
+                            tools=["jira.add_comment"])
     return {"review": decision, "review_approval": apr_id, "more_requests": decision.get("more", []),
-            "automate": bool(decision.get("automate", state.get("automate"))), "gate_counts": bump(state, "review")}
+            "gate_counts": bump(state, "review")}
 
 
 def after_review(state: StoryState) -> str:
@@ -254,9 +257,11 @@ def after_review(state: StoryState) -> str:
 
 def apply_review(state: StoryState) -> dict:
     set_step(state["run_id"], "apply_review")
-    decisions = {d["case_key"]: d for d in (state.get("review") or {}).get("decisions", [])}
-    default = (state.get("review") or {}).get("default", "approve")
-    user = (state.get("review") or {}).get("decided_by", "tester")
+    review = state.get("review") or {}
+    rejected = review.get("status") == "rejected"      # the whole review was rejected: nothing gets published
+    decisions = {} if rejected else {d["case_key"]: d for d in review.get("decisions", [])}
+    default = "reject" if rejected else review.get("default", "approve")
+    user = review.get("decided_by", "tester")
     approved = []
     with session_scope() as s:
         for tc in s.scalars(select(TestCase).where(TestCase.run_id == state["run_id"])):
@@ -292,22 +297,15 @@ def publish(state: StoryState) -> dict:
     approved = state.get("published") or []
     created = []
     if approved:
-        res = mcp_gateway.call("orchestrator", "testrail.add_cases",
-                               {"cases": [{**c, "key": c["case_key"]} for c in approved], "refs": state["story_key"]},
-                               approval_id=state["review_approval"])
-        created = res.get("created", [])
-        with session_scope() as s:
-            by_key = {c["key"]: c["id"] for c in created}
-            for tc in s.scalars(select(TestCase).where(TestCase.run_id == state["run_id"])):
-                if tc.case_key in by_key:
-                    tc.external_id, tc.status = by_key[tc.case_key], "published"
+        # refused unless this run's review was approved by a person
+        created = library.publish(state["project"], state["run_id"], [c["case_key"] for c in approved], state["review_approval"])
         for c in approved:
             link(state["project"], "requirement", state["story_key"], "tested_by", "test_case", c["case_key"])
             if c.get("module"):
                 link(state["project"], "test_case", c["case_key"], "in_module", "module", c["module"])
         covered = sorted({x for c in approved for x in c.get("covers", []) if x.startswith("AC-")})
         mcp_gateway.call("orchestrator", "jira.add_comment", {"key": state["story_key"], "body":
-                         f"QAForge: {len(created)} reviewed test cases published to TestRail "
+                         f"QAForge: {len(created)} reviewed test cases added to the test library "
                          f"({', '.join(x['id'] for x in created[:20])}). Acceptance criteria covered: {', '.join(covered)}."})
     return {"published": approved}
 
@@ -336,73 +334,13 @@ def learn(state: StoryState) -> dict:
     return {"summary": summary}
 
 
-def after_learn(state: StoryState) -> str:
-    return "automate" if state.get("automate") and state.get("published") else END
-
-
-def automate(state: StoryState) -> dict:
-    set_step(state["run_id"], "automation")
-    eng = AutomationEngineer(state["project"])
-    cases = [{"id": c["case_key"], **c} for c in state["published"]]
-    bundle, validations = eng.generate(state["story_key"], cases)
-    files = [f.model_dump() for f in bundle.files]
-    with session_scope() as s:
-        for f, v in zip(files, validations):
-            s.add(Script(run_id=state["run_id"], test_case_keys=bundle.covers_cases, path=f["path"], content=f["content"],
-                         status="validated" if v["ok"] else "draft", validation=v))
-    return {"scripts": {"files": files, "validations": validations, "covers": bundle.covers_cases}}
-
-
-def automation_gate(state: StoryState) -> dict:
-    sc = state["scripts"]
-    decision, apr_id = gate(state, "automation", f"Review generated automation for {state['story_key']}",
-                            {"files": sc["files"], "validations": sc["validations"], "covers": sc["covers"]},
-                            tools=["code.create_branch_with_patch"])
-    out: dict[str, Any] = {"gate_counts": bump(state, "automation")}
-    if decision.get("approve", True) and decision.get("status", "approved") == "approved":
-        branch = f"qaforge/{state['story_key'].lower()}-tests"
-        res = mcp_gateway.call("automation_engineer", "code.create_branch_with_patch",
-                               {"branch": branch, "files": [{"path": f["path"], "content": f["content"]} for f in sc["files"]],
-                                "message": f"QAForge: automation for {state['story_key']} ({len(sc['covers'])} cases)"},
-                               approval_id=apr_id)
-        with session_scope() as s:
-            for scr in s.scalars(select(Script).where(Script.run_id == state["run_id"])):
-                scr.branch, scr.status = branch, "proposed" if res.get("ok") else scr.status
-        save_result(state["run_id"], automation={"branch": branch, "result": {k: res.get(k) for k in ("ok", "commit", "patch_file", "error")}})
-        audit("automation_engineer", "branch_proposed", branch, {"commit": res.get("commit")})
-        out["automation"] = {"ok": bool(res.get("ok")), "branch": branch, "files": [f["path"] for f in sc["files"]],
-                             "covers": len(sc["covers"]), "error": res.get("error")}
-    else:
-        with session_scope() as s:
-            for scr in s.scalars(select(Script).where(Script.run_id == state["run_id"])):
-                scr.status = "rejected"
-    return out
-
-
-def publish_gate(state: StoryState) -> dict:
-    """Second gate: push the approved branch to GitHub and open a pull request (only when GitHub is configured)."""
-    a = state.get("automation") or {}
-    if not a.get("ok"):
-        err = ((state.get("automation") or {}).get("error")) or "the branch with the generated tests could not be created"
-        save_result(state["run_id"], pull_request={"status": "skipped", "branch": a.get("branch", ""),
-                                                   "detail": f"No pull request was attempted because the automation branch was not created: {err}"})
-        return {}
-    body = (f"QAForge generated {a['covers']} automated test(s) for {state['story_key']}.\n\nFiles:\n"
-            + "\n".join(f"- `{f}`" for f in a["files"]))
-    return publish_pr(state, "automation_engineer", a["branch"], a["files"],
-                      f"QAForge: automated tests for {state['story_key']}", body,
-                      f"Push branch and open pull request for {state['story_key']}")
-
-
 @register("story_to_tests")
 def build() -> StateGraph:
     g = StateGraph(StoryState)
     for name, fn in [("plan", plan), ("gather", gather), ("analyse", analyse), ("clarify_gate", clarify_gate),
                      ("conditions", conditions), ("design_cases", design_cases), ("make_data", make_data),
                      ("critic", critic), ("save_drafts", save_drafts), ("review_gate", review_gate),
-                     ("apply_review", apply_review), ("publish", publish), ("learn", learn),
-                     ("automate", automate), ("automation_gate", automation_gate),
-                     ("publish_gate", publish_gate)]:
+                     ("apply_review", apply_review), ("publish", publish), ("learn", learn)]:
         g.add_node(name, fn)
     g.add_edge(START, "plan")
     g.add_edge("plan", "gather")
@@ -418,8 +356,5 @@ def build() -> StateGraph:
     g.add_conditional_edges("review_gate", after_review, {"design_cases": "design_cases", "apply_review": "apply_review"})
     g.add_edge("apply_review", "publish")
     g.add_edge("publish", "learn")
-    g.add_conditional_edges("learn", after_learn, {"automate": "automate", END: END})
-    g.add_edge("automate", "automation_gate")
-    g.add_edge("automation_gate", "publish_gate")
-    g.add_edge("publish_gate", END)
+    g.add_edge("learn", END)
     return g

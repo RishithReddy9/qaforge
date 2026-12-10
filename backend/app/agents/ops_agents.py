@@ -3,14 +3,8 @@ Insights and Ask-QA."""
 from __future__ import annotations
 
 import re
-import shutil
-import subprocess
-import sys
-import tempfile
-from pathlib import Path
+from pathlib import PurePosixPath
 from typing import Optional
-
-import yaml
 
 from app.agents import clarification
 from app.agents.base import BaseAgent, dumps
@@ -48,32 +42,17 @@ class AutomationEngineer(BaseAgent):
             return bundle, validations
 
     def validate(self, path: str, content: str) -> dict:
-        """Sandbox validation: static checks + pytest collection in a throw-away copy of the repo."""
+        """Static checks only: syntax, secrets, forbidden calls and the file path.
+
+        The code is never imported or run here (even `pytest --collect-only` executes it): nobody has seen it yet.
+        It first runs in CI, after a person has approved it."""
         with span("sandbox_validate", "guardrail", file=path) as sp:
             res = check_generated_python(content, path)
-            res["collected"] = None
-            if res["compiled"] and settings.sample_app_dir.exists():
-                with tempfile.TemporaryDirectory() as td:
-                    dst = Path(td) / "repo"
-                    shutil.copytree(settings.sample_app_dir, dst, ignore=shutil.ignore_patterns(".git", "__pycache__", "_history"))
-                    target = dst / path
-                    target.parent.mkdir(parents=True, exist_ok=True)
-                    target.write_text(content, encoding="utf-8")
-                    cmd = [sys.executable, "-m", "pytest", "--collect-only", "-q", str(target)]
-                    if settings.run_generated_tests:
-                        cmd = [sys.executable, "-m", "pytest", "-q", str(target), "--base-url",
-                               f"http://localhost:{settings.sample_app_port}"]
-                    try:
-                        p = subprocess.run(cmd, cwd=dst, capture_output=True, text=True, timeout=120)
-                        out = (p.stdout + p.stderr)[-1500:]
-                        res["collected"] = p.returncode == 0
-                        res["pytest_output"] = out
-                        if p.returncode != 0 and "No module named" in out and "playwright" in out:
-                            res["collected"] = None
-                            res["pytest_output"] = "pytest-playwright not installed: collection skipped"
-                    except Exception as e:  # pragma: no cover
-                        res["pytest_output"] = str(e)
-            res["ok"] = res["compiled"] and not res["issues"] and res["collected"] is not False
+            p = PurePosixPath(path.replace("\\", "/"))
+            if p.is_absolute() or ".." in p.parts or ":" in path:
+                res["issues"].append("File path escapes the repository")
+                guardrail_event("output", "code_path", "blocked", {"file": path})
+            res["ok"] = res["compiled"] and not res["issues"]
             sp.update(ok=res["ok"])
             return res
 
@@ -148,7 +127,8 @@ class SelfHealing(BaseAgent):
             prop = self.ask(HealProposal, user, hint={"file": file, "old_locator": old,
                                                       "candidate": cands[0] if cands else None})
             patch = None
-            if prop.old_locator in code:
+            # the locator is pasted into Python source between double quotes: refuse anything that could end the string
+            if prop.old_locator in code and not re.search(r'["\\\r\n]', prop.new_locator):
                 new_code = code.replace(f"'{prop.old_locator}'", f'"{prop.new_locator}"').replace(
                     f'"{prop.old_locator}"', f'"{prop.new_locator}"')
                 checks = check_generated_python(new_code, file)
@@ -232,8 +212,8 @@ class ImpactAnalyzer(BaseAgent):
         with self.agent_run() as acc:
             diff = self.tool("code.get_diff", {"base": base, "head": head})
             files = diff.get("files", [])
-            mm_path = settings.sample_app_dir / "qaforge_map.yaml"
-            mm = yaml.safe_load(mm_path.read_text(encoding="utf-8")) if mm_path.exists() else {}
+            from app.rag.ingest import module_map
+            mm = module_map(self.project)
             modules, candidates = [], []
             for mod, cfg in (mm.get("modules") or {}).items():
                 if any(f.startswith(p) for f in files for p in cfg.get("paths", [])):

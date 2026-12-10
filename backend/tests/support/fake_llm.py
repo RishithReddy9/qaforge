@@ -257,7 +257,8 @@ def _cases(h: dict) -> dict:
             "Error 'Refund not allowed: order has a chargeback'; no refund created", ["BUG-231"], 0.88, "DS-%s-06" % key)
     for c in conds:
         if c.get("source") == "project_context":
-            add(f"Standard check: {c['name'][:90]}", [c["id"]], "security" if c.get("type") == "security" else "negative", "P2",
+            nfr = c.get("type") in ("usability", "accessibility", "compatibility", "reliability", "security")
+            add(f"Standard check: {c['name'][:90]}", [c["id"]], c["type"] if nfr else "negative", "P1" if c.get("risk") == "high" else "P2",
                 ["Registered customer with a saved card"], ["Perform the scenario described by the check", "Inspect UI, API response and logs"],
                 "Behaviour matches the project standard; no card data beyond brand and last 4 is exposed", ["project_context"], 0.75)
     for extra in h.get("more_requests", []):
@@ -272,6 +273,10 @@ def _cases(h: dict) -> dict:
                 c["covers"].append(s_)
         if "notification" in c["title"].lower():
             c["covers"] += [a for a in ac_ids if "notif" in next((x["text"] for x in story.get("acceptance_criteria", []) if x["id"] == a), "").lower()]
+    shown = [m for m in (x.get("meta") or {} for x in h.get("code", [])) if m.get("path") and m.get("line")]
+    if shown and cases:          # cite one real snippet, plus one that was never shown (the app must drop it)
+        m = shown[0]
+        cases[0]["code_refs"] = [f"{m['path']}:{m['line']}", "app/does_not_exist.py:1-9"]
     return {"cases": cases}
 
 

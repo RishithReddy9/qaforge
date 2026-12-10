@@ -306,7 +306,7 @@ def admin_revoke_session(actor: str, session_id: str) -> bool:
 
 
 def list_all_sessions(current_id: str = "") -> list[dict]:
-    """Every live signed-in session, for the admin view on the Security page. Never returns tokens or their hashes."""
+    """Every live signed-in session, for the admin view under Governance & security. Never returns tokens or their hashes."""
     now = utcnow()
     idle = timedelta(minutes=auth_policy()["idle_minutes"])
     with session_scope() as s:
@@ -365,12 +365,6 @@ def list_sessions(username: str, current_id: str = "") -> list[dict]:
                                    .order_by(AuthSession.last_seen.desc())) if r.expires_at > now]
 
 
-def purge_expired() -> None:
-    with session_scope() as s:
-        for r in s.scalars(select(AuthSession).where(AuthSession.expires_at <= utcnow())):
-            s.delete(r)
-
-
 # ----------------------------------------------------------------------------------------------------------- login
 _ip_hits: dict[str, deque] = defaultdict(deque)
 _ip_lock = threading.Lock()
@@ -421,8 +415,9 @@ def login(username: str, password: str, ip: str = "", ua: str = "") -> dict:
             s.commit()
             audit(username, "login_failed", username, {"reason": "wrong password", "ip": ip})
             raise AuthError(401, "Wrong username or password.")
-        u.failed_count = 0
         stage = _stage_for(u)
+        if stage != "mfa_required":      # with MFA the counter is only cleared by a right code, so signing in again cannot reset it
+            u.failed_count = 0
         token = _new_session(s, username, stage, "pwd", ip, ua)
         if stage == "active":
             u.last_login_at = now

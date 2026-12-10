@@ -106,15 +106,6 @@ def issue_types(values: dict, project: str) -> list[str]:
     return [t["name"] for t in (d.get("issueTypes") or d.get("values") or [])]
 
 
-def testrail_projects(values: dict) -> list[dict]:
-    url, user, key = _val(values, "TESTRAIL_URL").rstrip("/"), _val(values, "TESTRAIL_USER"), _val(values, "TESTRAIL_API_KEY")
-    if not (url and user and key):
-        raise DiscoverError("enter the TestRail URL, user and API key first")
-    d = _get(f"{url}/index.php?/api/v2/get_projects", auth=(user, key))
-    rows = d.get("projects", d) if isinstance(d, dict) else d
-    return [{"key": p["name"], "name": p["name"], "id": p["id"]} for p in rows if not p.get("is_completed")]
-
-
 def github_repos(values: dict) -> list[dict]:
     tok = _val(values, "GITHUB_ACTIONS_TOKEN")
     if not tok:
@@ -148,9 +139,6 @@ def test(system: str, values: dict) -> dict:
             me = _get(f"{site}/rest/api/2/myself", auth=auth)
             n = len(jira_projects(values))
             return {"ok": True, "detail": f"signed in as {me.get('displayName')}; {n} Jira project(s) visible"}
-        if system == "testrail":
-            n = len(testrail_projects(values))
-            return {"ok": True, "detail": f"signed in; {n} TestRail project(s) visible"}
         if system == "github":
             repos = github_repos(values)
             repo = _val(values, "GITHUB_REPO")
