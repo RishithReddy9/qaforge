@@ -10,7 +10,7 @@ from typing import Any
 
 from app.core.observability import audit
 from app.mcp_client.gateway import mcp_gateway
-from app.workflows.engine import bump, gate, save_result, set_step
+from app.workflows.engine import approved, bump, gate, save_result, set_step
 from app.workspaces.context import repo_setting
 
 TOOL = "code.publish_branch_pr"
@@ -39,8 +39,7 @@ def publish_pr(state: dict, actor: str, branch: str, files: list[str], title: st
                             {"branch": branch, "files": files, "title": title, "body": body, "base": base,
                              "repo": repo_setting("github_repo", key=state["project"])}, tools=[TOOL])
     out: dict[str, Any] = {"gate_counts": bump(state, "publish_pr")}
-    approved = decision.get("approve", True) and decision.get("status", "approved") == "approved"
-    if not approved:
+    if not approved(decision):
         save_result(state["run_id"], pull_request={"status": "rejected", "branch": branch})
         audit(actor, "pr_rejected", branch, {"approval": apr_id}, run_id=state["run_id"])
         return out

@@ -259,14 +259,15 @@ def apply_review(state: StoryState) -> dict:
     set_step(state["run_id"], "apply_review")
     review = state.get("review") or {}
     rejected = review.get("status") == "rejected"      # the whole review was rejected: nothing gets published
-    decisions = {} if rejected else {d["case_key"]: d for d in review.get("decisions", [])}
-    default = "reject" if rejected else review.get("default", "approve")
+    decisions = {} if rejected else {d["case_key"]: d for d in review.get("decisions", []) if d.get("case_key")}
     user = review.get("decided_by", "tester")
     approved = []
     with session_scope() as s:
         for tc in s.scalars(select(TestCase).where(TestCase.run_id == state["run_id"])):
-            d = decisions.get(tc.case_key, {"decision": default})
-            kind = d.get("decision", default)
+            d = {"decision": "reject"} if rejected else decisions.get(tc.case_key, {})
+            kind = d.get("decision")
+            if kind not in ("approve", "edit", "reject"):
+                continue                                   # nobody decided on this case: it stays a draft
             if kind == "reject":
                 tc.status, tc.review_note = "rejected", d.get("reason", "")
                 s.add(Feedback(run_id=state["run_id"], target_type="test_case", target_id=tc.case_key, decision="rejected",

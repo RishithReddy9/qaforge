@@ -24,7 +24,7 @@ from app.rag.graph import link
 from app.rag.ingest import module_of_test
 from app.services import actions, notices
 from app.workflows.publish import publish_pr
-from app.workflows.engine import bump, gate, register, save_result, set_step
+from app.workflows.engine import approved, bump, gate, register, save_result, set_step
 
 
 class TriageState(TypedDict, total=False):
@@ -115,7 +115,7 @@ def bug_gate(state: TriageState) -> dict:
     decision, apr_id = gate(state, "bug", f"File bug: {bug['title']}", {"bug": bug, "test": state["test"],
                                                                        "triage": state["triage"]}, tools=["jira.create_issue"])
     out = {"gate_counts": bump(state, "bug")}
-    if decision.get("status", "approved") == "approved" and decision.get("approve", True):
+    if approved(decision):
         edits = decision.get("edits") or {}
         bug = {**bug, **edits}
         desc = (f"{bug['summary']}\n\nSteps to reproduce:\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(bug['steps_to_reproduce'], 1))
@@ -189,7 +189,7 @@ def heal_gate(state: TriageState) -> dict:
                             {"proposal": h["proposal"], "patch": h["patch"], "test": state["test"]},
                             tools=["code.create_branch_with_patch"])
     out = {"gate_counts": bump(state, "heal")}
-    if decision.get("status", "approved") == "approved" and decision.get("approve", True):
+    if approved(decision):
         branch = f"qaforge/heal-{state['test'].replace('_', '-')}"[:80]
         res = mcp_gateway.call("self_healing", "code.create_branch_with_patch",
                                {"branch": branch, "files": [{"path": h["patch"]["path"], "content": h["patch"]["content"]}],

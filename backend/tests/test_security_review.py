@@ -54,7 +54,7 @@ def test_any_no_is_recorded_as_rejected(body):
 
 
 def test_edited_pull_request_text_is_not_dropped():
-    d = Decision(title="My title", body="My description").model_dump()
+    d = Decision(status="approved", title="My title", body="My description").model_dump()
     assert d["title"] == "My title" and d["body"] == "My description"
 
 

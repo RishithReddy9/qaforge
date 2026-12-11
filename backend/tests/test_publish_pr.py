@@ -29,6 +29,7 @@ from app.mcp_client.gateway import mcp_gateway  # noqa: E402
 from app.testing import library  # noqa: E402
 from app.workflows import automation, engine, story_to_tests, failure_triage  # noqa: E402,F401
 from tests.support import sample_repo, workspace  # noqa: E402
+from tests.support.decide import approve_all  # noqa: E402
 
 TOKEN = "ghp_SECRETTOKEN1234567890abcdef"
 SLUG = "demo/shoppay-ui-tests"
@@ -332,7 +333,7 @@ def test_publish_then_automate_opens_a_pr_and_the_cases_show_as_automated(sample
         if gate == "clarify":
             engine.resume(rid, apr, {"status": "answered", "answers": [{"id": q["id"], "answer": "ok"} for q in payload["questions"]]}, wait=True)
         else:
-            engine.resume(rid, apr, {"status": "approved", "decisions": []}, wait=True)
+            engine.resume(rid, apr, approve_all(payload), wait=True)
     assert not _pending(rid) and "automation" not in _result(rid)          # publishing never starts automation by itself
 
     mine = automation.candidates("PAY", "PAY-450")

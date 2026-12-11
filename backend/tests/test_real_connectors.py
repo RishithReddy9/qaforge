@@ -71,7 +71,8 @@ FLOW = textwrap.dedent('''
     (a, g, p), = pending(rid); assert g == "clarify" and p["injection_warnings"], p
     engine.resume(rid, a, {"status": "answered", "answers": [{"id": q["id"], "answer": "ok"} for q in p["questions"]]}, wait=True)
     (a, g, p), = pending(rid); assert g == "review"
-    engine.resume(rid, a, {"status": "approved"}, wait=True)
+    from tests.support.decide import approve_all
+    engine.resume(rid, a, approve_all(p), wait=True)
     with session_scope() as s:
         pub = [c.external_id for c in s.scalars(select(TestCase).where(TestCase.run_id == rid, TestCase.status == "published"))]
     print("PUBLISHED", len(pub), pub[:3]); assert pub and all(x.startswith("C") for x in pub)

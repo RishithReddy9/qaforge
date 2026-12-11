@@ -15,7 +15,7 @@ from app.db.models import Script, WorkflowRun
 from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
 from app.testing import library
-from app.workflows.engine import bump, gate, register, save_result, set_step, start
+from app.workflows.engine import approved, bump, gate, register, save_result, set_step, start
 from app.workflows.publish import publish_pr
 
 WORKFLOW = "automate_story"
@@ -81,7 +81,7 @@ def automation_gate(state: AutomationState) -> dict:
                             {"files": sc["files"], "validations": sc["validations"], "covers": sc["covers"]},
                             tools=["code.create_branch_with_patch"])
     out: dict[str, Any] = {"gate_counts": bump(state, "automation")}
-    if decision.get("approve", True) and decision.get("status", "approved") == "approved":
+    if approved(decision):
         branch = f"qaforge/{state['story_key'].lower()}-tests"
         res = mcp_gateway.call("automation_engineer", "code.create_branch_with_patch",
                                {"branch": branch, "files": [{"path": f["path"], "content": f["content"]} for f in sc["files"]],

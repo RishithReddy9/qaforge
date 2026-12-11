@@ -325,12 +325,11 @@ def request_approval(approval_id: str, body: RequestIn, request: Request) -> dic
 
 
 class Decision(BaseModel):
-    status: Literal["approved", "rejected", "answered"] = "approved"     # answered: clarify gate only
-    approve: bool = True
+    status: Optional[Literal["approved", "rejected", "answered"]] = None      # answered: clarify gate only
+    approve: Optional[bool] = None
     answers: list[dict] = []            # clarify gate: [{id, answer}]
     proceed_with_assumptions: bool = False
     decisions: list[dict] = []          # review gate: [{case_key, decision: approve|edit|reject, edits, reason}]
-    default: str = "approve"
     more: list[str] = []
     category: Optional[str] = None      # low-confidence triage gate
     edits: dict = {}                    # bug gate edits
@@ -340,10 +339,14 @@ class Decision(BaseModel):
     user: str = "tester"
 
     @model_validator(mode="after")
-    def _no_mixed_signals(self):
-        """A "no" in either field is a no: {"approve": false} must never be recorded as approved."""
-        if not self.approve or self.status == "rejected":
+    def _say_which(self):
+        """Nothing is approved by default. A "no" in either field is a no."""
+        if self.approve is False or self.status == "rejected":
             self.status, self.approve = "rejected", False
+        elif self.status is None and self.approve is not True:
+            raise ValueError("Say whether you approve or reject this.")
+        else:
+            self.status, self.approve = self.status or "approved", True
         return self
 
 
@@ -357,6 +360,9 @@ def decide(approval_id: str, d: Decision, request: Request) -> dict:
     authorize_gate_or_403(user, gate_name, started_by, approval_id)
     if d.status == "answered" and gate_name != "clarify":
         raise HTTPException(422, "Only the clarify gate can be 'answered'; approve or reject this one.")
+    if gate_name == "review" and d.status != "rejected" and not d.more:
+        if not any(x.get("decision") in ("approve", "edit", "reject") and x.get("case_key") for x in d.decisions):
+            raise HTTPException(422, "Approve, edit or reject at least one test case.")
     try:
         engine.resume(run_id, approval_id, {**d.model_dump(), "user": user}, user=user)
     except ValueError as e:

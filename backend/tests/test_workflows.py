@@ -32,7 +32,8 @@ def test_story_to_tests_end_to_end():
     (apr, gate, payload), = _pending(rid)
     assert gate == "review" and payload["critique"]["verdict"] == "pass"
     keys = payload["case_keys"]
-    engine.resume(rid, apr, {"status": "approved", "decisions": [{"case_key": keys[0], "decision": "reject", "reason": "dup"}]}, wait=True)
+    decisions = [{"case_key": keys[0], "decision": "reject", "reason": "dup"}] + [{"case_key": k, "decision": "approve"} for k in keys[1:]]
+    engine.resume(rid, apr, {"status": "approved", "decisions": decisions}, wait=True)
     assert _status(rid)[0] == "completed", _status(rid)
     with session_scope() as s:
         cases = s.scalars(select(TestCase).where(TestCase.run_id == rid)).all()

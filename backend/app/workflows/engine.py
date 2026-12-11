@@ -64,6 +64,10 @@ def gate(state: dict, gate_type: str, title: str, payload: dict, tools: Optional
     return decision, apr_id
 
 
+def approved(decision: dict) -> bool:
+    return decision.get("status") == "approved"
+
+
 def bump(state: dict, gate_type: str) -> dict:
     counts = dict(state.get("gate_counts") or {})
     counts[gate_type] = counts.get(gate_type, 0) + 1
@@ -100,8 +104,13 @@ def resume(run_id: str, approval_id: str, decision: dict, user: str = "tester", 
             raise ValueError("Approval not found for this run")
         if a.status != "pending":
             raise ValueError(f"Approval already {a.status}")
-        a.status = decision.get("status") or ("approved" if decision.get("approve", True) else "rejected")
-        a.decision, a.decided_by, a.decided_at = decision, user, utcnow()
+        status = "rejected" if decision.get("approve") is False else decision.get("status")
+        if status is None and decision.get("approve") is True:
+            status = "approved"
+        if status not in ("approved", "rejected", "answered"):
+            raise ValueError("The decision does not say whether it is approved")
+        decision = {**decision, "status": status, "approve": status != "rejected"}
+        a.status, a.decision, a.decided_by, a.decided_at = status, decision, user, utcnow()
         wr = s.get(WorkflowRun, run_id)
         workflow, project = wr.workflow, wr.project
         wr.status = "running"

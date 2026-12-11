@@ -143,7 +143,11 @@ function Review({ a, busy, decide }: GP) {
   const [type, setType] = useState<TypeFilter>("all");          // only changes what is shown; every case keeps its decision
   const set = (k: string, v: any) => setDec({ ...dec, [k]: { ...(dec[k] || {}), ...v } });
   const cases: any[] = a.cases || [];
-  const counts = cases.reduce((acc, c) => { const d = dec[c.case_key]?.decision || "approve"; acc[d] = (acc[d] || 0) + 1; return acc; }, {} as any);
+  const counts = cases.reduce((acc, c) => { const d = dec[c.case_key]?.decision || "open"; acc[d] = (acc[d] || 0) + 1; return acc; }, {} as any);
+  const accepted = (counts.approve || 0) + (counts.edit || 0);
+  const decided = accepted + (counts.reject || 0);
+  const shown = cases.filter((c) => matchesType(c, type));
+  const approveShown = () => setDec((now) => ({ ...now, ...Object.fromEntries(shown.filter((c) => !now[c.case_key]?.decision).map((c) => [c.case_key, { decision: "approve" }])) }));
 
   return (
     <div className="space-y-4 text-sm">
@@ -152,10 +156,13 @@ function Review({ a, busy, decide }: GP) {
         <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Remaining gaps</div><div>{crit.coverage_gaps?.join(", ") || "none"}</div></div>
         <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Critic notes</div><div className="text-xs">{crit.feedback}</div></div>
       </div>
-      <TypeFilterBar cases={cases} value={type} onChange={setType} />
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <TypeFilterBar cases={cases} value={type} onChange={setType} />
+        <Button size="sm" variant="outline" disabled={!shown.some((c) => !dec[c.case_key]?.decision)} onClick={approveShown}>Approve all shown</Button>
+      </div>
       <div className="divide-y divide-border border border-border rounded-lg">
-        {cases.filter((c) => matchesType(c, type)).map((c) => {
-          const d = dec[c.case_key]?.decision || "approve";
+        {shown.map((c) => {
+          const d = dec[c.case_key]?.decision || "";
           return (
             <div key={c.case_key} className={`px-3 py-2.5 ${d === "reject" ? "bg-rose-soft/40" : d === "edit" ? "bg-primary-soft/40" : ""}`}>
               <div className="flex items-start gap-3">
@@ -210,11 +217,11 @@ function Review({ a, busy, decide }: GP) {
         {more.trim() ? (
           <Button disabled={busy} onClick={() => decide({ status: "approved", more: more.split(",").map((x) => x.trim()).filter(Boolean) })}>Send back for more cases</Button>
         ) : (
-          <Button disabled={busy} onClick={() => decide({ status: "approved", decisions: Object.entries(dec).map(([case_key, v]) => ({ case_key, ...v })) })}>
-            Add to test library ({(counts.approve || 0) + (counts.edit || 0)} approved, {counts.reject || 0} rejected)
+          <Button disabled={busy || !decided} onClick={() => decide({ status: "approved", decisions: Object.entries(dec).map(([case_key, v]) => ({ case_key, ...v })) })}>
+            Add to test library ({accepted} approved, {counts.reject || 0} rejected, {cases.length - decided} not decided)
           </Button>
         )}
-        <span className="text-xs text-muted-foreground">Only the cases you approve enter the library. You can automate them afterwards.</span>
+        <span className="text-xs text-muted-foreground">Only the cases you approve enter the library. A case you do not decide on stays a draft.</span>
       </div>
     </div>
   );
