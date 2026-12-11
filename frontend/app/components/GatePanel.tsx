@@ -203,7 +203,7 @@ function Review({ a, busy, decide }: GP) {
         })}
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <Input className="flex-1 min-w-[260px] border border-border rounded-lg px-3 py-1.5" placeholder="Ask for more cases, e.g. partial refunds on EMI orders (comma-separated)"
+        <Input className="flex-1 min-w-[260px] border border-border rounded-lg px-3 py-1.5" placeholder="Ask for more cases, e.g. what happens when the network drops (comma-separated)"
           value={more} onChange={(e) => setMore(e.target.value)} />
       </div>
       <div className="flex items-center gap-3">

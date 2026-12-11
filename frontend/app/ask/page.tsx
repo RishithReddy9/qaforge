@@ -10,7 +10,7 @@ import { send } from "../lib/api";
 import { PageHeader } from "../components/qf";
 
 type Msg = { role: "user" | "assistant"; text: string; citations?: string[]; sources?: any[]; confidence?: number; degraded?: boolean };
-const SUGGESTIONS = ["How do we test refunds?", "What broke in refunds before?", "Which roles can issue a refund?", "What does the refund API return for a cancelled order?"];
+const SUGGESTIONS = ["What bugs have we had before?", "Which test cases cover the latest story?", "How do we test sign-in?", "What does our code check before saving?"];
 
 export default function Ask() {
   const [msgs, setMsgs] = useState<Msg[]>([]);

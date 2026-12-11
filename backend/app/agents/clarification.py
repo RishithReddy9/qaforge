@@ -21,13 +21,12 @@ from typing import Callable, Optional
 import yaml
 from sqlalchemy import select
 
-from app.core.config import ROOT_DIR, settings
+from app.core.config import settings
 from app.core.observability import audit
 from app.db.models import Assumption, TeamMemory
 from app.db.session import session_scope
 
 MAX_BLOCKING = max(0, settings.max_blocking_questions)
-CONTEXT_FILE = Path(settings.project_context_file) if settings.project_context_file else ROOT_DIR / "project_context.yaml"
 DECISION_SIM = 0.6          # token overlap needed to treat a past decision as the answer to a new question
 _DEFINE_RE = re.compile(r"\b(qualif|defin|what is an?\b|what are\b|what counts|meaning of|what does .{1,40} mean|who is an?\b)", re.I)
 _STOP = {"the", "a", "an", "of", "for", "is", "to", "on", "in", "and", "with", "be", "or", "are", "do", "does", "should",
@@ -72,19 +71,32 @@ def scope_terms() -> list[str]:
     return sorted(words - {"the", "and", "for", "only", "every", "any", "all", "not", "from", "with"})
 
 
+def context_file() -> Optional[Path]:
+    """project_context.yaml of the active workspace's repository (or PROJECT_CONTEXT_FILE, if an admin set one for the
+    whole installation). Each workspace has its own: one product's decided facts must never reach another's."""
+    if settings.project_context_file:
+        return Path(settings.project_context_file)
+    from app.workspaces import context as workspace
+    root = workspace.source_dir() if workspace.active_key() else None
+    return root / "project_context.yaml" if root else None
+
+
 def load_project_context() -> dict:
     """Parsed project_context.yaml (re-read when the file changes). Missing/invalid file → empty context."""
+    path = context_file()
     try:
-        mtime = CONTEXT_FILE.stat().st_mtime
+        stamp = (str(path), path.stat().st_mtime) if path else None
     except OSError:
+        stamp = None
+    if stamp is None:
         return {}
     with _lock:
-        if _cache["mtime"] != mtime:
+        if _cache["mtime"] != stamp:
             try:
-                _cache["data"] = yaml.safe_load(CONTEXT_FILE.read_text(encoding="utf-8")) or {}
+                _cache["data"] = yaml.safe_load(path.read_text(encoding="utf-8")) or {}
             except yaml.YAMLError:
                 _cache["data"] = {}
-            _cache["mtime"] = mtime
+            _cache["mtime"] = stamp
         return _cache["data"]
 
 

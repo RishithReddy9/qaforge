@@ -143,7 +143,8 @@ def confirm_all_assumptions(key: str, body: AssumptionReview, request: Request) 
 @router.get("/admin/project-context")
 def project_context() -> dict:
     from app.agents import clarification
-    return {"file": str(clarification.CONTEXT_FILE), "context": clarification.load_project_context(),
+    path = clarification.context_file()
+    return {"file": str(path) if path and path.is_file() else "", "context": clarification.load_project_context(),
             "decisions": clarification.decisions(wsx.current()), "max_blocking": clarification.MAX_BLOCKING}
 
 

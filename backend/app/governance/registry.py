@@ -43,8 +43,8 @@ def artifacts() -> list[dict]:
     add("eval_gate", ROOT_DIR / "evals" / "thresholds.yaml")
     for p in sorted((ROOT_DIR / "evals" / "golden").glob("*.json")):
         add("golden_set", p)
-    ctx = Path(settings.project_context_file) if settings.project_context_file else ROOT_DIR / "project_context.yaml"
-    add("project_context", ctx, "project_context.yaml")
+    if settings.project_context_file:                # one file for the whole installation is governed like the policy
+        add("project_context", Path(settings.project_context_file), "project_context.yaml")
     return out
 
 

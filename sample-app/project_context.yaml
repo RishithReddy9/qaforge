@@ -1,4 +1,4 @@
-# QAForge project context — the "project brain".
+# QAForge project context — the "project brain". Put a file like this at the root of your repository.
 #
 # Fill this in ONCE and QAForge stops asking the Product Owner things that are already decided.
 # Before any question is sent to the PO, the Requirements Analyst checks it against this file, past PO
@@ -21,6 +21,8 @@ glossary:
   guest: A customer checking out without an account. Guests never see or use saved cards.
   saved card: A tokenised card stored by the payment gateway. Only brand and last 4 digits are ever returned by our APIs.
   agent: A support agent using the internal refund screen.
+  refund: Money returned to the customer for a paid order, in full or in part.
+  chargeback: A payment the customer's bank has taken back after a dispute.
 
 facts:
   - id: F-CVV-1

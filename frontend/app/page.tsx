@@ -28,7 +28,7 @@ export default function Dashboard() {
   const { data: approvals } = usePoll<any[]>("/api/approvals", 3000, () => true);
   const { data: notices } = usePoll<any[]>("/api/notices", 10000, () => true);
   const { data: stories } = usePoll<any[]>("/api/stories", 10000, () => true);
-  const focus = stories?.find((s) => s.status === "Ready for QA") || stories?.find((s) => /refund/i.test(s.title)) || stories?.[0];
+  const focus = stories?.find((s) => s.status === "Ready for QA") || stories?.[0];
   const [report, setReport] = useState<any>(null);
   const [impact, setImpact] = useState<any>(null);
   const [busy, setBusy] = useState("");

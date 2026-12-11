@@ -23,15 +23,11 @@ from app.rag.chunking import ChunkIn
 
 log = logging.getLogger("qaforge.rag")
 
-SYNONYMS = {
-    "refund": ["refunds", "reimbursement", "return money"],
+SYNONYMS = {                              # general testing words only: nothing about one product
     "bug": ["defect", "issue"],
     "broke": ["bug", "defect", "regression", "failed"],
     "fail": ["bug", "defect", "error"],
     "test": ["case", "scenario"],
-    "chargeback": ["dispute"],
-    "rounding": ["round", "decimals", "paise"],
-    "upi": ["vpa", "collect"],
     "login": ["sign in", "auth"],
 }
 

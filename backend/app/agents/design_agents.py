@@ -96,7 +96,7 @@ class RequirementsAnalyst(BaseAgent):
             raise ValueError(issue["error"])
         query = f"{issue['summary']} {issue.get('description', '')[:300]}"
         related = self.retrieve(query, scopes=["story", "bug", "doc", "api"], k=10)
-        code = self.retrieve(query + " limit validation rounding status", scopes=["code"], k=8)
+        code = self.retrieve(query, scopes=["code"], k=8)
         injection_flags = []
         for c in issue.get("comments", []):
             sc = scan_injection(c.get("body", ""), f"jira comment by {c.get('author')}")

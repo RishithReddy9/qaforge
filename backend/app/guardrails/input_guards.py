@@ -176,7 +176,7 @@ UNTRUSTED_DATA_RULE = (
 
 
 # --------------------------------------------------------------------------------- scope
-_QA_TERMS = ("test", "bug", "defect", "story", "requirement", "case", "regression", "refund", "payment",
+_QA_TERMS = ("test", "bug", "defect", "story", "requirement", "case", "regression", "broke",
              "coverage", "release", "automation", "flaky", "api", "ui", "qa", "quality", "acceptance",
              "failure", "jira", "script", "locator", "data", "scenario", "edge", "how do we")
 

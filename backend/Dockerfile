@@ -11,7 +11,6 @@ COPY mcp-servers mcp-servers
 COPY seed seed
 COPY scripts scripts
 COPY sample-app sample-app
-COPY project_context.yaml project_context.yaml
 # keep the demo repo's git history if it has one; give git an identity and trust the mounted paths
 RUN git config --system user.name "QAForge" && git config --system user.email "qaforge@localhost" && git config --system --add safe.directory '*'
 RUN useradd -m qaforge && mkdir -p /data && chown -R qaforge /app /data

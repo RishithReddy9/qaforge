@@ -140,10 +140,10 @@ export function ProjectContext() {
     <div className="space-y-5">
       <Card><CardHeader><CardTitle>Project context — facts QAForge never asks the PO about</CardTitle></CardHeader><CardContent>
         <div className="text-sm text-muted-foreground mb-3">
-          Edit <code>{data?.file || "project_context.yaml"}</code> in your editor (changes are picked up automatically). At most{" "}
+          {data?.file ? <>Read from <code className="break-all">{data.file}</code>.</> : <>Add a <code>project_context.yaml</code> to the root of this workspace&apos;s repository.</>} At most{" "}
           <b className="text-heading">{data?.max_blocking ?? 3}</b> questions per story reach the PO. Run <code>python scripts/dev.py context-draft</code> to draft facts from your Confluence pages.
         </div>
-        {!ctx.facts?.length && !Object.keys(ctx.glossary || {}).length ? <Empty>The context file is empty or missing.</Empty> : (
+        {!ctx.facts?.length && !Object.keys(ctx.glossary || {}).length ? <Empty>This workspace has no project context file yet.</Empty> : (
           <>
             <Table><TableHeader><TableRow><TableHead>Id</TableHead><TableHead>Fact</TableHead></TableRow></TableHeader><TableBody>
               {(ctx.facts || []).map((f: any) => (
