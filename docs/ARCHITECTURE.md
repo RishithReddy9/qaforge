@@ -48,7 +48,7 @@ flowchart LR
   CR -- pass --> SD[save drafts] --> R{{review gate}}
   R -- more cases --> DC
   R -- decisions --> AR[apply review] --> PUB[add to test library + Jira comment if ticked] --> L[learn: team memory + episode]
-  L -- automate --> AU[automation: generate + sandbox] --> AG{{automation gate}} --> BR[branch + patch]
+  L -- automate --> AU[automation: generate + static checks] --> AG{{automation gate}} --> BR[branch + patch]
 ```
 
 The `analyse` step is context-first: the analyst's raw questions go through `agents/clarification.py` (project context

@@ -1,7 +1,7 @@
 agent: automation_engineer
 version: 1.0.0
-description: Turns approved cases into Playwright (Python) tests using the team's page objects, validates them in
-  a sandbox and proposes a branch + patch.
+description: Turns approved cases into Playwright (Python) tests using the team's page objects, checks the code
+  without running it and proposes a branch + patch.
 model_tier: code
 input_schema: ApprovedCases
 output_schema: ScriptBundle
@@ -18,7 +18,6 @@ guardrails:
 - schema_check
 - code_checks
 - secrets_scan
-- sandbox
 - approval_for_writes
 evals:
 - compile_rate

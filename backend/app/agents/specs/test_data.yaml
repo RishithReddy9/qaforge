@@ -1,6 +1,6 @@
 agent: test_data
 version: 1.0.0
-description: Designs synthetic datasets from the story and its test cases.
+description: Designs synthetic datasets from the story.
 model_tier: fast
 input_schema: Cases
 output_schema: TestDataBundle
