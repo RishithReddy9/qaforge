@@ -69,6 +69,27 @@ function Clarify({ a, busy, decide }: GP) {
   const open = assumptions.filter((x) => x.status === "open");
   const resolved = assumptions.filter((x) => x.status === "resolved");
   const answers = () => Object.entries(ans).filter(([, v]) => v.trim()).map(([id, answer]) => ({ id, answer }));
+  const { toast } = useToast();
+  const [asked, setAsked] = useState<any>(p.asked);
+  const [reply, setReply] = useState<any>(null);
+  const [checking, setChecking] = useState(false);
+  const readReplies = async () => {
+    setChecking(true);
+    try {
+      const r = await get(`/api/approvals/${a.id}/replies`);
+      setReply(r);
+      // fill empty boxes only: what the tester typed is never overwritten
+      setAns((now) => ({ ...Object.fromEntries(Object.entries(r.answers).map(([id, x]: any) => [id, x.answer])), ...Object.fromEntries(Object.entries(now).filter(([, v]) => v.trim())) }));
+    } catch (e: any) { toast(e.message, "error"); } finally { setChecking(false); }
+  };
+  const askPo = async () => {
+    setChecking(true);
+    try { setAsked(await send(`/api/approvals/${a.id}/ask-po`)); toast("Posted on the Jira story. These questions stay open.", "success"); }
+    catch (e: any) { toast(e.message, "error"); } finally { setChecking(false); }
+  };
+  useEffect(() => { if (p.asked) readReplies(); }, [a.id]); // eslint-disable-line react-hooks/exhaustive-deps
+  const from = (id: string) => reply?.answers?.[id] && ans[id] === reply.answers[id].answer
+    ? <div className="mt-1 text-xs text-amber">From {reply.answers[id].by} on Jira. Check it before you submit.</div> : null;
   return (
     <div className="space-y-4 text-sm">
       {p.injection_warnings?.length > 0 && (
@@ -102,6 +123,7 @@ function Clarify({ a, busy, decide }: GP) {
               <div className="text-xs text-muted-foreground mb-1">{q.why}{q.assumed_answer ? ` · if unanswered we assume: ${q.assumed_answer}` : ""}</div>
               <Input className="w-full border border-border rounded-lg px-3 py-1.5" placeholder="PO answer…"
                 value={ans[q.id] || ""} onChange={(e) => setAns({ ...ans, [q.id]: e.target.value })} />
+              {from(q.id)}
             </div>
           ))}
         </div>
@@ -115,6 +137,7 @@ function Clarify({ a, busy, decide }: GP) {
               <div className="text-[13px] mb-1">{x.statement}</div>
               <Input className="w-full border border-border rounded-lg px-3 py-1" placeholder="Correct this assumption (leave empty to accept)…"
                 value={ans[x.id] || ""} onChange={(e) => setAns({ ...ans, [x.id]: e.target.value })} />
+              {from(x.id)}
             </div>
           ))}
         </div>
@@ -131,10 +154,24 @@ function Clarify({ a, busy, decide }: GP) {
           </ul>
         </details>
       )}
-      {p.jira_comment && (
+      {asked && (
+        <div className="space-y-2 rounded-lg bg-primary-soft px-3 py-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{asked.by} posted these questions on the Jira story.</span>
+            <Button size="sm" variant="outline" disabled={checking} onClick={readReplies}>{checking ? "Reading…" : "Read replies from Jira"}</Button>
+          </div>
+          {reply && !Object.keys(reply.answers).length && !reply.other.length && <div className="text-muted-foreground">No reply yet.</div>}
+          {reply?.other.map((c: any, i: number) => <div key={i} className="rounded bg-card px-2 py-1 text-[13px]"><b>{c.author}:</b> {c.body}</div>)}
+        </div>
+      )}
+      {p.jira_comment && !asked && (
         <div className="rounded-lg border border-border px-3 py-2">
+          <div className="mb-2 flex flex-wrap items-center gap-2">
+            <Button size="sm" variant="outline" disabled={busy || checking} onClick={askPo}>Post to Jira and wait for a reply</Button>
+            <span className="text-xs text-muted-foreground">The questions stay open until you submit them.</span>
+          </div>
           <label className="flex items-center gap-2 font-medium text-heading">
-            <Checkbox checked={post} onCheckedChange={(v) => setPost(v === true)} />Also post this comment on the Jira story
+            <Checkbox checked={post} onCheckedChange={(v) => setPost(v === true)} />Or post this comment when I submit
           </label>
           <pre className="mt-2 max-h-48 overflow-auto font-mono text-xs whitespace-pre-wrap text-muted-foreground">{p.jira_comment}</pre>
         </div>

@@ -121,7 +121,7 @@ class RequirementsAnalyst(BaseAgent):
             story = ctx["story"]
             user = (f"STORY {story['key']}: {story['title']}\n"
                     f"{wrap_untrusted(dumps({k: story[k] for k in ('description', 'acceptance_criteria', 'comments')}), 'jira')}\n\n"
-                    f"PO ANSWERS SO FAR: {dumps(answers or [])}\n\n"
+                    f"PO ANSWERS SO FAR:\n{wrap_untrusted(dumps(answers or []), 'po_answers')}\n\n"
                     f"RELATED STORIES / BUGS / DOCS (RAG):\n{_ctx(ctx['related'])}\n\n"
                     f"CODE THAT IMPLEMENTS THIS AREA:\n{_ctx(ctx['code'])}\n\n"
                     f"CONSTANTS FOUND IN CODE: {dumps(ctx['code_facts'])}\n\n"
@@ -196,7 +196,7 @@ class TestDesigner(BaseAgent):
             criteria = " ".join(a["text"] for a in ctx["story"].get("acceptance_criteria", []))
             non_functional = nfr_standard_checks(f"{story_text} {criteria}")
             std = std + non_functional
-            user = (f"STORY:\n{wrap_untrusted(dumps(ctx['story']), 'jira')}\n\nPO ANSWERS: {dumps(answers)}\n\n"
+            user = (f"STORY:\n{wrap_untrusted(dumps(ctx['story']), 'jira')}\n\nPO ANSWERS:\n{wrap_untrusted(dumps(answers), 'po_answers')}\n\n"
                     f"ASSUMPTIONS (treat as requirements; 'resolved' ones are decided facts with a source):\n{dumps(assumptions, 5000)}\n\n"
                     f"STANDARD CHECKS for this module (include each as a condition, source 'project_context'):\n{dumps(std)}\n\n"
                     f"ANALYSIS: {dumps({k: analysis.get(k) for k in ('mismatches', 'suggested_acceptance_criteria', 'acceptance_criteria')})}\n\n"
@@ -223,7 +223,7 @@ class TestDesigner(BaseAgent):
                 if m:
                     story_limit = int(m.group(1))
             snippets, shown = code_snippets(ctx.get("code", []))
-            user = (f"STORY:\n{wrap_untrusted(dumps(ctx['story']), 'jira')}\n\nPO ANSWERS: {dumps(answers)}\n\n"
+            user = (f"STORY:\n{wrap_untrusted(dumps(ctx['story']), 'jira')}\n\nPO ANSWERS:\n{wrap_untrusted(dumps(answers), 'po_answers')}\n\n"
                     f"ASSUMPTIONS (ids A-n; 'resolved' = decided fact with a source, 'open' = AI default awaiting PO "
                     f"confirmation). Put the id of every OPEN assumption a case depends on in that case's `assumptions`:\n"
                     f"{dumps(assumptions, 5000)}\n\n"

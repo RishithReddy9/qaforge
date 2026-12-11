@@ -22,7 +22,7 @@ from app.llm.gateway import gateway, load_config
 from app.llm.providers import get_provider
 from app.mcp_client.gateway import mcp_gateway
 from app.rag.graph import graph_for_requirement
-from app.services import assignments, my_work, ops
+from app.services import assignments, my_work, ops, po_replies
 from app.workflows import engine
 from app.workspaces import context as wsx
 
@@ -324,6 +324,31 @@ def approval(approval_id: str, request: Request) -> dict:
             out["cases"] = _cases(s, a.run_id)
             out["datasets"] = [_row(d) for d in s.scalars(select(TestDataSet).where(TestDataSet.run_id == a.run_id))]
         return out
+
+
+@router.post("/approvals/{approval_id}/ask-po")
+def ask_po(approval_id: str, request: Request) -> dict:
+    """Post the questions on the Jira story and keep them open for the reply."""
+    from app.governance.roles import authorize_gate_or_403, resolve_user
+    user = resolve_user(request)
+    with session_scope() as s:
+        a, wr = _approval_in_scope(s, approval_id)
+        gate_name, started_by = a.gate, wr.created_by
+    authorize_gate_or_403(user, gate_name, started_by, approval_id)
+    try:
+        return po_replies.ask(approval_id, user)
+    except po_replies.ReplyError as e:
+        raise HTTPException(e.status, str(e))
+
+
+@router.get("/approvals/{approval_id}/replies")
+def replies(approval_id: str) -> dict:
+    with session_scope() as s:
+        _approval_in_scope(s, approval_id)
+    try:
+        return po_replies.read(approval_id)
+    except po_replies.ReplyError as e:
+        raise HTTPException(e.status, str(e))
 
 
 class RequestIn(BaseModel):

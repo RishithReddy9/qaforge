@@ -55,6 +55,8 @@ def items(project: str, user: str) -> list[dict]:
         mine = who == user or starter == user
         allowed = can_decide(user, gate, starter)[0]
         ask, action = ASKS.get(gate, ("Approve", "Open"))
+        if gate == "clarify" and payload.get("asked"):
+            ask, action = "Check for the product owner's reply", "Open"
         name = f"{story} · {titles[story]}" if story in titles else subject
         if allowed and (mine or not who or gate in restricted):
             out.append(_item("approval", ask, name, action, f"/runs/{run_id}", created, assigned.get(story, {}).get("due", "")))

@@ -96,7 +96,7 @@ def analyse(state: StoryState) -> dict:
                  f"{st['from_context'] + st['from_decisions'] + st['from_knowledge_base']} answered from project context, "
                  f"earlier decisions or documents; {st['demoted']} assumed."]
         if plan["questions"]:
-            lines.append("Questions for the PO:")
+            lines.append("Questions for the PO (please reply starting each answer with its number, for example \"Q1: yes\"):")
             lines += [f"{q['id']}. {q['question']}" for q in plan["questions"]]
         if open_assumptions:
             lines.append("Assumptions QAForge will test against unless you correct them (reply with the id):")

@@ -82,7 +82,7 @@ def test_a_project_sent_by_the_browser_is_ignored(people):
 
 
 @pytest.mark.parametrize("path", ["/api/stories/SHOPB-1", "/api/coverage/SHOPB-1", "/api/runs/run_other_ws",
-                                  "/api/runs/run_other_ws/trace", "/api/approvals/apr_other_ws", "/api/reports/run/run_other_ws",
+                                  "/api/runs/run_other_ws/trace", "/api/approvals/apr_other_ws", "/api/approvals/apr_other_ws/replies", "/api/reports/run/run_other_ws",
                                   "/api/reports/run/run_other_ws.html"])
 def test_objects_of_another_workspace_look_like_they_do_not_exist(people, path):
     assert people.tester.get(path).status_code == 404
@@ -106,6 +106,7 @@ def test_metrics_cover_only_a_workspace_the_person_belongs_to(people):
 def test_nothing_in_another_workspace_can_be_changed(people):
     assert people.tester.post("/api/approvals/apr_other_ws/decide", json={"status": "approved"}, headers=H).status_code == 404
     assert people.tester.post("/api/stories/SHOPB-1/generate", json={}, headers=H).status_code == 404
+    assert people.tester.post("/api/approvals/apr_other_ws/ask-po", json={}, headers=H).status_code == 404
     assert people.lead.post("/api/defects/SHOPB-9/fixed", json={}, headers=H).status_code == 404
     with session_scope() as s:
         assert s.get(Approval, "apr_other_ws").status == "pending"
