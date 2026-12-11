@@ -192,10 +192,15 @@ def generate(key: str, body: GenerateReq, request: Request) -> dict:
     return {"run_id": run_id}
 
 
+class AutomateReq(BaseModel):
+    user: str = "tester"
+    case_ids: Optional[list[str]] = Field(default=None, min_length=1, max_length=50)
+
+
 @router.post("/stories/{key}/automate")
-def automate_story(key: str, body: GenerateReq, request: Request) -> dict:
-    """Write automation for the story's published cases that are still manual. The scripts are reviewed before anything
-    is committed."""
+def automate_story(key: str, body: AutomateReq, request: Request) -> dict:
+    """Write automation for the chosen cases of the story (or the next batch of manual ones). The scripts are reviewed
+    before anything is committed."""
     from app.governance.roles import resolve_user
     from app.testing.library import LibraryError
     from app.workflows import automation
@@ -203,10 +208,20 @@ def automate_story(key: str, body: GenerateReq, request: Request) -> dict:
     with session_scope() as s:
         project = _requirement(s, key).project
     try:
-        run_id, n = automation.begin(project, key, user)
+        run_id, n = automation.begin(project, key, user, case_ids=body.case_ids)
     except LibraryError as e:
         raise HTTPException(e.status, str(e))
     return {"run_id": run_id, "cases": n}
+
+
+@router.get("/stories/{key}/automation")
+def automation_suggestion(key: str) -> dict:
+    """The story's manual cases, each with whether it is worth automating and why."""
+    from app.testing import automation_choice
+    from app.workflows import automation
+    with session_scope() as s:
+        project = _requirement(s, key).project
+    return {"batch": automation.BATCH, "cases": automation_choice.suggest(automation.candidates(project, key), automation.BATCH)}
 
 
 @router.get("/coverage/{key}")

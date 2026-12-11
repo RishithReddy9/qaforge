@@ -8,6 +8,7 @@ from typing import Optional
 
 from app.agents import clarification
 from app.agents.base import BaseAgent, dumps
+from app.testing import automation_choice
 from app.agents.schemas import (BugReport, HealProposal, ImpactResult, InsightsReport, QAAnswer, ScriptBundle,
                                 TriageResult)
 from app.core.observability import guardrail_event, span
@@ -25,18 +26,22 @@ class AutomationEngineer(BaseAgent):
     def generate(self, story_key: str, cases: list[dict], datasets: Optional[list[dict]] = None) -> tuple[ScriptBundle, list[dict]]:
         with self.agent_run() as acc:
             files = self.tool("code.list_files", {}).get("files", [])
-            support = [f for f in files if f.startswith("tests/pages/") or f.endswith("conftest.py")]
-            support_code = {f: self.tool("code.read_file", {"path": f}).get("content", "") for f in support[:6]}
+            support, screens = automation_choice.split_files(files)
+            read = lambda names: {f: self.tool("code.read_file", {"path": f}).get("content", "") for f in names[:60]}   # noqa: E731
+            support_code = automation_choice.pick(read(support), cases, budget=16000)
+            screen_code = automation_choice.pick(read(screens), cases, budget=10000)
             live = ""
             app_url = wsx.mapping()["app_url"]
             if self.browser_available() and app_url:
-                try:  # ground locators in the real page (Microsoft Playwright MCP)
-                    live = self.browser_open(app_url)[:6000]
-                except Exception as e:  # noqa: BLE001
-                    live = f"(live page unavailable: {e})"
+                for url in automation_choice.page_urls(app_url, support_code):
+                    try:  # ground locators in the real screens (Microsoft Playwright MCP)
+                        live += f"\n--- {url}\n{self.browser_open(url)[:4000]}"
+                    except Exception as e:  # noqa: BLE001
+                        live += f"\n--- {url}\n(unavailable: {e})"
             user = (f"APPROVED TEST CASES:\n{dumps(cases, 10000)}\n\n"
                     f"TEST DATA (a case's data_ref names the set it uses; use these values):\n{dumps(datasets or [], 6000)}\n\n"
-                    f"EXISTING PAGE OBJECTS AND FIXTURES:\n{wrap_untrusted(dumps(support_code, 8000), 'repository')}"
+                    f"EXISTING PAGE OBJECTS AND FIXTURES:\n{wrap_untrusted(dumps(support_code, 20000), 'repository')}\n\n"
+                    f"THE APPLICATION'S OWN SCREENS:\n{wrap_untrusted(dumps(screen_code, 14000), 'repository')}"
                     + (f"\n\nLIVE ACCESSIBILITY SNAPSHOT OF THE APP (real browser):\n{wrap_untrusted(live, 'browser')}" if live else ""))
             bundle = self.ask(ScriptBundle, user, hint={"story": {"key": story_key}, "cases": cases})
             validations = [self.validate(f.path, f.content) for f in bundle.files]
