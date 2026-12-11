@@ -5,8 +5,12 @@ import csv
 import io
 
 from fastapi.testclient import TestClient
+from sqlalchemy import delete
 
 from app.core.observability import audit
+from app.db.base import utcnow
+from app.db.models import Approval, WorkflowRun
+from app.db.session import session_scope
 from app.governance import dashboard
 from app.main import app
 from app.reporting import detail
@@ -36,7 +40,7 @@ def test_a_change_cannot_be_decided_without_a_reason(on, monkeypatch):  # noqa: 
     assert r.status_code == 404
 
 
-def test_audit_export_is_for_admins_and_cannot_run_formulas(on, monkeypatch):  # noqa: F811
+def test_audit_trail_is_for_admins_and_the_export_cannot_run_formulas(on, monkeypatch):  # noqa: F811
     no_mfa(monkeypatch)
     admin = TestClient(app)
     setup_admin(admin)
@@ -47,11 +51,26 @@ def test_audit_export_is_for_admins_and_cannot_run_formulas(on, monkeypatch):  #
     assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
     row = list(csv.reader(io.StringIO(r.text)))[1]
     assert row[1] == "'=HYPERLINK(1)" and row[3] == "'+danger"
-    assert [e["action"] for e in tester.get("/api/governance/audit/events?search=export_probe").json()] == ["export_probe"]
+    assert tester.get("/api/governance/audit/events?search=export_probe").status_code == 403
+    assert [e["action"] for e in admin.get("/api/governance/audit/events?search=export_probe").json()] == ["export_probe"]
+
+
+def test_governance_report_shows_only_this_workspaces_approvals():
+    with session_scope() as s:
+        s.add(WorkflowRun(id="run_gov_other", workflow="story_to_tests", project="OTHERWS", subject="OTHERWS-1"))
+        s.add(Approval(id="apr_gov_other", run_id="run_gov_other", gate="review", title="Another team's secret story", status="approved",
+                       payload={}, decided_by="x", decided_at=utcnow()))
+    try:
+        assert "secret story" not in str(detail.build("governance", project="PAY"))
+        assert "secret story" in str(detail.build("governance", project="OTHERWS"))
+    finally:
+        with session_scope() as s:
+            s.execute(delete(Approval).where(Approval.id == "apr_gov_other"))
+            s.execute(delete(WorkflowRun).where(WorkflowRun.id == "run_gov_other"))
 
 
 def test_governance_and_observability_reports_export():
     for name in ("governance", "observability"):
-        r = detail.build(name, days=30)
+        r = detail.build(name, project="PAY", days=30)
         assert r["stats"] and r["sections"]
         assert detail.to_pdf(r)[:4] == b"%PDF" and r["title"] in detail.to_html(r)

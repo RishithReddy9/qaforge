@@ -125,8 +125,9 @@ LEAD_ONLY = [("post", "/api/onboarding/apps/draft", {"app_key": "x", "path": "."
              ("post", "/api/defects/BUG-1/fixed", {}),
              ("get", "/api/reports/evidence.html", None),
              ("get", "/api/reports/evidence.pdf", None)]
-ADMIN_ONLY = [("post", "/api/security/review", {}), ("get", "/api/admin/audit", None), ("get", "/api/admin/llm", None),
-              ("get", "/api/reports/audit.csv", None)]
+ADMIN_ONLY = [("post", "/api/admin/observability/test", {}), ("get", "/api/admin/audit", None), ("get", "/api/admin/llm", None),
+              ("get", "/api/reports/audit.csv", None), ("get", "/api/governance/audit/events", None),
+              ("get", "/api/governance/audit/export.csv", None)]
 
 
 def _call(client, method, path, body):

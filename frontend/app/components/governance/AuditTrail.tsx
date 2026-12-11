@@ -20,9 +20,9 @@ export function AuditTrail() {
   const [search, setSearch] = useState("");
   const [days, setDays] = useState(30);
   const query = `search=${encodeURIComponent(search)}&days=${days}`;
-  const events = useLoad<any[]>(`/api/governance/audit/events?${query}`, [query]);
-  const chain = useLoad<any>("/api/governance/audit/verify");
   const admin = useMay("admin_actions");
+  const events = useLoad<any[]>(`/api/governance/audit/events?${query}`, [query, admin]);
+  const chain = useLoad<any>("/api/governance/audit/verify");
   const { toast } = useToast();
   useEffect(() => { const t = setTimeout(() => setSearch(typed.trim()), 300); return () => clearTimeout(t); }, [typed]);
   const seal = async () => {
@@ -43,7 +43,7 @@ export function AuditTrail() {
           {v && !v.ok && <ul className="mt-2 text-sm text-rose">{v.problems.map((p: string) => <li key={p}>{p}</li>)}</ul>}
         </CardContent>
       </Card>
-      <Card>
+      {!admin ? <Card><CardContent><p className="text-sm text-muted-foreground">Only an admin can read the entries. Anyone can see above that the log has not been altered.</p></CardContent></Card> : <Card>
         <CardHeader><CardTitle>Who did what, and when</CardTitle></CardHeader>
         <CardContent>
           <div className="mb-3 flex flex-wrap items-center gap-2">
@@ -51,7 +51,7 @@ export function AuditTrail() {
             <NativeSelect size="sm" aria-label="Period" value={String(days)} onChange={(e) => setDays(Number(e.target.value))}>
               <option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option><option value="365">Last year</option>
             </NativeSelect>
-            {admin && <a className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-1.5")} href={`${API}/api/governance/audit/export.csv?${query}`}><Download className="size-4" aria-hidden />Export CSV</a>}
+            {<a className={cn(buttonVariants({ variant: "outline", size: "sm" }), "gap-1.5")} href={`${API}/api/governance/audit/export.csv?${query}`}><Download className="size-4" aria-hidden />Export CSV</a>}
           </div>
           <ErrorNote error={events.error} />
           {!events.data ? <SkeletonRows /> : !events.data.length ? <Empty>No event matches.</Empty> : (
@@ -69,7 +69,7 @@ export function AuditTrail() {
           )}
           {events.data?.length === 200 && <p className="mt-2 text-xs text-muted-foreground">Showing the newest 200. Narrow the search, or export for the full list.</p>}
         </CardContent>
-      </Card>
+      </Card>}
     </div>
   );
 }

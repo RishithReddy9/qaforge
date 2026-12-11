@@ -50,7 +50,8 @@ def governance_dashboard(days: int = 30) -> dict:
 
 
 @router.get("/governance/audit/events")
-def audit_events(search: str = "", days: int = 30, limit: int = 200) -> list[dict]:
+def audit_events(request: Request, search: str = "", days: int = 30, limit: int = 200) -> list[dict]:
+    require_role(request, "admin_actions")             # it names people and workspaces: same rule as /admin/audit
     return dashboard.audit_rows(search[:80], max(1, min(days, 365)), max(1, min(limit, 500)))
 
 

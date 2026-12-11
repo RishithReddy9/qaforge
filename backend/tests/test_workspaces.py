@@ -95,7 +95,9 @@ def test_metrics_cover_only_a_workspace_the_person_belongs_to(people):
     assert page["workspace"] == "PAY"
     for path in ("/api/governance/dashboard", "/api/admin/observability", "/api/reports/detail/observability"):
         assert people.tester.get(path, headers=in_ws(OTHER)).status_code == 403, path
-    assert people.tester.get("/api/governance/dashboard", headers=in_ws("PAY")).json()["stats"]["approvals_waiting"] == 0
+    for name in ("governance", "observability"):                    # a download link names the workspace instead
+        assert people.tester.get(f"/api/reports/detail/{name}.pdf?ws={OTHER}").status_code == 404, name
+    assert people.tester.get("/api/governance/dashboard", headers=in_ws("PAY")).json()["stats"]["workspace"] == "PAY"
     theirs = people.admin.get("/api/governance/dashboard", headers=in_ws(OTHER)).json()["stats"]
     assert theirs["approvals_waiting"] == 1 and theirs["workspace"] == OTHER
     assert people.tester.post("/api/stories/SHOPB-1/automate", json={}, headers=H).status_code == 404

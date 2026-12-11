@@ -390,7 +390,7 @@ def cost(days: int = 30) -> dict:
 
 
 # ================================================================================ governance
-def governance(days: int = 30) -> dict:
+def governance(days: int = 30, project: str = "") -> dict:
     from app.governance import audit_seal, dashboard
 
     since = utcnow() - timedelta(days=days)
@@ -401,10 +401,12 @@ def governance(days: int = 30) -> dict:
     pending = [c for c in changes if c["status"] == "pending"]
     decided = [c for c in changes if c["status"] in ("approved", "rejected") and (c["decided_at"] or "") >= since.isoformat()]
     with session_scope() as s:
-        approvals = list(s.scalars(select(Approval).where(Approval.decided_at >= since).order_by(Approval.decided_at.desc()).limit(200)))
+        mine = select(WorkflowRun.id).where(WorkflowRun.project == project)
+        approvals = list(s.scalars(select(Approval).where(Approval.run_id.in_(mine), Approval.decided_at >= since)
+                                   .order_by(Approval.decided_at.desc()).limit(200)))
     passed = sum(c["passed"] for c in ready["checks"])
     return _report(
-        "Governance report",
+        f"Governance report: {project}",
         [_stat("Release readiness", "Ready" if ready["ready"] else f"{len(ready['blockers'])} blocker(s)", "teal" if ready["ready"] else "rose",
                ready["environment"]),
          _stat("Checks passing", f"{passed}/{len(ready['checks'])}", "teal" if passed == len(ready["checks"]) else "amber"),
@@ -419,7 +421,7 @@ def governance(days: int = 30) -> dict:
          pdf.section("Change decisions", ["When", "Who", "Decision", "What", "Reason"],
                      [[(c["decided_at"] or "")[:16], c["decided_by"], c["status"], f"{c['kind']}: {c['name']}", c["note"] or "-"] for c in decided],
                      [3, 2, 2, 4, 6], empty="No change was decided in this period."),
-         pdf.section("Human approvals of AI actions", ["When", "Who", "Decision", "Gate", "What"],
+         pdf.section(f"Human approvals of AI actions in {project}", ["When", "Who", "Decision", "Gate", "What"],
                      [[_day(a.decided_at), a.decided_by or "-", a.status, a.gate, a.title] for a in approvals], [3, 2, 2, 2, 6],
                      empty="No approval was decided in this period."),
          pdf.section("Who may approve what", ["Action", "Roles", "Needs a second person"],
@@ -429,10 +431,10 @@ def governance(days: int = 30) -> dict:
 
 
 # ================================================================================ observability
-def observability(days: int = 30) -> dict:
+def observability(days: int = 30, project: str = "") -> dict:
     from app.reporting import metrics
 
-    area = metrics.observe(days, wsx.current())
+    area = metrics.observe(days, project)
     stats = [_stat(x["label"], x["value"], x["tone"], x["hint"]) for x in area["stats"]]
     return _report("Observability report", stats, area["tables"], note=f"Last {days} days. {area['note']}")
 
@@ -446,8 +448,8 @@ CATALOGUE: dict[str, tuple[str, Any, str | None, bool]] = {
     "safety": ("Safety", safety, None, False),
     "security": ("Access and security", security, "admin_actions", False),
     "cost": ("Cost and model usage", cost, "admin_actions", False),
-    "governance": ("Governance", governance, None, False),
-    "observability": ("Observability", observability, None, False),
+    "governance": ("Governance", governance, None, True),
+    "observability": ("Observability", observability, None, True),
 }
 
 
@@ -459,6 +461,8 @@ def build(name: str, *, project: str = "", story: str = "", ci_run: str = "", da
         return triage(project, ci_run)
     if name == "evals":
         return eval_trend(max(days, 180))
+    if name in ("governance", "observability"):
+        return CATALOGUE[name][1](days, project or wsx.current())
     return CATALOGUE[name][1](days)
 
 
