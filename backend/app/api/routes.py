@@ -22,7 +22,7 @@ from app.llm.gateway import gateway, load_config
 from app.llm.providers import get_provider
 from app.mcp_client.gateway import mcp_gateway
 from app.rag.graph import graph_for_requirement
-from app.services import app_settings, assignments, my_work, ops, po_replies, story_code
+from app.services import app_settings, assignments, health, my_work, ops, po_replies, story_code
 from app.workflows import engine
 from app.workspaces import context as wsx
 
@@ -594,6 +594,19 @@ def defect_fixed(key: str, request: Request) -> dict:
 
 
 # ------------------------------------------------------------------------------- admin
+@router.get("/problems")
+def problems() -> list[dict]:
+    """What has gone wrong that someone in this workspace should know about."""
+    return health.problems(wsx.current())
+
+
+@router.get("/admin/health")
+def admin_health(request: Request) -> dict:
+    from app.governance.roles import require_role
+    require_role(request, "admin_actions")
+    return health.report()
+
+
 @router.get("/admin/settings")
 def read_settings(request: Request) -> list[dict]:
     from app.governance.roles import require_role

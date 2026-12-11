@@ -25,6 +25,7 @@ export default function MyWork() {
   const { me } = useAuth();
   const { data: items, error } = usePoll<any[]>("/api/my-work", 5000, () => true);
   const { data: notices } = usePoll<any[]>("/api/notices", 15000, () => true);
+  const { data: problems } = usePoll<any[]>("/api/problems", 30000, () => true);
   const count = items?.length ?? 0;
 
   return (
@@ -33,6 +34,19 @@ export default function MyWork() {
         <Link href="/review" className={buttonVariants({ variant: "outline" })}>All approvals</Link>
       </PageHeader>
       <ErrorNote error={error} />
+      {problems && problems.length > 0 && (
+        <div role="alert" className="mb-6 rounded-2xl border border-rose/30 bg-rose-soft p-4 text-sm">
+          <div className="font-extrabold text-rose">Something is wrong</div>
+          <ul className="mt-2 space-y-2">
+            {problems.map((x) => (
+              <li key={`${x.kind}-${x.title}`}>
+                <div className="font-semibold text-heading">{x.href ? <Link href={x.href} className="underline underline-offset-2">{x.title}</Link> : x.title}</div>
+                <div className="wrap-anywhere text-muted-foreground">{x.detail}</div>
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
 
       <section data-tour="my-work" className="qf-sidebar mb-6 overflow-hidden rounded-3xl p-5 text-sidebar-foreground ring-1 ring-sidebar-border sm:p-8">
         {!items ? <Skeleton className="h-32 w-full bg-sidebar-accent" /> : (

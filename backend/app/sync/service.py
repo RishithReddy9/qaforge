@@ -21,7 +21,7 @@ from app.core.redaction import clean
 from app.db.base import utcnow
 from app.db.models import SyncRun
 from app.db.session import session_scope
-from app.services import story_code
+from app.services import health, story_code
 
 log = logging.getLogger("qaforge.sync")
 ATTEMPTS = 3
@@ -173,7 +173,9 @@ def scheduler(stop: threading.Event) -> None:
                 return
             try:
                 run_sync(key, trigger)
-            except Exception:  # noqa: BLE001
+                health.beat("sync")
+            except Exception as e:  # noqa: BLE001
+                health.beat("sync", str(e))
                 log.exception("scheduled sync %s failed", key)
         trigger = "schedule"
         minutes = interval_minutes()

@@ -49,5 +49,6 @@ class WorkspaceMiddleware(BaseHTTPMiddleware):
         if requested and not exempt and not acc.allows(requested):
             guardrail_event("action", "workspace_membership", "blocked", {"user": acc.user, "workspace": requested, "path": path})
             return JSONResponse({"detail": "You are not a member of that workspace.", "code": "workspace_forbidden"}, status_code=403)
+        request.scope["qaforge.access"] = acc                   # for the request log
         with context.request_access(acc):
             return await call_next(request)

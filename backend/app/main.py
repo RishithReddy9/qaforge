@@ -24,11 +24,12 @@ from app.api.workspace_routes import router as workspace_router
 from app.workspaces.middleware import WorkspaceMiddleware
 from app.core.config import settings
 from app.core.observability import setup_logging
+from app.core.request_log import RequestLogMiddleware
 from app.db.session import init_db
 from app.llm import pricing
 from app.sync import service as sync
 from app.workspaces import service as workspaces
-from app.services import app_settings
+from app.services import app_settings, health
 from app.workflows import engine
 from app.workflows import automation, failure_triage, manual_bug, story_to_tests  # noqa: F401  (register workflows)
 
@@ -46,9 +47,11 @@ def _ci_poller() -> None:
         for key in poll_targets():
             try:
                 r = poll_ci_once(key)
+                health.beat(f"ci_poll:{key}")
                 if r.get("triage_started"):
                     log.info("CI poll %s: %s new failure(s) sent to triage", key, r["triage_started"])
             except Exception as e:  # noqa: BLE001
+                health.beat(f"ci_poll:{key}", str(e))
                 log.warning("CI poll %s failed (will retry): %s", key, e)
         _stop.wait(max(15, settings.ci_poll_seconds))
 
@@ -66,7 +69,9 @@ def _housekeeping() -> None:
             if policy().get("retention_autorun") and time.time() - last_purge > 86400:
                 retention.purge(dry_run=False, automatic=True)
                 last_purge = time.time()
+            health.beat("housekeeping")
         except Exception as e:  # noqa: BLE001
+            health.beat("housekeeping", str(e))
             log.warning("housekeeping failed (will retry): %s", e)
         _stop.wait(3600)
 
@@ -95,6 +100,7 @@ async def lifespan(_: FastAPI):
 app = FastAPI(title="QAForge API", version="1.0.0", lifespan=lifespan)
 app.add_middleware(WorkspaceMiddleware)   # innermost: runs after sign-in, enforces workspace membership
 app.add_middleware(AuthMiddleware)        # runs inside CORS, so its 401s still carry the CORS headers
+app.add_middleware(RequestLogMiddleware)
 app.add_middleware(CORSMiddleware, allow_origins=[settings.frontend_origin, "http://127.0.0.1:3000"], allow_credentials=True,
                    allow_methods=["*"], allow_headers=["*"])
 app.add_exception_handler(AuthError, auth_error_handler)
@@ -111,5 +117,6 @@ app.include_router(cycle_router)
 
 
 @app.get("/health")
-def health() -> dict:
-    return {"status": "ok"}
+def health_check() -> dict:
+    """For a load balancer or a person without an account: up or not. The detail is at /api/admin/health."""
+    return {"status": health.status()}

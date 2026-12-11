@@ -10,6 +10,7 @@ import contextvars
 import json
 import os
 import logging
+from logging.handlers import RotatingFileHandler
 import sys
 import time
 from contextlib import contextmanager
@@ -32,6 +33,9 @@ class JsonFormatter(logging.Formatter):
         ctx = current_run.get()
         if ctx:
             payload["run_id"] = ctx.run_id
+        for key in ("request_id", "user", "workspace", "status", "ms"):     # set by the request log
+            if (value := record.__dict__.get(key)) is not None:
+                payload[key] = value
         if record.exc_info:
             payload["exc"] = self.formatException(record.exc_info)
         return json.dumps(payload, default=str)
@@ -45,8 +49,18 @@ def setup_logging() -> None:
     h.setFormatter(JsonFormatter())
     h._qaforge = True  # type: ignore[attr-defined]
     root.addHandler(h)
+    try:                                                     # the same lines in a file that rotates: 5 x 5 MB
+        folder = settings.data_dir / "logs"
+        folder.mkdir(parents=True, exist_ok=True)
+        f = RotatingFileHandler(folder / "qaforge.log", maxBytes=5_000_000, backupCount=5, encoding="utf-8")
+        f.setFormatter(JsonFormatter())
+        f._qaforge = True  # type: ignore[attr-defined]
+        root.addHandler(f)
+    except OSError as e:
+        root.warning("could not write the log file: %s", e)
     root.setLevel(settings.log_level)
-    for noisy in ("httpx", "httpcore", "openai", "mcp", "uvicorn.access"):
+    # these write whole URLs, query strings included
+    for noisy in ("httpx", "httpcore", "httpx2", "httpcore2", "openai", "mcp", "uvicorn.access"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
