@@ -4,6 +4,7 @@ from __future__ import annotations
 from sqlalchemy import func, select
 
 from app.agents.ops_agents import ImpactAnalyzer, Insights
+from app.core.redaction import clean
 from app.core.observability import RunContext, audit, run_context, span
 from app.db.base import utcnow
 from app.db.models import (Defect, Failure, QuarantinedTest, Requirement, TestCase, TestResult, TestRun, TraceLink,
@@ -44,7 +45,7 @@ def _sync_ci(project: str) -> dict:
                 tr.status = full.get("status", tr.status)
                 for t in full.get("results", []):
                     s.add(TestResult(test_run_id=tr.id, test_name=t["test"], status=t["status"],
-                                     duration_ms=t.get("duration_ms", 0), error=t.get("error", "")))
+                                     duration_ms=t.get("duration_ms", 0), error=clean(t.get("error", ""))))
             if tr is None:
                 from datetime import datetime
                 try:
@@ -57,13 +58,13 @@ def _sync_ci(project: str) -> dict:
                 s.flush()
                 for t in full.get("results", []):
                     s.add(TestResult(test_run_id=tr.id, test_name=t["test"], status=t["status"],
-                                     duration_ms=t.get("duration_ms", 0), error=t.get("error", "")))
+                                     duration_ms=t.get("duration_ms", 0), error=clean(t.get("error", ""))))
             for t in full.get("results", []):
                 if t["status"] == "failed":
                     f = s.scalar(select(Failure).where(Failure.ci_run_id == ext, Failure.test_name == t["test"]))
                     if f is None:
                         s.add(Failure(project=project, ci_run_id=ext, test_name=t["test"],
-                                      evidence={"error": t.get("error", "")}))
+                                      evidence={"error": clean(t.get("error", ""))}))
                         new_failures += 1
     from app.coverage import service as coverage
     measured = coverage.collect(project, runs)
@@ -118,7 +119,7 @@ def _simple_run(workflow: str, project: str, subject: str):
 def _finish_run(run_id: str, result: dict, ctx: RunContext, error: str = "") -> None:
     with session_scope() as s:
         wr = s.get(WorkflowRun, run_id)
-        wr.status, wr.result, wr.error = ("failed" if error else "completed"), result, error
+        wr.status, wr.result, wr.error = ("failed" if error else "completed"), result, clean(error)
         wr.tokens, wr.steps, wr.ended_at, wr.current_step = ctx.tokens_used, ctx.steps, utcnow(), "done"
 
 

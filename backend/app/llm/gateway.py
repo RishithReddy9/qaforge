@@ -29,6 +29,7 @@ from pydantic import BaseModel
 
 from app.core.config import settings
 from app.core.observability import current_run, guardrail_event, span
+from app.core.redaction import clean
 from app.safety import agent_limits
 from app.guardrails.input_guards import redactor
 from app.guardrails.output_guards import SchemaError, validate_schema
@@ -307,9 +308,9 @@ class LLMGateway:
         try:
             with session_scope() as s:
                 s.add(LLMCall(run_id=current_run_id(), agent=agent, tier=tier, provider=provider, model=model,
-                              fallback_used=fallback_used, fallback_reason=fallback_reason[:1000], attempts=attempts,
+                              fallback_used=fallback_used, fallback_reason=clean(fallback_reason)[:1000], attempts=clean(attempts),
                               external=external, sensitive=sensitive, tokens_in=tin, tokens_out=tout,
-                              latency_ms=latency, cost_usd=cost, cache_hit=cache_hit, status=status, error=error))
+                              latency_ms=latency, cost_usd=cost, cache_hit=cache_hit, status=status, error=clean(error)))
         except Exception as e:  # pragma: no cover
             log.debug("llm call record failed: %s", e)
 

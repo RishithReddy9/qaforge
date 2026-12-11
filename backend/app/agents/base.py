@@ -12,6 +12,7 @@ from pydantic import BaseModel
 
 from app.agents.registry import AgentSpec, get_spec, load_prompt
 from app.core.observability import current_run, current_run_id, guardrail_event, span
+from app.core.redaction import clean
 from app.db.base import utcnow
 from app.db.models import AgentRun, AgentSetting
 from app.db.session import session_scope
@@ -72,7 +73,7 @@ class BaseAgent:
                       version=self.spec.version):
                 yield acc
         except Exception as e:
-            status, err = "error", f"{type(e).__name__}: {e}"[:1000]
+            status, err = "error", clean(f"{type(e).__name__}: {e}")[:1000]
             raise
         finally:
             _acc.reset(tok)

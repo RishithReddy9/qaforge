@@ -17,6 +17,7 @@ from dataclasses import dataclass, field
 from typing import Any, Iterator, Optional
 
 from app.core.config import settings
+from app.core.redaction import clean
 from app.db.base import new_id, utcnow
 
 # ------------------------------------------------------------------------------- logging
@@ -210,6 +211,9 @@ def span(name: str, kind: str, **attributes: Any) -> Iterator[dict]:
         _current_span.reset(tok)
         if kind == "tool" and attrs.get("ok") is False:
             status = "error"                    # the tool answered, and its answer was an error
+        for key in ("error", "attempts"):       # error texts can quote what was sent: redact before storing or exporting
+            if attrs.get(key):
+                attrs[key] = clean(attrs[key])
         dur = int((time.perf_counter() - t0) * 1000)
         if otel_span is not None:
             for k, v in attrs.items():

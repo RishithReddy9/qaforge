@@ -26,6 +26,7 @@ import yaml
 
 from app.core.config import ROOT_DIR, settings
 from app.core.observability import audit, guardrail_event, span
+from app.core.redaction import clean
 from app.governance import approvals
 
 log = logging.getLogger("qaforge.mcp")
@@ -272,10 +273,9 @@ class MCPGateway:
             error = data.get("error") if isinstance(data, dict) else None
             sp["ok"] = not error
             if error:
-                from app.guardrails.input_guards import redactor
-                sp["error"] = redactor.redact(str(error)).text[:300]
+                sp["error"] = str(error)[:300]             # redacted when the span is written
         if is_write(logical) or (isinstance(data, dict) and data.get("error")):
-            audit(actor, "tool_call", logical, {"args": _short(args), "result": _short(data), "approval": approval_id,
+            audit(actor, "tool_call", logical, {"args": _short(clean(args)), "result": _short(clean(data)), "approval": approval_id,
                                                 "workspace": ws_map["key"]})
         return data
 

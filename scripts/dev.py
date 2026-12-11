@@ -111,7 +111,7 @@ def cmd_setup() -> None:
 
 
 def cmd_reset() -> None:
-    for name in ("qaforge.db", "qaforge.db-wal", "qaforge.db-shm", "checkpoints.db", "checkpoints.db-wal", "checkpoints.db-shm"):
+    for name in ("qaforge.db", "qaforge.db-wal", "qaforge.db-shm", "checkpoints.db", "checkpoints.db-wal", "checkpoints.db-shm", "audit_anchor.jsonl"):
         (DATA / name).unlink(missing_ok=True)
     shutil.rmtree(DATA / "tool_state", ignore_errors=True)
     if (SAMPLE / ".git").exists():

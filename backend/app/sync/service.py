@@ -17,6 +17,7 @@ from typing import Optional
 from sqlalchemy import delete, literal_column, select
 
 from app.core.observability import audit
+from app.core.redaction import clean
 from app.db.base import utcnow
 from app.db.models import SyncRun
 from app.db.session import session_scope
@@ -130,6 +131,7 @@ def _sync(key: str, trigger: str, user: str, full: bool) -> dict:
     status = "failed" if errors else "ok"
     with session_scope() as s:
         row = s.get(SyncRun, run_id)
+        errors = clean(errors)
         row.status, row.attempts, row.counts, row.errors, row.ended_at = status, attempt, counts, errors[:10], utcnow()
         s.execute(delete(SyncRun).where(SyncRun.workspace_key == key, SyncRun.started_at < utcnow() - timedelta(days=30)))
     audit(user, "workspace_synced" if status == "ok" else "workspace_sync_failed", key,

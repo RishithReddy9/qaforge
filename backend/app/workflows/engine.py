@@ -13,6 +13,7 @@ from langgraph.types import Command, interrupt
 
 from app.core.config import settings
 from app.core.observability import RunContext, audit, run_context, span
+from app.core.redaction import clean
 from app.db.base import utcnow
 from app.db.models import Approval, WorkflowRun
 from app.db.session import session_scope
@@ -150,7 +151,7 @@ def _execute(workflow: str, run_id: str, project: str, payload: Any, user: str) 
                 result = {k: v for k, v in (out or {}).items() if k in ("summary", "outcome")}
             except Exception as e:  # noqa: BLE001
                 log.exception("workflow %s failed", run_id)
-                status, err = "failed", f"{type(e).__name__}: {e}"[:2000]
+                status, err = "failed", clean(f"{type(e).__name__}: {e}")[:2000]
         with session_scope() as s:
             wr = s.get(WorkflowRun, run_id)
             wr.status, wr.error = status, err

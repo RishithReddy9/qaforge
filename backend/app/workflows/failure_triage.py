@@ -15,6 +15,7 @@ from sqlalchemy import select
 from app.agents.ops_agents import BugReporter, CannotHeal, FailureTriage, SelfHealing
 from app.core.config import settings
 from app.core.observability import audit
+from app.core.redaction import clean
 from app.db.base import utcnow
 from app.db.models import Defect, Failure, QuarantinedTest, Script
 from app.db.session import session_scope
@@ -54,7 +55,8 @@ def collect(state: TriageState) -> dict:
         if f is None:
             f = Failure(project=state["project"], ci_run_id=state["ci_run_id"], test_name=state["test"])
             s.add(f)
-        f.workflow_run_id, f.evidence, f.status = state["run_id"], {k: ev[k] for k in ev if k not in ("diff",)}, "collecting"
+        f.workflow_run_id, f.status = state["run_id"], "collecting"
+        f.evidence = clean({k: ev[k] for k in ev if k not in ("diff",)})          # CI logs can hold secrets
         s.flush()
         fid = f.id
     return {"evidence": ev, "failure_id": fid, "gate_counts": {}}
