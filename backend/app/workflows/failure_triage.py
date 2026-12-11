@@ -1,9 +1,9 @@
 """Workflow 2 (PDF 8.2): CI failure → evidence → classification → action.
 
 product_bug → duplicate check + bug draft → human gate → filed in Jira
-flaky       → quarantine (L3) + flaky report to Slack
+flaky       → quarantine + a notice in the web app
 script_locator → Self-Healing proposal → human gate → branch + patch
-environment / test_data → notify DevOps + re-run (L3)
+environment / test_data → a notice in the web app + re-run
 Low confidence (< TRIAGE_CONFIDENCE_THRESHOLD) → human chooses the category first."""
 from __future__ import annotations
 
@@ -21,6 +21,7 @@ from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
 from app.memory.service import add_episode
 from app.rag.graph import link
+from app.services import notices
 from app.workflows.publish import publish_pr
 from app.workflows.engine import bump, gate, register, save_result, set_step
 
@@ -148,8 +149,8 @@ def quarantine(state: TriageState) -> dict:
         s.merge(q)
         f = s.get(Failure, state["failure_id"])
         f.status, f.action = "actioned", f"Quarantined (flakiness {score})"
-    mcp_gateway.call("failure_triage", "slack.post_message", {"channel": "#qa-payments", "text":
-                     f"QAForge quarantined flaky test {state['test']} (flakiness {score}, history {hist}). Added to the weekly flaky report."})
+    notices.add(state["project"], "flaky test", f"Quarantined flaky test {state['test']}",
+                f"Flakiness {score}. Recent results: {', '.join(map(str, hist))}.\n{state['triage']['explanation']}", state["run_id"])
     return {"outcome": f"Quarantined {state['test']}"}
 
 
@@ -208,14 +209,15 @@ def publish_heal(state: TriageState) -> dict:
 
 
 def notify_env(state: TriageState) -> dict:
-    set_step(state["run_id"], "notify_devops")
-    mcp_gateway.call("failure_triage", "slack.post_message", {"channel": "#devops", "text":
-                     f"QAForge: {state['test']} in {state['ci_run_id']} failed due to {state['category']}: {state['triage']['explanation']}"})
-    mcp_gateway.call("failure_triage", "ci.rerun_job", {"run_id": state["ci_run_id"], "reason": "environment issue"})
+    set_step(state["run_id"], "notify_team")
+    kind = "test data" if state["category"] == "test_data" else "environment"
+    notices.add(state["project"], kind, f"{state['test']} failed because of a {kind} problem",
+                f"Run {state['ci_run_id']}. A re-run was requested.\n{state['triage']['explanation']}", state["run_id"])
+    mcp_gateway.call("failure_triage", "ci.rerun_job", {"run_id": state["ci_run_id"], "reason": f"{kind} problem"})
     with session_scope() as s:
         f = s.get(Failure, state["failure_id"])
-        f.status, f.action = "actioned", "DevOps notified; re-run queued"
-    return {"outcome": "DevOps notified; re-run queued"}
+        f.status, f.action = "actioned", "Team notified; re-run queued"
+    return {"outcome": "Team notified; re-run queued"}
 
 
 def finish(state: TriageState) -> dict:

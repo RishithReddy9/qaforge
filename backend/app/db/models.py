@@ -652,3 +652,15 @@ class CaseAutomation(Base):
     case_id: Mapped[str] = mapped_column(String(40), primary_key=True)
     test_name: Mapped[str] = mapped_column(String(200), primary_key=True)
     path: Mapped[str] = mapped_column(String(400), default="")
+
+
+class Notice(Base):
+    """Something people should know that needs no approval: a flaky test, an environment problem, bad test data."""
+    __tablename__ = "notices"
+    id: Mapped[str] = _id("ntc_")
+    project: Mapped[str] = mapped_column(String(20), index=True)
+    kind: Mapped[str] = mapped_column(String(20))
+    title: Mapped[str] = mapped_column(String(200))
+    body: Mapped[str] = mapped_column(Text, default="")
+    run_id: Mapped[str] = mapped_column(String(60), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)

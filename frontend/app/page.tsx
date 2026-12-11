@@ -26,6 +26,7 @@ export default function Dashboard() {
   const { data: m, error } = usePoll<any>("/api/insights", 5000, () => true);
   const { data: runs } = usePoll<any[]>("/api/runs?limit=12", 3000, () => true);
   const { data: approvals } = usePoll<any[]>("/api/approvals", 3000, () => true);
+  const { data: notices } = usePoll<any[]>("/api/notices", 10000, () => true);
   const { data: stories } = usePoll<any[]>("/api/stories", 10000, () => true);
   const focus = stories?.find((s) => s.status === "Ready for QA") || stories?.find((s) => /refund/i.test(s.title)) || stories?.[0];
   const [report, setReport] = useState<any>(null);
@@ -177,6 +178,21 @@ export default function Dashboard() {
                     <Link href={`/runs/${a.run_id}`} className="block rounded-lg border px-3 py-2 transition-colors hover:border-ember/70 hover:bg-muted/50">
                       <div className="flex items-center gap-2"><Badge variant="amber">{a.gate}</Badge><span className="text-xs text-muted-foreground">{a.subject}</span></div>
                       <div className="mt-1 text-sm font-semibold text-heading">{a.title}</div>
+                    </Link>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </CardContent></Card>
+
+          <Card><CardHeader><CardTitle>Notices</CardTitle></CardHeader><CardContent>
+            {!notices?.length ? <Empty>No flaky, environment or test data problems reported.</Empty> : (
+              <ul className="space-y-2">
+                {notices.slice(0, 5).map((n) => (
+                  <li key={n.id}>
+                    <Link href={n.run_id ? `/runs/${n.run_id}` : "/triage"} className="block rounded-lg border px-3 py-2 transition-colors hover:border-ember/70 hover:bg-muted/50">
+                      <div className="flex items-center gap-2"><Badge variant={n.kind === "flaky test" ? "amber" : "gray"}>{n.kind}</Badge><span className="text-xs text-muted-foreground">{fmtDate(n.created_at)}</span></div>
+                      <div className="mt-1 break-words text-sm font-semibold text-heading">{n.title}</div>
                     </Link>
                   </li>
                 ))}

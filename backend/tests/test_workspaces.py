@@ -277,3 +277,11 @@ def test_incremental_fetch_returns_only_recent_changes():
         recent = mcp_gateway.call("ingestion", "jira.list_all", {"project": "PAY", "updated_since_minutes": 5})["issues"]
         every = mcp_gateway.call("ingestion", "jira.list_all", {"project": "PAY"})["issues"]
     assert "PAY-460" in {i["key"] for i in recent} and len(recent) < len(every)
+
+
+def test_notices_are_only_those_of_a_workspace_the_person_belongs_to(people):
+    from app.services import notices
+    notices.add(OTHER, "environment", "Their private outage", run_id="run_notice_other_ws")
+    assert people.tester.get("/api/notices", headers=in_ws(OTHER)).status_code == 403
+    assert "private outage" not in people.tester.get("/api/notices", headers=in_ws("PAY")).text
+    assert "private outage" in people.admin.get("/api/notices", headers=in_ws(OTHER)).text

@@ -41,12 +41,6 @@ servers:
     command: python
     args: [mcp-servers/code_local.py]
     namespaces: [code]
-  notify:
-    transport: stdio
-    command: python
-    args: [mcp-servers/notify_mock.py]
-    namespaces: [slack]
-
   # ---- Real browser: Microsoft Playwright MCP (official; needs Node.js + Google Chrome) -------
   playwright:
     enabled_if: "PLAYWRIGHT_MCP_ENABLED==true"
@@ -67,4 +61,3 @@ auto_allowed_writes:
   - jira.add_comment
   - ci.rerun_job
   - ci.quarantine_test
-  - slack.post_message

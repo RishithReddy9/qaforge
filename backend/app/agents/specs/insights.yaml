@@ -8,7 +8,6 @@ rag_scopes: []
 mcp_tools:
 - jira.search
 - ci.list_runs
-- slack.post_message
 limits:
   max_steps: 3
   max_tokens: 20000

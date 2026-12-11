@@ -16,7 +16,6 @@ mcp_tools:
 - code.recent_commits
 - ci.rerun_job
 - ci.quarantine_test
-- slack.post_message
 limits:
   max_steps: 6
   max_tokens: 40000

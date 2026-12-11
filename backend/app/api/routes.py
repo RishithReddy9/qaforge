@@ -416,6 +416,12 @@ def impact(body: ImpactReq) -> dict:
     return ops.run_impact(wsx.current(), body.base, body.head)
 
 
+@router.get("/notices")
+def notices_list() -> list[dict]:
+    from app.services import notices
+    return notices.recent(wsx.current())
+
+
 @router.get("/insights")
 def insights() -> dict:
     return ops.compute_metrics(wsx.current())

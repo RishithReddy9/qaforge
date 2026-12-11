@@ -130,9 +130,6 @@ def run_impact(project: str, base: str = "HEAD~1", head: str = "HEAD") -> dict:
             selected = [t.model_dump() for t in res.selected_tests]
             total = len(extra["all_tests"]) or 1
             saving = round(100 * (1 - len(selected) / total)) if selected else 0
-            mcp_gateway.call("impact_analyzer", "slack.post_message", {"channel": "#qa-payments", "text":
-                             f"QAForge impact analysis for {base}..{head}: {len(selected)}/{total} tests selected "
-                             f"({saving}% less regression). Modules: {', '.join(res.changed_modules)}."})
             out = {"summary": res.summary, "changed_modules": res.changed_modules, "changed_files": extra["changed_files"],
                    "selected_tests": selected, "total_tests": total, "runtime_saving_pct": saving}
             _finish_run(run_id, out, ctx)

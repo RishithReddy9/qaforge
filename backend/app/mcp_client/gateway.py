@@ -49,7 +49,7 @@ SYSTEM_ALLOWLISTS = {
                   "code.list_files", "code.read_file", "ci.list_runs",
                   "ci.get_run", "ci.get_coverage"],
     "api": ["jira.get_issue", "jira.search", "ci.list_runs", "ci.get_run", "ci.get_test_evidence", "ci.get_coverage",
-            "slack.list_messages", "code.recent_commits", "code.get_diff"],
+            "code.recent_commits", "code.get_diff"],
     "connect_check": ["jira.search", "confluence.search", "ci.list_runs",
                       "browser.browser_navigate", "browser.browser_snapshot", "browser.browser_close"],
     "evals": ["jira.get_issue", "jira.search", "ci.list_runs", "ci.get_test_evidence", "ci.get_test_history",
