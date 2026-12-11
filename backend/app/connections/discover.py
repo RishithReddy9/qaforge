@@ -1,10 +1,14 @@
 """Read-only calls that list what the saved (or just-typed) credentials can see, so people pick from lists instead of typing keys."""
 from __future__ import annotations
 
+import base64
+import io
 import os
+import zipfile
 from typing import Any, Optional
 
 import httpx
+import yaml
 
 from app.core import netguard as _netguard
 from app.connections.store import effective
@@ -129,6 +133,95 @@ def github_branches(values: dict, repo: str) -> list[dict]:
     api = os.getenv("GITHUB_API_URL", "https://api.github.com")
     d = _get(f"{api}/repos/{repo}/branches", bearer=tok, headers=GH_HEADERS, params={"per_page": 100})
     return [{"key": b["name"], "name": b["name"]} for b in d]
+
+
+MAX_ARTIFACT_BYTES = 50_000_000
+
+
+def _download(url: str, bearer: str) -> bytes:
+    """An artifact zip. GitHub redirects to a signed address; httpx drops the token when the host changes."""
+    try:
+        _netguard.guard_host(httpx.URL(url).host)
+        with httpx.Client(verify=_tls_for(os.getenv("REAL_TOOLS_CA_BUNDLE", "")), timeout=60, follow_redirects=True) as c:
+            r = c.get(url, headers={**GH_HEADERS, "Authorization": f"Bearer {bearer}"})
+    except Exception as e:  # noqa: BLE001
+        raise DiscoverError(_explain(e))
+    if r.status_code >= 400:
+        raise DiscoverError(f"HTTP {r.status_code} while downloading the artifact")
+    if len(r.content) > MAX_ARTIFACT_BYTES:
+        raise DiscoverError("the artifact is larger than 50 MB")
+    return r.content
+
+
+def check_repo(repo: str, workflow: str = "", branch: str = "") -> list[dict]:
+    """What QAForge needs from a repository, one line each: {title, ok, detail}. Reads only; starts nothing."""
+    workflow, branch = workflow or "ui-tests.yml", branch or "main"
+    token = _val({}, "GITHUB_ACTIONS_TOKEN")
+    api = os.getenv("GITHUB_API_URL", "https://api.github.com")
+    out: list[dict] = []
+
+    def add(title: str, ok: bool, detail: str) -> None:
+        out.append({"title": title, "ok": bool(ok), "detail": detail})
+
+    def get(path: str, **kw: Any) -> Any:
+        return _get(f"{api}/repos/{repo}{path}", bearer=token, headers=GH_HEADERS, **kw)
+
+    if not token:
+        add("GitHub is connected", False, "Add a GitHub token in step 1.")
+        return out
+    if not repo:
+        add("A repository is chosen", False, "Choose the repository on this workspace.")
+        return out
+    try:
+        info = get("")
+    except DiscoverError as e:
+        add("The token can see the repository", False, f"{repo}: {e}")
+        return out
+    add("The token can see the repository", True, repo)
+    push = bool((info.get("permissions") or {}).get("push"))
+    add("Contents: read and write", push, "ok" if push else "Give the token Contents: Read and write (QAForge pushes fix branches).")
+    for title, path, need in (("Pull requests: read", "/pulls", "Pull requests: Read and write"),
+                              ("Actions: read", "/actions/workflows", "Actions: Read and write")):
+        try:
+            get(path, params={"per_page": 1})
+            add(title, True, "ok")
+        except DiscoverError as e:
+            add(title, False, f"Give the token {need}. ({e})")
+
+    where = f".github/workflows/{workflow} on branch {branch}"
+    try:
+        text = base64.b64decode(get(f"/contents/.github/workflows/{workflow}", params={"ref": branch})["content"]).decode("utf-8", "replace")
+        doc = yaml.safe_load(text) or {}
+        on = doc.get("on", doc.get(True))                               # YAML reads a bare `on:` as the boolean true
+        can_start = "workflow_dispatch" in (on if isinstance(on, (dict, list)) else [on])
+        add("QAForge can start the workflow", can_start,
+            "It has a workflow_dispatch trigger. Starting it also needs Actions: Read and write, which GitHub only shows when a run is started."
+            if can_start else f"Add `workflow_dispatch:` under `on:` in {where}.")
+    except (DiscoverError, KeyError, ValueError, AttributeError, yaml.YAMLError) as e:
+        add("QAForge can start the workflow", False, f"Could not read {where}: {str(e)[:160]}")
+
+    results = "A run uploads the test results"
+    try:
+        runs = get(f"/actions/workflows/{workflow}/runs", params={"status": "completed", "branch": branch, "per_page": 5}).get("workflow_runs", [])
+        if not runs:
+            add(results, False, f"{workflow} has no finished run on {branch} yet. Start one in GitHub's Actions tab, then check again.")
+            return out
+        latest = runs[0]
+        artifacts = get(f"/actions/runs/{latest['id']}/artifacts").get("artifacts", [])
+        reports = next((a for a in artifacts if a["name"] == "reports" and not a.get("expired")), None)
+        if reports is None:
+            have = ", ".join(a["name"] for a in artifacts) or "none"
+            add(results, False, f"Run #{latest['run_number']} has no artifact named `reports` (its artifacts: {have}). "
+                                "Upload junit.xml in an artifact with that name.")
+            return out
+        with zipfile.ZipFile(io.BytesIO(_download(reports["archive_download_url"], token))) as z:
+            names = z.namelist()
+        found = any(n.endswith("junit.xml") for n in names)
+        add(results, found, f"Run #{latest['run_number']} uploaded junit.xml." if found
+            else f"The `reports` artifact of run #{latest['run_number']} has no junit.xml (it holds: {', '.join(names[:5]) or 'nothing'}).")
+    except (DiscoverError, KeyError, zipfile.BadZipFile) as e:
+        add(results, False, f"Could not check the latest run: {str(e)[:160]}")
+    return out
 
 
 def test(system: str, values: dict) -> dict:

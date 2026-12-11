@@ -25,6 +25,13 @@ export function WorkspaceStep({ workspaces, onSaved }: { workspaces: Opt[]; onSa
   const [branches, setBranches] = useState<Opt[]>([]);
   const [busy, setBusy] = useState(false);
   const [ownFolder, setOwnFolder] = useState(false);
+  const [check, setCheck] = useState<{ key: string; items: { title: string; ok: boolean; detail: string }[] | null } | null>(null);
+
+  const checkGitHub = async (key: string) => {
+    setCheck({ key, items: null });
+    try { setCheck({ key, items: await get(`/api/workspaces/${key}/github-check`) }); }
+    catch (e: any) { toast(e.message, "error"); setCheck(null); }
+  };
 
   useEffect(() => { get("/api/workspaces/choices").then(setChoices).catch((e) => toast(e.message, "error")); }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -93,12 +100,32 @@ export function WorkspaceStep({ workspaces, onSaved }: { workspaces: Opt[]; onSa
               <TableRow key={w.key}>
                 <TableCell data-label="Jira project" className="font-mono text-xs font-bold">{w.key}</TableCell>
                 <TableCell data-label="Name">{w.name}</TableCell>
-                <TableCell className="text-right"><Button size="sm" variant="outline" onClick={() => edit(w.key)}>Edit mapping</Button></TableCell>
+                <TableCell className="text-right">
+                  <div className="flex flex-wrap justify-end gap-2">
+                    <Button size="sm" variant="outline" onClick={() => checkGitHub(w.key)}>Check GitHub</Button>
+                    <Button size="sm" variant="outline" onClick={() => edit(w.key)}>Edit mapping</Button>
+                  </div>
+                </TableCell>
               </TableRow>
             ))}
           </TableBody></Table>
         )}
       </CardContent></Card>
+
+      {check && (
+        <Card><CardHeader><CardTitle>GitHub check · {check.key}</CardTitle></CardHeader><CardContent>
+          {!check.items ? <p role="status" className="text-sm text-muted-foreground">Checking the token, the workflow and the latest run…</p> : (
+            <ul className="space-y-2" role="status">
+              {check.items.map((c) => (
+                <li key={c.title} className="flex items-start gap-2.5 text-sm">
+                  <Badge variant={c.ok ? "teal" : "rose"} className="mt-0.5 shrink-0">{c.ok ? "ok" : "missing"}</Badge>
+                  <div className="min-w-0"><div className="font-semibold text-heading">{c.title}</div><div className="break-words text-muted-foreground">{c.detail}</div></div>
+                </li>
+              ))}
+            </ul>
+          )}
+        </CardContent></Card>
+      )}
 
       <Card><CardHeader><CardTitle>{editing ? `Edit ${editing}` : "Create a workspace"}</CardTitle></CardHeader><CardContent>
         {choices?.errors?.length > 0 && <ul className="mb-3 text-sm text-rose">{choices.errors.map((e: string) => <li key={e}>{e}</li>)}</ul>}

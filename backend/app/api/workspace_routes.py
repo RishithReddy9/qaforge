@@ -6,6 +6,7 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
+from app.connections import discover
 from app.coverage import service as coverage
 from app.governance.roles import enforced, require_role, resolve_user, role_of
 from app.sync import service as sync
@@ -88,6 +89,14 @@ def suggest(request: Request, jira_project: str, name: str = "") -> dict:
 def workspace(key: str, request: Request) -> dict:
     require_role(request, "admin_actions")
     return _wrap(service.get, key.upper())
+
+
+@router.get("/workspaces/{key}/github-check")
+def github_check(key: str, request: Request) -> list[dict]:
+    """What is missing in this workspace's repository, line by line."""
+    require_role(request, "admin_actions")                     # it uses the saved GitHub token
+    w = _wrap(service.get, key.upper())
+    return discover.check_repo(w["github_repo"], w["github_workflow"], w["github_branch"])
 
 
 @router.post("/workspaces")

@@ -124,3 +124,42 @@ def test_otherwise_everything_runs_and_it_says_so(workflow, text, tests):
 
 def test_the_sample_workflow_accepts_a_list_of_tests():
     assert github_actions_ci.takes_test_list((ROOT / "sample-app" / ".github" / "workflows" / "ui-tests.yml").read_text(encoding="utf-8"))
+
+
+# ------------------------------------------------------------------------------------- N6: the set-up check
+def check(**changes):
+    from app.connections import discover
+    return {c["title"]: c for c in discover.check_repo(**{"repo": "demo/shop", "workflow": "ui-tests.yml", "branch": "main", **changes})}
+
+
+def test_a_repository_that_has_everything_passes(workflow):
+    workflow(WITH_INPUT)
+    result = check()
+    assert all(c["ok"] for c in result.values()), result
+    assert "junit.xml" in result["A run uploads the test results"]["detail"]
+
+
+def test_the_check_says_exactly_what_is_missing(workflow, monkeypatch):
+    workflow("on: [push]\njobs: {}\n")
+    started = check()["QAForge can start the workflow"]
+    assert not started["ok"] and "workflow_dispatch" in started["detail"] and "ui-tests.yml" in started["detail"]
+    assert not check(workflow="nightly.yml")["QAForge can start the workflow"]["ok"]
+
+    from app.connections import discover
+    real = discover._get
+
+    def no_reports(url, **kw):
+        if url.endswith("/artifacts"):
+            return {"artifacts": [{"name": "coverage"}]}
+        return real(url, **kw)
+
+    monkeypatch.setattr(discover, "_get", no_reports)
+    results = check()["A run uploads the test results"]
+    assert not results["ok"] and "`reports`" in results["detail"] and "coverage" in results["detail"]
+
+
+def test_without_a_token_or_repository_it_says_so(monkeypatch):
+    monkeypatch.delenv("GITHUB_ACTIONS_TOKEN", raising=False)
+    assert "token" in check()["GitHub is connected"]["detail"]
+    monkeypatch.setenv("GITHUB_ACTIONS_TOKEN", "t")
+    assert not check(repo="")["A repository is chosen"]["ok"]

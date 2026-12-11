@@ -202,6 +202,11 @@ async def gh_dispatch(owner: str, repo: str, wf: str, request: Request):
     return Response(status_code=204)
 
 
+@app.get("/repos/{owner}/{repo}/actions/workflows")
+def gh_workflows(owner: str, repo: str):
+    return {"workflows": [{"name": "ui-tests", "path": ".github/workflows/ui-tests.yml", "state": "active"}]}
+
+
 @app.get("/repos/{owner}/{repo}/actions/workflows/{wf}/runs")
 def gh_runs(owner: str, repo: str, wf: str):
     now = time.time()
