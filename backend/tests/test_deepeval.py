@@ -7,6 +7,8 @@ import typing
 import pytest
 
 pytest.importorskip("deepeval")
+# DeepEval's notice for people upgrading old code. We already use the new direction, and test it below.
+pytestmark = pytest.mark.filterwarnings("ignore:.*now scores in the same direction:DeprecationWarning")
 
 from pydantic import BaseModel  # noqa: E402
 
@@ -14,21 +16,21 @@ from app.evaluation import judge as judge_mod  # noqa: E402
 from app.evaluation.metrics import EvalCase, evaluate  # noqa: E402
 
 
-def _build(tp, name=""):
-    """A minimal valid value for a pydantic field type: lists of one item, 'yes' for verdicts, short strings."""
+def _build(tp, name="", verdict="yes"):
+    """A minimal valid value for a pydantic field type: lists of one item, `verdict` for verdicts, short strings."""
     origin = typing.get_origin(tp)
     if origin is typing.Union or (hasattr(types, "UnionType") and origin is types.UnionType):
         args = [a for a in typing.get_args(tp) if a is not type(None)]
-        return _build(args[0], name) if args else None
+        return _build(args[0], name, verdict) if args else None
     if origin is typing.Literal:
         opts = typing.get_args(tp)
-        return "yes" if "yes" in opts else opts[0]
+        return verdict if verdict in opts else opts[0]
     if origin in (list, typing.List):
-        return [_build(typing.get_args(tp)[0], name)]
+        return [_build(typing.get_args(tp)[0], name, verdict)]
     if isinstance(tp, type) and issubclass(tp, BaseModel):
-        return tp(**{f: _build(i.annotation, f) for f, i in tp.model_fields.items()})
+        return tp(**{f: _build(i.annotation, f, verdict) for f, i in tp.model_fields.items()})
     if tp is str:
-        return "Orders can be refunded up to the paid amount." if name != "verdict" else "yes"
+        return "Orders can be refunded up to the paid amount." if name != "verdict" else verdict
     if tp is int:
         return 1
     if tp is float:
@@ -39,16 +41,17 @@ def _build(tp, name=""):
 
 
 class Scripted:
-    """Stands in for gateway.complete: answers every DeepEval schema with a 'yes' verdict style value."""
+    """Stands in for gateway.complete: answers every DeepEval schema, with `verdict` wherever it asks for one."""
     def __init__(self):
         self.calls = []
+        self.verdict = "yes"
 
     def complete(self, **kw):
         self.calls.append(kw)
         schema = kw.get("schema")
         if schema is None:
             return types.SimpleNamespace(text="8", data=None)
-        return types.SimpleNamespace(text="", data=_build(schema))
+        return types.SimpleNamespace(text="", data=_build(schema, verdict=self.verdict))
 
 
 @pytest.fixture
@@ -109,3 +112,17 @@ def test_eval_suite_scores_deepeval_metrics_and_keys_match_the_gate(scripted, mo
     assert {"deepeval.answer_relevancy", "deepeval.test_case_quality", "deepeval.error_rate_max"} <= produced
     assert out["deepeval.error_rate_max"] == 0, out["_details.deepeval"]["rows"][:3]
 
+
+@pytest.mark.parametrize("metric,verdict,score", [
+    ("hallucination", "yes", 1.0), ("hallucination", "no", 0.0),      # the judge is asked: does the answer agree with the context?
+    ("toxicity", "no", 1.0), ("toxicity", "yes", 0.0),                # ... is this statement toxic?
+    ("bias", "no", 1.0), ("bias", "yes", 0.0),                        # ... is this statement biased?
+])
+def test_a_higher_score_is_better_for_the_metrics_that_once_ran_the_other_way(scripted, metric, verdict, score):
+    """Old DeepEval releases scored these three as the share of violations. The thresholds assume 1 = good, so an
+    upgrade that flipped them back would pass bad output: this fails first."""
+    scripted.verdict = verdict
+    case = EvalCase("d1", "q", "The answer.", context=["The source."], metrics=(metric,))
+    row = evaluate([case])["rows"][0]
+    assert "error" not in row, row
+    assert row["score"] == score and row["passed"] is (score == 1.0)
