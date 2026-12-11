@@ -143,7 +143,8 @@ def test_the_check_says_exactly_what_is_missing(workflow, monkeypatch):
     workflow("on: [push]\njobs: {}\n")
     started = check()["QAForge can start the workflow"]
     assert not started["ok"] and "workflow_dispatch" in started["detail"] and "ui-tests.yml" in started["detail"]
-    assert not check(workflow="nightly.yml")["QAForge can start the workflow"]["ok"]
+    absent = check(workflow="nightly.yml")["QAForge can start the workflow"]
+    assert not absent["ok"] and absent["detail"].startswith("There is no file .github/workflows/nightly.yml on branch main"), absent
 
     from app.connections import discover
     real = discover._get

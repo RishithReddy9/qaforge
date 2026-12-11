@@ -198,7 +198,9 @@ def check_repo(repo: str, workflow: str = "", branch: str = "") -> list[dict]:
             "It has a workflow_dispatch trigger. Starting it also needs Actions: Read and write, which GitHub only shows when a run is started."
             if can_start else f"Add `workflow_dispatch:` under `on:` in {where}.")
     except (DiscoverError, KeyError, ValueError, AttributeError, yaml.YAMLError) as e:
-        add("QAForge can start the workflow", False, f"Could not read {where}: {str(e)[:160]}")
+        add("QAForge can start the workflow", False,
+            f"There is no file {where}. Check the workflow file and branch on this workspace." if str(e).startswith("HTTP 404")
+            else f"Could not read {where}: {str(e)[:160]}")
 
     results = "A run uploads the test results"
     try:
