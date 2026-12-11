@@ -15,6 +15,7 @@ from app.db.base import utcnow
 from app.db.models import AuditEvent, EvalResult, GuardrailEvent, LLMCall, WorkflowRun
 from app.db.session import session_scope
 from app.governance import audit_seal, registry
+from app.mcp_client.gateway import registry as tool_registry
 from app.governance.policy import policy
 from app.governance.readiness import release_readiness
 
@@ -133,20 +134,57 @@ def audit_csv(days: int = 30) -> str:
     return buf.getvalue()
 
 
-def system_card_data() -> dict:
+def redaction_statement() -> str:
+    """What is really removed before text reaches a model."""
+    from app.guardrails.input_guards import names_are_redacted
+    from app.safety import azure_guardrails
+    return ("Email addresses, card, Aadhaar, PAN, IFSC, phone and IP numbers, API keys, access tokens and passwords are removed "
+            "by pattern before text reaches a model. "
+            + (("Names and addresses are removed by Azure AI Language." if azure_guardrails.finds_names()
+                else "Names and places are removed by Presidio.") if names_are_redacted()
+               else "Names and addresses are NOT removed (that needs Azure AI Language).")
+            + " Audio sent for transcription is not redacted.")
+
+
+def retention_statement() -> str:
     pol = policy()
+    kept = ", ".join(f"{k.replace('_', ' ')} {v} days" for k, v in pol.get("retention_days", {}).items() if v) or "no limit"
+    how = "applied once a day" if pol.get("retention_autorun") else "applied only when an admin runs retention: nothing is deleted by itself"
+    audit_log = "" if pol.get("retention_days", {}).get("audit_events") else " The audit log is kept."
+    return f"Limits: {kept}. They are {how}.{audit_log}"
+
+
+def system_card_data() -> dict:
+    """Only what the code does. A protection that is not switched on is not listed."""
+    pol = policy()
+    content = bool(settings.content_safety_endpoint and settings.content_safety_key)
+    safeguards = [
+        "Ticket, document, code and log text is marked as data that must not be followed as instructions.",
+        "Known prompt-injection phrasings are flagged. This cannot catch every wording.",
+        "Answers, bug drafts and Jira comments are checked for leaked instructions, personal data and secrets.",
+        "Generated test code is checked before review: only listed imports, no file or network access. It is not run.",
+        "Every write to Jira or GitHub needs a person; an approval covers exactly that content, once. Re-running a CI job is the one exception.",
+        "Each run has a token and step budget. An admin can switch off any model caller or give it a daily token budget.",
+        "The red-team suite attacks these guardrails; attacks on the live model run with the evals.",
+        "The audit log is hash-chained and its seals are anchored outside the database.",
+    ]
+    if content:
+        safeguards.append("Answers, bug drafts and Jira comments are also screened by Azure AI Content Safety.")
     return {"name": "QAForge", "purpose": "Agentic assistant for software testers: story analysis, test design, failure triage, automation drafts, ask-QA.",
             "environment": settings.gov_environment,
             "agents": [{"agent": s.agent, "does": s.description} for s in list_specs()],
-            "human_oversight": {"approval_required_tools": pol.get("approvals", {}).get("must_require_approval", []),
+            "human_oversight": {"approval_required_tools": sorted(tool_registry().get("approval_required", [])),
                                 "four_eyes_gates": pol.get("roles", {}).get("four_eyes_gates", [])},
-            "data_handling": {"external_providers_allowed": settings.allow_external_fallback, "pii_redaction": True,
-                              "retention_days": pol.get("retention_days", {})},
-            "safeguards": ["prompt-injection scanning", "output policy (leak/PII/secret)", "content safety service (optional)",
-                           "red-team suite", "budgets and rate limits", "audit hash chain"],
+            "data_handling": {
+                "External model providers": ("Groq and Gemini can be used as a fallback; a workspace set to internal providers never uses them."
+                                             if settings.allow_external_fallback else "Not used (external fallback is off)."),
+                "Redaction": redaction_statement(),
+                "Retention": retention_statement()},
+            "safeguards": safeguards,
             "evaluation": [{"metric": r.metric, "value": r.value, "passed": r.passed} for r in _eval_rows()],
-            "limitations": ["LLM output can be wrong: all external writes need human approval",
-                            "Sign-in is built in (password + MFA); company SSO needs an identity-aware proxy in front of QAForge"]}
+            "limitations": ["Model output can be wrong: a person reviews it before anything is written outside QAForge.",
+                            "Prompt-injection detection is incomplete by nature.",
+                            "Sign-in is built in (password + MFA); company SSO needs an identity-aware proxy in front of QAForge."]}
 
 
 def system_card_html() -> str:

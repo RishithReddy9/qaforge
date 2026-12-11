@@ -336,6 +336,8 @@ def security(days: int = 30) -> dict:
 
 # ================================================================================ 13. cost and model usage
 def cost(days: int = 30) -> dict:
+    from app.reporting.reports import redaction_statement, retention_statement
+
     from app.llm.providers import is_external
 
     since = utcnow() - timedelta(days=days)
@@ -382,11 +384,12 @@ def cost(days: int = 30) -> dict:
                      empty="The first-choice model answered every time."),
          pdf.section("Data sent to external providers (Groq, Gemini)", ["Provider", "Model", "Calls", "Tokens sent", "Tokens received"],
                      [[p, m, len(rs), sum(r.tokens_in for r in rs), sum(r.tokens_out for r in rs)] for (p, m), rs in sorted(ext_by.items())], [3, 6, 2, 2, 2],
-                     note="Personal data and secrets are redacted before every call." if external else "",
+                     note=redaction_statement() if external else "",
                      empty="Nothing was sent to an external provider in this period."),
          pdf.section("What was redacted before reaching any model", ["Kind", "Items"], [[k, n] for k, n in redacted.most_common()], [6, 2],
                      empty="Nothing needed redacting.")],
-        note="Cost is calculated from token counts at the list prices in models.yaml; your invoice can differ. Model call records are kept for 90 days by default.")
+        note="Cost is calculated from token counts at the list prices in models.yaml; your invoice can differ. Embedding and "
+             f"speech-to-text calls are not counted. {retention_statement()}")
 
 
 # ================================================================================ governance
