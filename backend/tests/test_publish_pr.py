@@ -323,7 +323,7 @@ def test_heal_workflow_opens_a_pr_after_its_own_approval(sample_env, gateway_on_
     assert fake_real_tools.PRS["list"][0]["base"] == sample_env.base
 
 
-def test_publish_then_automate_opens_a_pr_and_the_cases_show_as_automated(sample_env, gateway_on_env):
+def test_publish_then_automate_opens_a_pr_and_the_cases_wait_to_be_merged(sample_env, gateway_on_env):
     rid = engine.start("story_to_tests", "PAY", "PAY-450", {"story_key": "PAY-450"}, user="dev1", wait=True)
     for _ in range(6):
         pend = _pending(rid)
@@ -348,9 +348,7 @@ def test_publish_then_automate_opens_a_pr_and_the_cases_show_as_automated(sample
 
     engine.resume(run, apr, {"status": "approved"}, user="lead1", wait=True)
     done = {c["id"]: c for c in library.cases("PAY")}
-    assert all(done[x]["automation"] == "automated" and done[x]["automated_tests"] for x in payload["covers"])
-    library.link_automation("PAY", {})                                     # a sync before the merge keeps them
-    assert {c["id"]: c["automation"] for c in library.cases("PAY")}[payload["covers"][0]] == "automated"
+    assert all(done[x]["automation"] == "awaiting_merge" for x in payload["covers"])      # approved is not automated yet
 
     (apr, gate, publish), = _pending(run)
     assert gate == "publish_pr" and publish["branch"] == "qaforge/pay-450-tests" and publish["files"]

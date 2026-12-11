@@ -13,7 +13,8 @@ const BATCH = 8; // the server automates at most this many per run
 
 export function AutomationBadge({ value }: { value: string }) {
   if (value === "automated") return <Badge variant="teal" className="gap-1"><Bot className="size-3" aria-hidden />Automated</Badge>;
-  if (value === "awaiting_approval") return <Badge variant="amber" className="gap-1"><Hourglass className="size-3" aria-hidden />Script in review</Badge>;
+  const waiting: Record<string, string> = { awaiting_approval: "Script in review", awaiting_merge: "Waiting to be merged", awaiting_ci: "Waiting to pass in CI" };
+  if (waiting[value]) return <Badge variant="amber" className="gap-1"><Hourglass className="size-3" aria-hidden />{waiting[value]}</Badge>;
   return <Badge variant="gray" className="gap-1"><Hand className="size-3" aria-hidden />Manual</Badge>;
 }
 

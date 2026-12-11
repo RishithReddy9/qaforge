@@ -3,8 +3,9 @@
 A case enters the library when a person approves it at the review gate. Its current result is the newest of:
   * what a person recorded (pass / fail / blocked), and
   * the CI result of an automated test linked to it with @pytest.mark.case("<id>").
-A case is "automated" when such a test exists (in the repository, or in a script a person approved), "awaiting_approval"
-while a generated script is waiting for review, and "manual" otherwise.
+A case is "automated" only when such a test is in the repository's branch AND has passed in CI. Before that it is
+"awaiting_approval" (a generated script is waiting for review), "awaiting_merge" (approved, not yet in the repository)
+or "awaiting_ci" (merged, never passed). Otherwise it is "manual".
 A result older than RESULT_MAX_AGE_DAYS counts as not run: last quarter's pass says nothing about this release."""
 from __future__ import annotations
 
@@ -92,25 +93,29 @@ def _add(s, project: str, found: set[tuple[str, str, str]]) -> int:
     return added
 
 
-def add_links(project: str, files: dict[str, str]) -> int:
-    """Link the cases named in these test sources, keeping the links that already exist."""
+def link_automation(project: str, files: dict[str, str]) -> int:
+    """Rebuild the case-to-automated-test links from the test sources in the repository ({path: content}). A script that
+    has not been merged is not in them, so it links nothing."""
     with session_scope() as s:
+        s.execute(delete(CaseAutomation).where(CaseAutomation.project == project))
+        s.flush()
         return _add(s, project, _marked(files))
 
 
-def link_automation(project: str, files: dict[str, str]) -> int:
-    """Rebuild the case-to-automated-test links from the repository's test sources ({path: content}), plus the scripts
-    a person approved that are still on their branch (not merged yet, so not in these files)."""
-    with session_scope() as s:
-        approved = s.execute(select(Script.path, Script.content).join(WorkflowRun, WorkflowRun.id == Script.run_id)
-                             .where(WorkflowRun.project == project, Script.status == "proposed")).all()
-        found = _marked(files)
-        for path, content in approved:
-            if path not in files:                       # once merged, the repository's copy is the truth
-                found |= _marked({path: content})
-        s.execute(delete(CaseAutomation).where(CaseAutomation.project == project))
-        s.flush()
-        return _add(s, project, found)
+def _passed_once(s, project: str, names: set[str]) -> set[str]:
+    """Which of these tests have ever passed in CI. A parametrised run ("test_x[chromium]") counts for "test_x"."""
+    if not names:
+        return set()
+    q = (select(TestResult.test_name).join(TestRun, TestRun.id == TestResult.test_run_id)
+         .where(TestRun.project == project, TestResult.status == "passed").distinct())
+    return {n.split("[", 1)[0] for (n,) in s.execute(q)} & names
+
+
+def _unmerged(s, project: str) -> set[str]:
+    """Cases with an approved script that may still be waiting to be merged."""
+    q = (select(Script.test_case_keys).join(WorkflowRun, WorkflowRun.id == Script.run_id)
+         .where(WorkflowRun.project == project, Script.status == "proposed"))
+    return {ref for (keys,) in s.execute(q) for ref in keys or []}
 
 
 def _ci_results(s, project: str, names: set[str]) -> dict[str, dict]:
@@ -150,7 +155,9 @@ def cases(project: str) -> list[dict]:
         links: dict[str, list[str]] = {}
         for link in s.scalars(select(CaseAutomation).where(CaseAutomation.project == project)):
             links.setdefault(link.case_id, []).append(link.test_name)
-        ci = _ci_results(s, project, {n for v in links.values() for n in v})
+        linked = {n for v in links.values() for n in v}
+        ci = _ci_results(s, project, linked)
+        passed, unmerged = _passed_once(s, project, linked), _unmerged(s, project)
         waiting = _awaiting(s, project)
         stories = {r.id: {"key": r.external_id, "title": r.title}
                    for r in s.scalars(select(Requirement).where(Requirement.project == project))}
@@ -176,7 +183,9 @@ def cases(project: str) -> list[dict]:
             out.append({"case_id": c.id, "id": c.external_id or c.case_key, "title": c.title, "module": c.module, "priority": c.priority,
                         "technique": c.technique, "preconditions": c.preconditions or [], "steps": c.steps or [], "expected": c.expected,
                         "origin": c.source, "story": stories.get(c.requirement_id), "automated_tests": automated,
-                        "automation": "automated" if automated else "awaiting_approval" if c.external_id in waiting else "manual",
+                        "automation": ("automated" if any(n in passed for n in automated) else "awaiting_ci" if automated
+                                       else "awaiting_approval" if c.external_id in waiting
+                                       else "awaiting_merge" if c.external_id in unmerged else "manual"),
                         "automation_run": waiting.get(c.external_id, ""), "needs_review": flags.get(c.id, ""),
                         "result": "not_run" if not last or stale else last["status"], "stale": stale,
                         "last": None if not last else {**last, "at": last["at"].isoformat() + "Z"}})
@@ -187,7 +196,7 @@ def summary(project: str, rows: Optional[list[dict]] = None) -> dict:
     rows = cases(project) if rows is None else rows
     counts = {k: sum(r["result"] == k for r in rows) for k in (*RESULTS, "not_run")}
     p1 = [r for r in rows if r["priority"] == "P1"]
-    return {"total": len(rows), **counts, "automated": sum(bool(r["automated_tests"]) for r in rows), "p1_total": len(p1),
+    return {"total": len(rows), **counts, "automated": sum(r["automation"] == "automated" for r in rows), "p1_total": len(p1),
             "p1_failed": [r["id"] for r in p1 if r["result"] in ("failed", "blocked")],
             "p1_not_run": [r["id"] for r in p1 if r["result"] == "not_run"], "max_age_days": max_age_days()}
 

@@ -1,7 +1,7 @@
 """Workflow: automate a story's published test cases. A person starts it with the Automate button, after the cases
 have been reviewed and published: write scripts → review them (second person) → open a pull request.
 
-Once the scripts are approved, their cases show as automated in the library, and CI results fill in by themselves."""
+A case shows as automated once the pull request is merged and its test has passed in CI (app/testing/library.py)."""
 from __future__ import annotations
 
 from typing import Any, Optional, TypedDict
@@ -119,8 +119,6 @@ def automation_gate(state: AutomationState) -> dict:
         with session_scope() as s:
             for scr in s.scalars(select(Script).where(Script.run_id == state["run_id"])):
                 scr.branch, scr.status = branch, "proposed" if res.get("ok") else scr.status
-        if res.get("ok"):
-            library.add_links(state["project"], {f["path"]: f["content"] for f in sc["files"]})
         save_result(state["run_id"], automation={"branch": branch, "cases": sc["covers"],
                                                  "result": {k: res.get(k) for k in ("ok", "commit", "patch_file", "error")}})
         audit("automation_engineer", "branch_proposed", branch, {"commit": res.get("commit")})
@@ -143,9 +141,14 @@ def publish_gate(state: AutomationState) -> dict:
         return {}
     body = (f"QAForge generated {a['covers']} automated test(s) for {state['story_key']}.\n\nFiles:\n"
             + "\n".join(f"- `{f}`" for f in a["files"]))
-    return publish_pr(state, "automation_engineer", a["branch"], a["files"],
-                      f"QAForge: automated tests for {state['story_key']}", body,
-                      f"Push branch and open pull request for {state['story_key']}")
+    out = publish_pr(state, "automation_engineer", a["branch"], a["files"],
+                     f"QAForge: automated tests for {state['story_key']}", body,
+                     f"Push branch and open pull request for {state['story_key']}")
+    if "gate_counts" in out and "pull_request" not in out:       # the pull request was refused: the cases are manual again
+        with session_scope() as s:
+            for scr in s.scalars(select(Script).where(Script.run_id == state["run_id"])):
+                scr.status = "rejected"
+    return out
 
 
 @register(WORKFLOW)

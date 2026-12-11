@@ -44,6 +44,15 @@ def module_of_test(project: str, test: str) -> str:
     return ""
 
 
+_NOT_SPECS = ("package.json", "package-lock.json", "tsconfig.json", "composer.lock", "pnpm-lock.yaml", "docker-compose.yml")
+
+
+def _may_be_api_spec(path: str) -> bool:
+    """Worth opening: a YAML or JSON file that could be an OpenAPI description (the content decides)."""
+    name = path.rsplit("/", 1)[-1].lower()
+    return name.endswith((".yaml", ".yml", ".json")) and name not in _NOT_SPECS and not path.startswith(".github/")
+
+
 def _what_changed(r: Requirement, issue: dict) -> str:
     """What changed in a way that can make a test case wrong; '' for nothing (spacing and status do not count)."""
     def words(text) -> str:
@@ -157,6 +166,11 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
                 if module:
                     link(project, "code", f, "in_module", "module", module)
             stats["code_files"] = len(code_files)
+            api = []
+            for f in [f for f in files if _may_be_api_spec(f)][:200]:
+                api += chunking.api_chunks(f, mcp_gateway.call(ACTOR, "code.read_file", {"path": f}).get("content", ""))
+            stats["api_endpoints"] = len(api)
+            code_chunks += api
             # which automated tests prove which cases (@pytest.mark.case)
             tests = {f: mcp_gateway.call(ACTOR, "code.read_file", {"path": f}).get("content", "")
                      for f in files if f.endswith(".py") and re.search(r"(^|/)tests?/|(^|/)test_", f)}

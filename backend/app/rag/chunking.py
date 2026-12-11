@@ -8,6 +8,8 @@ import json
 import re
 from dataclasses import dataclass, field
 
+import yaml
+
 
 @dataclass
 class ChunkIn:
@@ -49,6 +51,43 @@ def doc_chunks(page: dict) -> list[ChunkIn]:
         heading = part.strip().splitlines()[0].lstrip("# ").strip()
         out.append(ChunkIn("doc", f"{page['id']}#{i}", f"{page['title']} — {heading}", part.strip(),
                            {"page": page["id"]}))
+    return out
+
+
+_METHODS = ("get", "post", "put", "patch", "delete", "head", "options")
+MAX_ENDPOINTS = 400
+
+
+def api_chunks(path: str, content: str) -> list[ChunkIn]:
+    """One chunk per endpoint of an OpenAPI or Swagger file; [] when the file is not one."""
+    try:
+        spec = yaml.safe_load(content)                  # JSON is YAML too
+    except (yaml.YAMLError, RecursionError):
+        return []
+    if not isinstance(spec, dict) or not (spec.get("openapi") or spec.get("swagger")) or not isinstance(spec.get("paths"), dict):
+        return []
+    out: list[ChunkIn] = []
+    for route, item in spec["paths"].items():
+        if not isinstance(item, dict):
+            continue
+        for method in _METHODS:
+            op = item.get(method)
+            if not isinstance(op, dict) or len(out) >= MAX_ENDPOINTS:
+                continue
+            lines = [str(op.get("description") or "")]
+            params = [x for x in [*(item.get("parameters") or []), *(op.get("parameters") or [])] if isinstance(x, dict) and x.get("name")]
+            if params:
+                lines.append("Parameters: " + "; ".join(
+                    f"{x['name']} ({x.get('in', '?')}, {'required' if x.get('required') else 'optional'}"
+                    f"{', ' + str((x.get('schema') or {}).get('type') or x.get('type')) if (x.get('schema') or x.get('type')) else ''})" for x in params))
+            if op.get("requestBody"):
+                lines.append("Request body:\n" + yaml.safe_dump(op["requestBody"], default_flow_style=False)[:2000])
+            if isinstance(op.get("responses"), dict):
+                lines.append("Responses: " + "; ".join(f"{code} {(r or {}).get('description', '') if isinstance(r, dict) else ''}"
+                                                       for code, r in op["responses"].items()))
+            name = f"{method.upper()} {route}"
+            out.append(ChunkIn("api", f"{path}#{name}"[:200], f"{name} · {op.get('summary') or path}"[:300],
+                               "\n".join(x for x in lines if x)[:6000], {"path": path}))
     return out
 
 
