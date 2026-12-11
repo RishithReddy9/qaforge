@@ -40,21 +40,24 @@ flowchart TB
 flowchart LR
   P[plan] --> G[gather context: MCP + RAG + code] --> AN[analyse] --> C1{{clarify gate}}
   C1 --> CO[conditions]
-  CO --> DC[design cases]
-  CO --> TD[test data]
-  DC --> CR[critic]
-  TD --> CR
+  CO --> DC[design cases] --> CR[critic]
   CR -- revise, max 2 --> DC
-  CR -- pass --> SD[save drafts] --> R{{review gate}}
+  CR -- pass --> TD[test data for these cases] --> SD[save drafts] --> R{{review gate}}
   R -- more cases --> DC
   R -- decisions --> AR[apply review] --> PUB[add to test library + Jira comment if ticked] --> L[learn: team memory + episode]
-  L -- automate --> AU[automation: generate + static checks] --> AG{{automation gate}} --> BR[branch + patch]
+  L -- tester picks cases --> AU[automation: generate + static checks] --> RUN[run in isolated container, if set up] --> AG{{automation gate}} --> BR[branch + patch] --> PR{{pull request gate}}
 ```
 
 The `analyse` step is context-first: the analyst's raw questions go through `agents/clarification.py` (project context
 file → remembered PO decisions → knowledge base → cap of 3), so the clarify gate only shows what the project cannot
 answer. Everything else becomes a sourced assumption that the designer tags on the cases that depend on it. See
 [PROJECT_CONTEXT.md](PROJECT_CONTEXT.md).
+
+**The story's code.** The tester picks the pull request or branch that implements a story (`services/story_code.py`).
+Its changed files are read on top of the main branch for that story's analysis only; the shared checkout is never switched
+and nothing from it is run. Without a pick, no story/code mismatch is reported.
+
+**Automated means proven.** A case counts as automated once its test is in the repository's branch and has passed in CI.
 
 ## Failure triage workflow (PDF figure 5)
 

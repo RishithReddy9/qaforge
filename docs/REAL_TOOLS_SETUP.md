@@ -81,6 +81,17 @@ set aside for demos. The product never reads it. Set `JIRA_PROJECT_KEY`, `CONFLU
 python scripts/dev.py seed-real
 ```
 
+## Story code, API files and running scripts
+
+- On a story page, **New code for this story** lists open pull requests and branches with the story key in their name.
+  The token needs **Pull requests: read** and **Contents: read**. Pick one before creating test cases if the story's
+  code is not on the main branch yet.
+- OpenAPI and Swagger files in the repository are read automatically.
+- To run generated tests before they are reviewed, the server needs Docker:
+  `docker build -f deploy/script-runner.Dockerfile -t qaforge-runner .`, then `SCRIPT_RUNNER_IMAGE=qaforge-runner` in `.env`.
+  Do not mount the Docker socket into the QAForge API container: it would give the app control of the whole machine.
+  Without a runner the reviewer sees "Not run".
+
 ## Troubleshooting
 
 | Symptom | Fix |

@@ -76,7 +76,10 @@ review, a separate Security page, Langfuse and generic OTLP export (traces go to
 Slack, QAForge's own MCP server for IDEs, access tokens, inbound webhooks, the CI release-gate client, agent autonomy
 levels (the approval lists are the control), demo mode, the test database and Figma/API-spec tools, the default workspace.
 In-app notices are wanted (`app/services/notices.py`; no email or chat). They show on My work, with a count in the menu.
-Automation is never part of test generation: a person starts it for a story after its cases are published (`workflows/automation.py`).
+Automation is never part of test generation: a person picks the cases after they are published (`workflows/automation.py`).
+A case is "automated" only once its test is merged and has passed in CI. Generated code runs only in the isolated runner
+(`testing/script_runner.py`), never on the server. A story's new code comes from the pull request the tester picked
+(`services/story_code.py`): read it, never check it out or run it.
 AI-specific checks run automatically for stories about AI features (`agents/ai_checks.py`).
 Metrics page = `app/reporting/metrics.py` (one shape per area, one view). Cost = token counts × list prices in `models.yaml`
 (`app/llm/pricing.py`); a new model needs a price there. A model without one is shown as unpriced, never as free.
