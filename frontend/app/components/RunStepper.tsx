@@ -16,7 +16,7 @@ const FLOWS: Record<string, Stage[]> = {
   ],
   failure_triage: [
     { label: "Collect", match: /^(collect|gather|fetch)/ },
-    { label: "Classify", match: /^(classify|triage|analy)/ },
+    { label: "Find the cause", match: /^(classify|triage|analy)/ },
     { label: "Your decision", match: /^(low_confidence|confirm)/, gate: "low_confidence" },
     { label: "Defect or fix", match: /^(bug|defect|heal|file|quarantine)/, gate: "bug|heal|quarantine" },
   ],

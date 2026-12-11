@@ -1,4 +1,5 @@
 "use client";
+import { APPROVAL, WHY_FAILED } from "../lib/words";
 import { TypeFilterBar } from "./TypeFilterBar";
 import { isNonFunctional, matchesType, TypeFilter } from "../lib/testTypes";
 import { Input } from "@/components/ui/input";
@@ -28,13 +29,13 @@ export default function GatePanel({ approvalId, onDone }: Props) {
     setBusy(true);
     try {
       await send(`/api/approvals/${approvalId}/decide`, { ...body, user: currentUser() });
-      toast(body.status === "rejected" || body.approve === false ? "Rejected. The agent will not act on it." : "Approved. The run continues.", "success");
+      toast(body.status === "rejected" || body.approve === false ? "Rejected. Nothing will be changed." : "Approved.", "success");
       onDone();
     } catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
   };
 
   const readOnly = a.can_decide === false && a.status === "pending";
-  const title = <span className="flex flex-wrap items-center gap-2"><Badge variant="amber">Human gate · {a.gate}</Badge><span className="min-w-0 wrap-anywhere">{a.title}</span></span>;
+  const title = <span className="flex flex-wrap items-center gap-2"><Badge variant="amber">{APPROVAL[a.gate] || "Approval"}</Badge><span className="min-w-0 wrap-anywhere">{a.title}</span></span>;
   return (
     <Card className="border-amber/50 ring-2 ring-amber/20 mb-5"><CardHeader><CardTitle>{title}</CardTitle></CardHeader><CardContent>
       {a.request && !readOnly && (
@@ -164,9 +165,9 @@ function Review({ a, busy, decide }: GP) {
   return (
     <div className="space-y-4 text-sm">
       <div className="grid md:grid-cols-3 gap-3">
-        <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Critic verdict</div><div className="font-semibold">{crit.verdict} · score {crit.score}</div></div>
+        <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Automatic check</div><div className="font-semibold">{crit.verdict === "pass" ? "No problems found" : "Some gaps remain"}</div></div>
         <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Remaining gaps</div><div>{crit.coverage_gaps?.join(", ") || "none"}</div></div>
-        <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Critic notes</div><div className="text-xs">{crit.feedback}</div></div>
+        <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Notes from the check</div><div className="text-xs">{crit.feedback}</div></div>
       </div>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <TypeFilterBar cases={cases} value={type} onChange={setType} />
@@ -272,7 +273,7 @@ function Bug({ a, busy, decide }: GP) {
   const [sev, setSev] = useState(b.severity);
   return (
     <div className="space-y-3 text-sm">
-      <div className="text-muted-foreground">Triage: <b className="text-heading">{a.payload.triage.category}</b> ({Math.round(a.payload.triage.confidence * 100)}%) — {a.payload.triage.explanation}</div>
+      <div className="text-muted-foreground">Why it failed: <b className="text-heading">{WHY_FAILED[a.payload.triage.category] || a.payload.triage.category}</b> ({Math.round(a.payload.triage.confidence * 100)}%) — {a.payload.triage.explanation}</div>
       {b.duplicate_reason && <div className="rounded-lg bg-amber-soft px-3 py-2 text-amber">{b.duplicate_reason}</div>}
       <div className="grid md:grid-cols-4 gap-2">
         <Input className="md:col-span-3 border border-border rounded-lg px-3 py-1.5" value={title} onChange={(e) => setTitle(e.target.value)} />
@@ -345,7 +346,7 @@ function LowConfidence({ a, busy, decide }: GP) {
   const [cat, setCat] = useState(a.payload.triage.category);
   return (
     <div className="space-y-3 text-sm">
-      <div>The triage agent is only {Math.round(a.payload.triage.confidence * 100)}% sure: {a.payload.triage.explanation}</div>
+      <div>QAForge is only {Math.round(a.payload.triage.confidence * 100)}% sure why this failed: {a.payload.triage.explanation}</div>
       <Json data={a.payload.evidence} max={200} />
       <div className="flex gap-2 items-center">
         <NativeSelect className="border border-border rounded-lg px-2 py-1.5" value={cat} onChange={(e) => setCat(e.target.value)}>
@@ -384,7 +385,7 @@ function RequestBar({ a, onSent }: { a: any; onSent: () => void }) {
   const mine = a.request && a.request.by === me?.username;
   const send_ = async () => {
     setBusy(true);
-    try { await send(`/api/approvals/${a.id}/request-approval`, { note }); toast("Request sent. A lead will see it in the Review queue.", "success"); onSent(); }
+    try { await send(`/api/approvals/${a.id}/request-approval`, { note }); toast("Request sent. A lead will see it in My work.", "success"); onSent(); }
     catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
   };
   return (

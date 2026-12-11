@@ -88,6 +88,7 @@ def permissions(role: str) -> dict:
             "governance_approvers": role in (r.get("governance_approvers") or []),
             "onboarding_approvers": role in (r.get("onboarding_approvers") or []),
             "release_approvers": role in (r.get("release_approvers") or []),
+            "assigners": role in (r.get("assigners") or []),
             "manage_users": role in (r.get("admin_actions") or [])}
 
 

@@ -76,7 +76,7 @@ def confidence_gate(state: TriageState) -> dict:
     t = state["triage"]
     if t["confidence"] >= settings.triage_confidence_threshold:
         return {}
-    decision, _ = gate(state, "low_confidence", f"Low-confidence triage for {state['test']} ({t['confidence']:.2f})",
+    decision, _ = gate(state, "low_confidence", f"Why did {state['test']} fail? QAForge is only {round(t['confidence'] * 100)}% sure",
                        {"test": state["test"], "ci_run_id": state["ci_run_id"], "triage": t,
                         "evidence": {k: state["evidence"].get(k) for k in ("error", "log_tail", "history", "changed_files")}})
     cat = decision.get("category") or t["category"]
@@ -168,7 +168,7 @@ def quarantine(state: TriageState) -> dict:
     payload = {"test": state["test"], "reason": state["triage"]["explanation"], "history": hist, "flakiness": score,
                "file": "quarantine.json", "branch": repo_setting("github_branch", "main", key=state["project"]),
                "repo": repo_setting("github_repo", key=state["project"])}
-    decision, apr_id = gate(state, "quarantine", f"Quarantine flaky test {state['test']}", payload, tools=["ci.quarantine_test"],
+    decision, apr_id = gate(state, "quarantine", f"Skip unreliable test {state['test']}", payload, tools=["ci.quarantine_test"],
                             writes=lambda p, d: [("ci.quarantine_test", _quarantine_args(p))])
     counts = {"gate_counts": bump(state, "quarantine")}
     if not approved(decision):

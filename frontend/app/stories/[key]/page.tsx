@@ -4,7 +4,10 @@ import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { currentUser, fmtDate, send } from "../../lib/api";
 import Assumptions from "./Assumptions";
-import { AutomateButton, AutomationBadge } from "../../components/Automation";
+import { AutomationBadge } from "../../components/Automation";
+import { Assignee } from "./Assignee";
+import { StoryPath } from "./StoryPath";
+import { useMay } from "../../lib/auth";
 import { useToast } from "../../lib/toast";
 import { usePoll } from "../../lib/usePoll";
 import { Badge } from "@/components/ui/badge";
@@ -21,6 +24,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
   const { data: library } = usePoll<any>("/api/tests", 8000, () => true);
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
+  const admin = useMay("admin_actions");
 
   const start = async () => {
     setBusy(true);
@@ -35,13 +39,13 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
   const mine: any[] = (library?.cases || []).filter((c: any) => c.story?.key === key);
   return (
     <div>
-      <PageHeader title={<>{key} · {issue?.summary || ""}</>} kicker="Story workspace">
-        <Button variant={mine.length ? "outline" : "default"} onClick={start} disabled={busy}>{busy ? "Starting…" : "Generate test cases"}</Button>
-        <AutomateButton storyKey={key} cases={mine} />
+      <PageHeader title={<>{key} · {issue?.summary || ""}</>} kicker="Story">
+        {mine.length > 0 && <Button variant="outline" onClick={start} disabled={busy}>{busy ? "Starting…" : "Create more test cases"}</Button>}
       </PageHeader>
       <ErrorNote error={error} />
+      {data && library && <StoryPath storyKey={key} runs={data.runs} cases={mine} starting={busy} onStart={start} />}
       {mine.length > 0 && (
-        <Card className="mb-5"><CardHeader><CardTitle>{`Published test cases (${mine.length})`}</CardTitle></CardHeader><CardContent>
+        <Card className="mb-5"><CardHeader><CardTitle>{`Test cases (${mine.length})`}</CardTitle></CardHeader><CardContent>
           <Table><TableHeader><TableRow><TableHead>Case</TableHead><TableHead>Title</TableHead><TableHead>Execution</TableHead><TableHead>Result</TableHead></TableRow></TableHeader><TableBody>
             {mine.map((c: any) => (
               <TableRow key={c.case_id}>
@@ -56,7 +60,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
         </CardContent></Card>
       )}
       <div className="grid lg:grid-cols-3 gap-5">
-        <Card className="lg:col-span-2"><CardHeader><CardTitle>Story (from Jira via MCP)</CardTitle></CardHeader><CardContent>
+        <Card className="lg:col-span-2"><CardHeader><CardTitle>Story, from Jira</CardTitle></CardHeader><CardContent>
           {!issue ? <Empty>Loading…</Empty> : (
             <div className="space-y-4 text-sm">
               <div className="flex gap-2"><Badge variant="indigo">{issue.status}</Badge><Badge>{issue.module}</Badge></div>
@@ -88,7 +92,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
               )}
               {req?.clarifications?.length > 0 && (
                 <div>
-                  <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">PO clarifications</div>
+                  <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Answers from the product owner</div>
                   <ul className="list-disc pl-5">{req.clarifications.map((c: any) => <li key={c.id}><b>{c.question}</b> — {c.answer}</li>)}</ul>
                 </div>
               )}
@@ -96,9 +100,10 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
           )}
         </CardContent></Card>
         <div className="space-y-5">
+          <Assignee storyKey={key} value={data?.assignment} onChanged={() => reload?.()} />
           <Assumptions storyKey={key} items={data?.assumptions || []} onChanged={() => reload?.()} />
           <Card><CardHeader><CardTitle>{`Coverage ${cov ? cov.coverage_pct + "%" : ""}`}</CardTitle></CardHeader><CardContent>
-            {!cov?.matrix?.length ? <Empty>No run yet.</Empty> : (
+            {!cov?.matrix?.length ? <Empty>No test cases yet.</Empty> : (
               <ul className="space-y-1 text-sm">
                 {cov.matrix.map((r: any) => (
                   <li key={r.item} className="flex items-center gap-2">
@@ -108,7 +113,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
                 ))}
               </ul>
             )}
-            {cov?.graph?.edges?.length > 0 && (
+            {admin && cov?.graph?.edges?.length > 0 && (
               <div className="mt-4">
                 <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Traceability graph</div>
                 <ul className="text-[11px] font-mono text-muted-foreground max-h-40 overflow-auto">
@@ -117,7 +122,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
               </div>
             )}
           </CardContent></Card>
-          <Card><CardHeader><CardTitle>QAForge runs</CardTitle></CardHeader><CardContent>
+          {admin && <Card><CardHeader><CardTitle>QAForge runs</CardTitle></CardHeader><CardContent>
             {!data?.runs?.length ? <Empty>No runs yet.</Empty> : (
               <Table><TableHeader><TableRow><TableHead>Run</TableHead><TableHead>Status</TableHead><TableHead>Started</TableHead></TableRow></TableHeader><TableBody>
                 {data.runs.map((r: any) => (
@@ -126,7 +131,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
                 ))}
               </TableBody></Table>
             )}
-          </CardContent></Card>
+          </CardContent></Card>}
         </div>
       </div>
     </div>

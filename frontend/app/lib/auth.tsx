@@ -5,7 +5,7 @@ import { get, send, setCurrentUser } from "./api";
 export type Me = {
   auth_enabled: boolean; stage: "active" | "mfa_required" | "mfa_enroll"; username: string; display_name: string; email?: string;
   role: "tester" | "lead" | "admin"; role_source?: string; mfa_enabled: boolean; mfa_required: boolean; must_change_password: boolean;
-  permissions: { gates: Record<string, boolean>; admin_actions: boolean; governance_approvers: boolean; onboarding_approvers: boolean; release_approvers: boolean; manage_users: boolean };
+  permissions: { gates: Record<string, boolean>; admin_actions: boolean; governance_approvers: boolean; onboarding_approvers: boolean; release_approvers: boolean; assigners: boolean; manage_users: boolean };
   session?: { id: string; expires_at: string; amr: string };
 };
 export type AuthStatus = { auth_enabled: boolean; needs_setup: boolean; setup_requires_token: boolean; password_min_length: number; sso_proxy: boolean };
@@ -54,7 +54,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 export const useAuth = () => useContext(AuthCtx);
 
 /** Whether to offer a role-limited control. With sign-in off nothing is enforced, so everything is offered; the API decides. */
-export function useMay(permission: "admin_actions" | "onboarding_approvers" | "release_approvers") {
+export function useMay(permission: "admin_actions" | "onboarding_approvers" | "release_approvers" | "assigners") {
   const { me } = useAuth();
   return !!me && (!me.auth_enabled || !!me.permissions?.[permission]);
 }

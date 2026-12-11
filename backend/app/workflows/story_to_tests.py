@@ -125,7 +125,7 @@ def clarify_gate(state: StoryState) -> dict:
     if not a.get("questions") and not a.get("mismatches"):
         return {"answers": state.get("answers") or []}
     comment = a.get("jira_comment", "")
-    decision, apr_id = gate(state, "clarify", f"Clarify {state['story_key']}: {len(a['questions'])} question(s)",
+    decision, apr_id = gate(state, "clarify", f"Questions about {state['story_key']} ({len(a['questions'])})",
                             {"story_key": state["story_key"], "questions": a["questions"], "mismatches": a["mismatches"],
                              "assumptions": a.get("assumptions", []), "question_stats": a.get("question_stats", {}),
                              "ambiguity_score": a["ambiguity_score"], "injection_warnings": a.get("injection_warnings", []),

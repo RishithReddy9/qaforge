@@ -2,6 +2,8 @@
 import Link from "next/link";
 import { use, useState } from "react";
 import { fmtDate, get } from "../../lib/api";
+import { useMay } from "../../lib/auth";
+import { ACTIVITY, APPROVAL, WHY_FAILED } from "../../lib/words";
 import { usePoll } from "../../lib/usePoll";
 import { AutomateButton } from "../../components/Automation";
 import GatePanel from "../../components/GatePanel";
@@ -21,6 +23,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   const { data, error, reload } = usePoll<any>(`/api/runs/${id}`, 2000, (d) => !d || LIVE.has(d.run.status));
   const [trace, setTrace] = useState<any>(null);
   const [type, setType] = useState<TypeFilter>("all");
+  const admin = useMay("admin_actions");          // run ids, tokens, model tiers and agent names are for admins
 
   if (!data) return <div><ErrorNote error={error} />{!error && <SkeletonRows rows={6} />}</div>;
   const r = data.run;
@@ -31,32 +34,32 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 
   return (
     <div>
-      <PageHeader kicker={r.workflow.replace(/_/g, " ")} title={<>{r.subject} <span className="text-muted-foreground text-base font-normal">· {r.id}</span></>}>
-        {["story_to_tests", "automate_story"].includes(r.workflow) && <Link href={`/stories/${r.subject}`}><Button variant="outline">Story workspace</Button></Link>}
-        <Button variant="outline" onClick={async () => setTrace(await get(`/api/runs/${id}/trace`))}>Show trace</Button>
+      <PageHeader kicker={ACTIVITY[r.workflow] || r.workflow.replace(/_/g, " ")} title={<>{r.subject}{admin && <span className="text-muted-foreground text-base font-normal"> · {r.id}</span>}</>}>
+        {["story_to_tests", "automate_story"].includes(r.workflow) && <Link href={`/stories/${r.subject}`}><Button variant="outline">Back to the story</Button></Link>}
+        {admin && <Button variant="outline" onClick={async () => setTrace(await get(`/api/runs/${id}/trace`))}>Show trace</Button>}
       </PageHeader>
       <ErrorNote error={error} />
       <RunStepper workflow={r.workflow} status={r.status} currentStep={r.current_step} approvals={data.approvals} result={r.result} />
 
-      <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-5">
+      {admin && <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-5">
         <Stat label="Status" value={<Status s={r.status} />} hint={r.current_step} />
         <Stat label="Agent steps" value={r.steps} />
         <Stat label="Tokens" value={r.tokens.toLocaleString()} />
         <Stat label="Cost" value={`$${r.cost_usd.toFixed(4)}`} />
         <Stat label="LLM calls" value={data.llm.calls} hint={`${data.llm.fallbacks} fallback(s)`} tone={data.llm.fallbacks ? "amber" : "navy"} />
         <Stat label="Started" value={<span className="text-sm">{fmtDate(r.started_at)}</span>} />
-      </div>
-      {r.error && <div className="mb-5 rounded-lg bg-rose-soft text-rose px-4 py-2 text-sm"><b>Run failed:</b> {r.error}</div>}
+      </div>}
+      {r.error && <div className="mb-5 rounded-lg bg-rose-soft text-rose px-4 py-2 text-sm"><b>This did not finish:</b> {r.error}</div>}
 
       {pending.map((a: any) => <GatePanel key={a.id} approvalId={a.id} onDone={reload} />)}
-      {r.status === "running" && <div className="mb-5 text-sm text-primary animate-pulse">● Working: {r.current_step}…</div>}
+      {r.status === "running" && <div className="mb-5 text-sm text-primary animate-pulse">● Working…</div>}
 
       {r.workflow === "story_to_tests" && r.status === "completed" && <AutomateNext storyKey={r.subject} />}
 
       {(summary || r.result?.automation || r.result?.pull_request) && (
         <Card className="mb-5"><CardHeader><CardTitle>Outcome</CardTitle></CardHeader><CardContent>
           <div className="flex flex-wrap gap-2 text-sm">
-            {Object.entries(summary || {}).filter(([k, v]) => !["lessons_learned", "status_counts"].includes(k) && typeof v !== "object").map(([k, v]) => (
+            {Object.entries(summary || {}).filter(([k, v]) => !["lessons_learned", "status_counts"].includes(k) && typeof v !== "object" && (admin || !/token|cost|loop|run/.test(k))).map(([k, v]) => (
               <Badge key={k} variant="indigo">{k.replace(/_/g, " ")}: {String(v)}</Badge>
             ))}
             {summary?.status_counts && Object.entries(summary.status_counts).map(([k, v]) => <Badge key={k} variant="teal">{k}: {String(v)}</Badge>)}
@@ -66,7 +69,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
           )}
           {r.result?.automation && (r.result.automation.result?.ok
             ? <div className="mt-3 text-sm">Automation branch <code>{r.result.automation.branch}</code> ({r.result.automation.result.commit}) · patch: <code className="text-xs">{r.result.automation.result.patch_file}</code></div>
-            : <div className="mt-3 text-sm text-rose rounded-lg bg-rose-soft px-3 py-2"><b>The automation branch was not created.</b> {r.result.automation.result?.error ? <>Reason: <code className="text-xs">{String(r.result.automation.result.error)}</code></> : "The tool returned no error text; open Show trace and look at the code.create_branch_with_patch span."}</div>)}
+            : <div className="mt-3 text-sm text-rose rounded-lg bg-rose-soft px-3 py-2"><b>The automation branch was not created.</b> {r.result.automation.result?.error ? <>Reason: <code className="text-xs">{String(r.result.automation.result.error)}</code></> : "No reason was given. An admin can find it in the trace."}</div>)}
           <PullRequest pr={r.result?.pull_request} />
         </CardContent></Card>
       )}
@@ -74,7 +77,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
       <div className="grid lg:grid-cols-3 gap-5">
         <div className="lg:col-span-2 space-y-5">
           {analysis && (
-            <Card><CardHeader><CardTitle>{`Requirement analysis · ambiguity ${analysis.ambiguity_score}`}</CardTitle></CardHeader><CardContent>
+            <Card><CardHeader><CardTitle>"What QAForge made of the story"</CardTitle></CardHeader><CardContent>
               <div className="text-sm text-muted-foreground mb-2">{analysis.summary}</div>
               <ul className="text-sm space-y-1">
                 {analysis.acceptance_criteria.map((a: any) => (
@@ -82,7 +85,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                 ))}
               </ul>
               {analysis.suggested_acceptance_criteria?.length > 0 && (
-                <div className="text-sm mt-3"><b>Suggested ACs:</b> {analysis.suggested_acceptance_criteria.join(" ")}</div>
+                <div className="text-sm mt-3"><b>Suggested acceptance criteria:</b> {analysis.suggested_acceptance_criteria.join(" ")}</div>
               )}
             </CardContent></Card>
           )}
@@ -102,7 +105,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
           {data.cases.length > 0 && (
             <Card><CardHeader><CardTitle>{`Test cases (${data.cases.length})`}</CardTitle></CardHeader><CardContent>
               <div className="mb-3"><TypeFilterBar cases={data.cases} value={type} onChange={setType} /></div>
-              <Table><TableHeader><TableRow><TableHead>Case</TableHead><TableHead>Title</TableHead><TableHead>Technique</TableHead><TableHead>Covers</TableHead><TableHead>P</TableHead><TableHead>Status</TableHead><TableHead>Library ID</TableHead></TableRow></TableHeader><TableBody>
+              <Table><TableHeader><TableRow><TableHead>Case</TableHead><TableHead>Title</TableHead><TableHead>Technique</TableHead><TableHead>Covers</TableHead><TableHead>P</TableHead><TableHead>Status</TableHead><TableHead>Test case</TableHead></TableRow></TableHeader><TableBody>
                 {data.cases.filter((c: any) => matchesType(c, type)).map((c: any) => (
                   <TableRow key={c.id} className="align-top">
                     <TableCell className="py-2 pr-2 font-mono text-[11px] text-muted-foreground">{c.case_key}</TableCell>
@@ -133,9 +136,9 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
           )}
 
           {data.failures.map((f: any) => (
-            <Card key={f.id}><CardHeader><CardTitle>{<>Failure · {f.test_name} <Status s={f.category} /></>}</CardTitle></CardHeader><CardContent>
+            <Card key={f.id}><CardHeader><CardTitle>{<>Failed test · {f.test_name} {f.category && <Badge variant="amber">{WHY_FAILED[f.category] || f.category}</Badge>}</>}</CardTitle></CardHeader><CardContent>
               <div className="text-sm space-y-2">
-                {f.confidence != null && <div>Confidence <b>{Math.round(f.confidence * 100)}%</b> — {f.explanation}</div>}
+                {f.confidence != null && <div><b>{Math.round(f.confidence * 100)}% sure.</b> {f.explanation}</div>}
                 {f.action && <div className="text-teal">Action: {f.action}</div>}
                 <pre className="text-[11px] bg-muted border border-border rounded-lg p-2 max-h-40 overflow-auto">{f.evidence.error}{"\n"}{f.evidence.log_tail}</pre>
                 <div className="text-xs text-muted-foreground">History: {(f.evidence.history || []).join(" → ")} · changed files: {(f.evidence.changed_files || []).join(", ")}</div>
@@ -143,14 +146,14 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
             </CardContent></Card>
           ))}
           {data.defects.map((d: any) => (
-            <Card key={d.id}><CardHeader><CardTitle>{<>Defect {d.external_id || "(draft)"} · {d.title} <Status s={d.status} /></>}</CardTitle></CardHeader><CardContent>
+            <Card key={d.id}><CardHeader><CardTitle>{<>Bug {d.external_id || "(draft)"} · {d.title} <Status s={d.status} /></>}</CardTitle></CardHeader><CardContent>
               <div className="text-sm">{d.body.summary}</div>
             </CardContent></Card>
           ))}
         </div>
 
         <div className="space-y-5">
-          <Card><CardHeader><CardTitle>Agent timeline</CardTitle></CardHeader><CardContent>
+          {admin && <Card><CardHeader><CardTitle>Agent timeline</CardTitle></CardHeader><CardContent>
             <ol className="space-y-2">
               {data.agent_runs.map((a: any) => (
                 <li key={a.id} className="flex items-center gap-2 text-sm">
@@ -160,8 +163,8 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                 </li>
               ))}
             </ol>
-          </CardContent></Card>
-          {critiques.length > 0 && (
+          </CardContent></Card>}
+          {admin && critiques.length > 0 && (
             <Card><CardHeader><CardTitle>{`Critic reflection (${critiques.length} loop${critiques.length > 1 ? "s" : ""})`}</CardTitle></CardHeader><CardContent>
               {critiques.map((c: any, i: number) => (
                 <div key={i} className="text-sm mb-3">
@@ -172,10 +175,10 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
             </CardContent></Card>
           )}
           <Card><CardHeader><CardTitle>Approvals</CardTitle></CardHeader><CardContent>
-            {!data.approvals.length ? <Empty>No gates yet.</Empty> : (
+            {!data.approvals.length ? <Empty>Nothing needed approval yet.</Empty> : (
               <ul className="space-y-1.5 text-sm">
                 {data.approvals.map((a: any) => (
-                  <li key={a.id} className="flex items-center gap-2"><Status s={a.status} /><span className="flex-1">{a.gate}</span>
+                  <li key={a.id} className="flex items-center gap-2"><Status s={a.status} /><span className="flex-1">{APPROVAL[a.gate] || a.gate}</span>
                     <span className="text-[11px] text-muted-foreground">{a.decided_by || ""}</span></li>
                 ))}
               </ul>

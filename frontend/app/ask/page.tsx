@@ -32,7 +32,7 @@ export default function Ask() {
 
   return (
     <div className="max-w-3xl">
-      <PageHeader title="Ask-QA" kicker="Answers only from your team's stories, bugs, test cases, docs and code, with citations." eyebrow="Team knowledge assistant" />
+      <PageHeader title="Ask" kicker="Answers only from your team's stories, bugs, test cases, docs and code, with citations." eyebrow="Your project's knowledge" />
       <Card>
         <CardContent className="pt-4">
           <div className="min-h-[300px] space-y-4">
@@ -49,11 +49,11 @@ export default function Ask() {
                   {m.citations && m.citations.length > 0 && (
                     <div className="mt-2 flex flex-wrap gap-1">{m.citations.map((c) => <Badge key={c} variant="teal">{c}</Badge>)}</div>
                   )}
-                  {m.confidence != null && <div className="mt-1 font-mono text-[11px] text-muted-foreground">confidence {Math.round(m.confidence * 100)}%{m.degraded ? " · keyword search only (embeddings unavailable)" : ""}</div>}
+                  {m.confidence != null && <div className="mt-1 font-mono text-[11px] text-muted-foreground">confidence {Math.round(m.confidence * 100)}%{m.degraded ? " · basic search only" : ""}</div>}
                 </div>
               </div>
             ))}
-            {busy && <div className="animate-pulse text-sm text-muted-foreground">Searching the knowledge base…</div>}
+            {busy && <div className="animate-pulse text-sm text-muted-foreground">Looking through your project…</div>}
           </div>
           <form className="mt-4 flex gap-2" onSubmit={(e) => { e.preventDefault(); ask(q); }}>
             <Input className="h-10" aria-label="Your question" placeholder="Ask about stories, bugs, tests, the API or code…" value={q} onChange={(e) => setQ(e.target.value)} />
