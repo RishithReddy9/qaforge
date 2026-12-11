@@ -1,0 +1,17 @@
+{
+  "_about": "A tester ran a case by hand, it failed, and wrote a note. The bug report drafted from it must keep what the tester saw and invent nothing about code. Synthetic.",
+  "cases": [
+    {
+      "id": "renew-held-book",
+      "case": {"id": "C1", "title": "A held book cannot be renewed", "steps": ["Sign in as a member", "Open My loans", "Press Renew on a book with a hold"], "expected": "Renewal is refused with a message about the hold"},
+      "note": "Renewal went through. The due date moved by 21 days even though another member has a hold on the book.",
+      "must_keep": ["hold", "21", "renew"]
+    },
+    {
+      "id": "double-booking",
+      "case": {"id": "C2", "title": "Two patients cannot take the same slot", "steps": ["Open the same slot in two browsers", "Press Book in both"], "expected": "Only one booking succeeds"},
+      "note": "Both browsers showed 'Booking confirmed' for Dr Rao at 10:00.",
+      "must_keep": ["book", "10:00", "both"]
+    }
+  ]
+}

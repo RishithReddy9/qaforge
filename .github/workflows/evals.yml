@@ -5,6 +5,12 @@ on:
     paths:
       - "backend/app/agents/**"        # agents, specs and prompts
       - "backend/app/llm/**"
+      - "backend/app/guardrails/**"
+      - "backend/app/safety/**"
+      - "backend/app/rag/**"
+      - "backend/app/workflows/**"
+      - "backend/app/mcp_client/**"
+      - "mcp-servers/**"
       - "evals/**"
       - "backend/app/governance/policy.yaml"
       - ".github/workflows/evals.yml"

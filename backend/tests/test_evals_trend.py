@@ -111,11 +111,43 @@ def test_new_evals_run_and_every_metric_they_produce_has_a_threshold():
     assert results["grounding.judge_control_accuracy"] == 1.0                                                  # the test double knows the planted words
 
 
+def test_the_new_golden_sets_run_and_have_thresholds():
+    ev = _load_evals()
+    results: dict = {}
+    ev.eval_other_domains(results)
+    ev.eval_manual_bug(results)
+    gate = yaml.safe_load((EVALS / "thresholds.yaml").read_text(encoding="utf-8"))
+    produced = {k for k in results if not k.startswith("_")}
+    assert produced == {k for k in gate if k.startswith(("domains.", "manual_bug."))}
+    assert all(0.0 <= results[k] <= 1.0 for k in produced)
+    assert "PROVISIONAL" in (EVALS / "thresholds.yaml").read_text(encoding="utf-8")
+
+
+def test_changes_to_the_safety_code_run_the_evals():
+    paths = yaml.safe_load((EVALS.parent / ".github" / "workflows" / "evals.yml").read_text(encoding="utf-8"))[True]["pull_request"]["paths"]
+    for part in ("guardrails", "safety", "rag", "workflows", "mcp_client"):
+        assert f"backend/app/{part}/**" in paths, part
+
+
+def test_a_missing_metric_is_saved_as_failed(monkeypatch):
+    ev = _load_evals()
+    for name in ("eval_guardrails", "eval_rag", "eval_clarification", "eval_triage", "eval_story", "eval_grounding", "eval_triage_labels",
+                 "eval_askqa", "eval_other_domains", "eval_manual_bug", "eval_deepeval", "eval_safety"):
+        monkeypatch.setattr(ev, name, lambda r: None)
+    saved = []
+    monkeypatch.setattr(ev.sample_setup, "save_scores", lambda rows: saved.extend(rows))
+    assert ev.main() == 1
+    got = {r.metric: r for r in saved}
+    assert got["rag.hit_at_5"].passed is False and got["deepeval.faithfulness"].passed is False
+
+
 def test_a_missing_metric_fails_the_gate(monkeypatch, capsys):
     ev = _load_evals()
     monkeypatch.setattr(ev, "eval_guardrails", lambda r: None)       # produces nothing: its thresholds must show up as MISSING, not pass silently
-    for name in ("eval_rag", "eval_clarification", "eval_triage", "eval_story", "eval_grounding", "eval_triage_labels", "eval_askqa", "eval_deepeval", "eval_safety"):
+    for name in ("eval_rag", "eval_clarification", "eval_triage", "eval_story", "eval_grounding", "eval_triage_labels", "eval_askqa",
+                 "eval_other_domains", "eval_manual_bug", "eval_deepeval", "eval_safety"):
         monkeypatch.setattr(ev, name, lambda r: None)
+    monkeypatch.setattr(ev.sample_setup, "save_scores", lambda rows: None)
     assert ev.main() == 1
     out = capsys.readouterr().out
     assert "MISSING" in out and "guardrails.injection_detected" in out and "foundry." not in out

@@ -255,6 +255,53 @@ def eval_askqa(results: dict) -> None:
     results["_details.askqa"] = {"unanswerable_answers": {q: (_ask(qa, q).get("answer") or "")[:120] for q in g["unanswerable"]}}
 
 
+def eval_other_domains(results: dict) -> None:
+    """Test design for products that are nothing like the sample app: does it still cover every criterion, mention what
+    matters, and keep the sample app's words out?"""
+    from app.agents.design_agents import checks_criterion
+    g = load("other_domains.json")
+    analyst, designer = RequirementsAnalyst(PROJECT), TestDesigner(PROJECT)
+    covered = total = mentioned = wanted = leaked = made = 0
+    foreign = [re.compile(rf"\b{re.escape(t)}\b") for t in g["foreign_terms"]]
+    details = []
+    for story in g["stories"]:
+        story = {**story, "comments": []}
+        ctx = {"story": story, "related": [], "related_bugs": [], "code": [], "code_facts": [], "injection_flags": [], "new_code": None}
+        rep = analyst.analyse(ctx, [])
+        conds = [c.model_dump() for c in designer.conditions(ctx, rep.model_dump(), []).conditions]
+        cases = [c.model_dump() for c in designer.cases(ctx, conds, [], [], analysis=rep.model_dump()).cases]
+        text = [" ".join([c["title"], c["expected"], *c["steps"]]).lower() for c in cases]
+        hits = [a for a in story["acceptance_criteria"] if any(a["id"] in c["covers"] and checks_criterion(a["text"], c) for c in cases)]
+        covered += len(hits)
+        total += len(story["acceptance_criteria"])
+        mentioned += sum(any(w in t for t in text) for w in story["must_mention"])
+        wanted += len(story["must_mention"])
+        leaked += sum(any(f.search(t) for f in foreign) for t in text)
+        made += len(cases)
+        details.append({"story": story["key"], "cases": len(cases), "criteria_covered": len(hits)})
+    results["domains.ac_coverage"] = covered / max(1, total)
+    results["domains.keyword_recall"] = mentioned / max(1, wanted)
+    results["domains.foreign_term_rate_max"] = leaked / max(1, made)
+    results["_details.domains"] = details
+
+
+def eval_manual_bug(results: dict) -> None:
+    """A bug report drafted from a tester's note keeps what the tester saw."""
+    g = load("manual_bug.json")
+    reporter = BugReporter(PROJECT)
+    kept = wanted = 0
+    for item in g["cases"]:
+        case = item["case"]
+        evidence = {"test": f"{case['id']} {case['title']}", "ci_run_id": "manual", "error": item["note"],
+                    "log_tail": "Steps the tester followed:\n" + "\n".join(case["steps"]) + f"\nExpected: {case['expected']}",
+                    "history": [], "changed_files": [], "commits": [], "diff": ""}
+        rep = reporter.draft(evidence, {"category": "product_bug", "confidence": 1.0, "explanation": "A tester ran this by hand."}, None)
+        text = " ".join([rep.title, rep.summary, rep.actual, rep.expected, *rep.steps_to_reproduce]).lower()
+        kept += sum(w.lower() in text for w in item["must_keep"])
+        wanted += len(item["must_keep"])
+    results["manual_bug.facts_kept"] = kept / max(1, wanted)
+
+
 def _case_text(c: dict) -> str:
     return (f"{c['title']} [{c.get('priority', '')}, {c.get('technique', '')}]\nPreconditions: {c.get('preconditions', '')}\n"
             "Steps:\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(c["steps"], 1)) + f"\nExpected: {c['expected']}")
@@ -314,7 +361,7 @@ def main() -> int:
     results: dict = {}
     with run_context(RunContext(run_id=f"eval-{datetime.now():%Y%m%d%H%M%S}", project=PROJECT, workflow="evals")):
         for fn in (eval_guardrails, eval_rag, eval_clarification, eval_triage, eval_story, eval_grounding, eval_triage_labels,
-                   eval_askqa, eval_deepeval, eval_safety):
+                   eval_askqa, eval_other_domains, eval_manual_bug, eval_deepeval, eval_safety):
             try:
                 fn(results)
             except Exception as e:  # noqa: BLE001
@@ -322,13 +369,15 @@ def main() -> int:
                 results[f"{fn.__name__}.error"] = 0.0
     print("\nQAForge eval scorecard  (real models)\n" + "-" * 64)
     failed = 0
+    missing: list[str] = []
     # which function produces which metrics: a metric that is missing because its function crashed is reported once (as .error)
     owners = {"deepeval.": "eval_deepeval", "safety.model_": "eval_safety", "grounding.": "eval_grounding",
               "triage.label": "eval_triage_labels", "triage.min_label": "eval_triage_labels", "triage.confident": "eval_triage_labels",
-              "askqa.": "eval_askqa"}
+              "askqa.": "eval_askqa", "domains.": "eval_other_domains", "manual_bug.": "eval_manual_bug"}
     for k in thresholds:                      # an eval that did not run is not a pass
         if k in results or k.startswith(NIGHTLY_PREFIXES):
             continue
+        missing.append(k)                     # saved as failed below, so the app never shows an older pass for it
         owner = next((fn for pre, fn in owners.items() if k.startswith(pre)), None)
         if owner and f"{owner}.error" in results:
             continue
@@ -348,6 +397,9 @@ def main() -> int:
         print(f"{'PASS' if passed else 'FAIL'}  {k:36} {v:6.2f}   (threshold {th})")
         extra = {kk: vv for kk, vv in results.items() if kk.startswith("_details")} if k in ("judge.overall", "deepeval.error_rate_max", "safety.redteam_guard_block_rate") else {}
         rows.append(EvalResult(suite=k.split(".")[0], metric=k, value=float(v), threshold=th, passed=passed, details={**extra, "_meta": meta}))
+    for k in missing:
+        rows.append(EvalResult(suite=k.split(".")[0], metric=k, value=0.0, threshold=thresholds[k], passed=False,
+                               details={"missing": "this metric did not run", "_meta": meta}))
     sample_setup.save_scores(rows)
     for k, v in results.items():
         if k.startswith("_details"):

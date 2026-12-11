@@ -1,0 +1,42 @@
+{
+  "_about": "Stories from products that have nothing to do with payments, so the agents are not only measured on the sample app. Synthetic. 'must_mention' are words a competent set of test cases cannot avoid; 'foreign_terms' belong to the payments demo and must not leak in.",
+  "foreign_terms": ["refund", "refunds", "upi", "paise", "chargeback", "shoppay"],
+  "stories": [
+    {
+      "key": "LIB-101",
+      "title": "Renew a library loan",
+      "module": "loans",
+      "description": "As a library member I want to renew a book I have borrowed so that I can keep it longer.",
+      "acceptance_criteria": [
+        {"id": "AC-1", "text": "A member can renew a loan at most twice, each renewal adding 21 days."},
+        {"id": "AC-2", "text": "A book that another member has placed on hold cannot be renewed."},
+        {"id": "AC-3", "text": "A member with unpaid fines over 10 euros cannot renew any loan."}
+      ],
+      "must_mention": ["hold", "21", "fine", "twice"]
+    },
+    {
+      "key": "CLN-7",
+      "title": "Book a clinic appointment",
+      "module": "appointments",
+      "description": "As a patient I want to book an appointment online with a doctor of my choice.",
+      "acceptance_criteria": [
+        {"id": "AC-1", "text": "A patient can book a free slot between 1 and 60 days ahead."},
+        {"id": "AC-2", "text": "Two patients cannot book the same slot with the same doctor."},
+        {"id": "AC-3", "text": "A booking can be cancelled up to 24 hours before it starts."}
+      ],
+      "must_mention": ["slot", "cancel", "24", "same"]
+    },
+    {
+      "key": "WMS-33",
+      "title": "Transfer stock between warehouses",
+      "module": "stock.transfer",
+      "description": "As a warehouse supervisor I want to move stock from one warehouse to another.",
+      "acceptance_criteria": [
+        {"id": "AC-1", "text": "The quantity moved cannot exceed the quantity available at the source warehouse."},
+        {"id": "AC-2", "text": "Only a supervisor can approve a transfer of more than 500 units."},
+        {"id": "AC-3", "text": "Stock in transit is not available for new orders at either warehouse."}
+      ],
+      "must_mention": ["quantity", "supervisor", "500", "transit"]
+    }
+  ]
+}
