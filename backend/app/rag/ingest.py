@@ -33,6 +33,15 @@ def module_map(project: str) -> dict:
     return {}
 
 
+def module_of_test(project: str, test: str) -> str:
+    """The module the repository's qaforge_map.yaml puts this test in; '' when it does not say."""
+    name = test.split("[")[0].split("::")[-1]
+    for module, info in (module_map(project).get("modules") or {}).items():
+        if name in ((info or {}).get("tests") or []):
+            return module
+    return ""
+
+
 def sync_issue(project: str, issue: dict) -> list[chunking.ChunkIn]:
     """Upsert one Jira issue into the domain tables + graph; return its chunks."""
     with session_scope() as s:

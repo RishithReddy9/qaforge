@@ -7,7 +7,6 @@ from app.agents.design_agents import RequirementsAnalyst
 from app.guardrails.input_guards import in_scope
 from app.rag import retriever
 from app.workspaces import context as wsx
-from tests.support import workspace
 
 ROOT = Path(__file__).resolve().parents[2]
 PAYMENTS = re.compile(r"refund|chargeback|payment|\bupi\b|paise", re.IGNORECASE)
@@ -45,13 +44,12 @@ def test_the_code_search_uses_only_the_storys_words(monkeypatch):
     assert code_query == f"{story['summary']} {story.get('description', '')[:300]}"
 
 
-def test_each_workspace_has_only_its_own_project_facts(tmp_path):
+def test_each_workspace_has_only_its_own_project_facts(library_ws):
     assert clarification.load_project_context()["facts"]                     # the sample repository has the file
-    workspace.ensure("LIB", source_path=str(tmp_path))                       # another product, no file
-    with wsx.use("LIB"):
+    with wsx.use("LIB"):                                                     # another product, no file yet
         assert clarification.load_project_context() == {}
         assert clarification.context_digest() == "" and clarification.scope_terms() == []
-    (tmp_path / "project_context.yaml").write_text("facts:\n- id: F-LOAN-1\n  keywords: [[loan, days]]\n"
+    (library_ws / "project_context.yaml").write_text("facts:\n- id: F-LOAN-1\n  keywords: [[loan, days]]\n"
                                                    "  statement: A loan lasts 21 days.\n", encoding="utf-8")
     with wsx.use("LIB"):
         assert "21 days" in clarification.context_digest() and "CVV" not in clarification.context_digest()

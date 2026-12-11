@@ -57,6 +57,10 @@ class AutomationEngineer(BaseAgent):
             return res
 
 
+class CannotHeal(Exception):
+    """No fix can be proposed; the message tells the tester why."""
+
+
 class SelfHealing(BaseAgent):
     name = "self_healing"
 
@@ -87,13 +91,15 @@ class SelfHealing(BaseAgent):
     def propose(self, evidence: dict) -> tuple[HealProposal, Optional[dict]]:
         with self.agent_run() as acc:
             loc = re.search(r'locator\(\\?"([^"\\]+)\\?"\)', evidence.get("error", "") + evidence.get("log_tail", ""))
-            old = loc.group(1) if loc else "#refund-btn"
+            if not loc:
+                raise CannotHeal("The error does not name the locator that broke, so no fix was proposed.")
+            old = loc.group(1)
             hits = self.tool("code.search", {"pattern": re.escape(old)}).get("hits", [])
             # only test code can be healed; prefer page objects, where locators should live
             hits = [h for h in hits if h["file"].endswith(".py") and h["file"].startswith("tests/")]
             hits.sort(key=lambda h: 0 if "/pages/" in h["file"] else 1)
             if not hits:
-                raise ValueError(f"Locator {old} not found in test code; cannot self-heal")
+                raise CannotHeal(f"The locator {old} is not in the test code, so no fix was proposed.")
             file = hits[0]["file"]
             code = self.tool("code.read_file", {"path": file}).get("content", "")
             dom_after = evidence.get("dom_after") or ""

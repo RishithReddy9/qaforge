@@ -10,6 +10,7 @@ from app.db.models import (Defect, Failure, QuarantinedTest, Requirement, TestCa
                            WorkflowRun)
 from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
+from app.services import actions
 from app.testing import library
 from app.workspaces import context as wsx
 
@@ -146,11 +147,19 @@ def retest_on_fix(project: str, defect_key: str) -> dict:
         fids = [l.src_id for l in failures]
         tests = [f.test_name for f in s.scalars(select(Failure).where(Failure.id.in_(fids)))] if fids else []
         runs = {f.ci_run_id for f in s.scalars(select(Failure).where(Failure.id.in_(fids)))} if fids else set()
+    failed: list[str] = []
+    details: list[str] = []
     with wsx.use(project):
-        for r in runs:
-            mcp_gateway.call("orchestrator", "ci.rerun_job", {"run_id": r, "reason": f"{defect_key} marked fixed: retest {tests}"})
-    audit("orchestrator", "retest_on_fix", defect_key, {"tests": tests})
-    return {"defect": defect_key, "rerun_tests": tests, "runs": sorted(runs)}
+        for r in sorted(runs):
+            res, error = actions.attempt("orchestrator", "ci.rerun_job",
+                                         {"run_id": r, "reason": f"{defect_key} marked fixed"})
+            if error:
+                failed.append(f"{r}: {error}")
+            elif res.get("detail"):
+                details.append(res["detail"])
+    audit("orchestrator", "retest_failed" if failed else "retest_on_fix", defect_key, {"tests": tests, "failed": failed})
+    return {"defect": defect_key, "rerun_tests": [] if failed else tests, "runs": sorted(runs), "failed": failed,
+            "detail": " ".join(dict.fromkeys(details))}
 
 
 def compute_metrics(project: str) -> dict:

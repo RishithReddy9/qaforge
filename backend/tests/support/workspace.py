@@ -20,3 +20,11 @@ def ensure(key: str = "PAY", **fields: str) -> None:
 def standard() -> None:
     """PAY as it should be at the start of a test: the sample repository and the sample Confluence space."""
     ensure("PAY", source_path=os.environ["CODE_REPO_PATH"], confluence_space="QA", github_repo="", github_workflow="", github_branch="")
+
+
+def remove(key: str) -> None:
+    from app.db.models import Workspace
+    from app.db.session import session_scope
+    with session_scope() as s:
+        if (w := s.get(Workspace, key)) is not None:
+            s.delete(w)

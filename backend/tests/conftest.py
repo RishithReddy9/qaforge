@@ -51,3 +51,11 @@ def in_the_sample_workspace(seeded):
     workspace.standard()
     with context.use("PAY"):
         yield
+
+
+@pytest.fixture()
+def library_ws(tmp_path):
+    """A second workspace for a product that has nothing to do with payments. Removed afterwards."""
+    workspace.ensure("LIB", source_path=str(tmp_path))
+    yield tmp_path
+    workspace.remove("LIB")

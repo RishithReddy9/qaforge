@@ -263,7 +263,11 @@ class MCPGateway:
             fut = self._submit(self._acall(server, real, args, timeout, ws_map))
             res = fut.result(timeout=timeout + 15)
             data = _parse_result(res)
-            sp["ok"] = not (isinstance(data, dict) and "error" in data)
+            error = data.get("error") if isinstance(data, dict) else None
+            sp["ok"] = not error
+            if error:
+                from app.guardrails.input_guards import redactor
+                sp["error"] = redactor.redact(str(error)).text[:300]
         if is_write(logical) or (isinstance(data, dict) and data.get("error")):
             audit(actor, "tool_call", logical, {"args": _short(args), "result": _short(data), "approval": approval_id,
                                                 "workspace": ws_map["key"]})

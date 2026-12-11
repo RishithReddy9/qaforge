@@ -12,7 +12,7 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
 
-from app.agents.ops_agents import BugReporter, FailureTriage, SelfHealing
+from app.agents.ops_agents import BugReporter, CannotHeal, FailureTriage, SelfHealing
 from app.core.config import settings
 from app.core.observability import audit
 from app.db.base import utcnow
@@ -21,7 +21,8 @@ from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
 from app.memory.service import add_episode
 from app.rag.graph import link
-from app.services import notices
+from app.rag.ingest import module_of_test
+from app.services import actions, notices
 from app.workflows.publish import publish_pr
 from app.workflows.engine import bump, gate, register, save_result, set_step
 
@@ -101,6 +102,14 @@ def draft_bug(state: TriageState) -> dict:
     return {"bug": {**rep.model_dump(), "defect_id": did}}
 
 
+def _failed(state: TriageState, message: str) -> None:
+    """Record that an action did not happen, and fail the run so no screen can show it as done."""
+    with session_scope() as s:
+        f = s.get(Failure, state["failure_id"])
+        f.status, f.action = "failed", message[:200]
+    raise actions.ActionFailed(message)
+
+
 def bug_gate(state: TriageState) -> dict:
     bug = state["bug"]
     decision, apr_id = gate(state, "bug", f"File bug: {bug['title']}", {"bug": bug, "test": state["test"],
@@ -113,9 +122,12 @@ def bug_gate(state: TriageState) -> dict:
                 + f"\n\nExpected: {bug['expected']}\nActual: {bug['actual']}\nEnvironment: {bug.get('environment', '')}\n"
                 f"Evidence: {', '.join(bug.get('evidence', []))}\nSuspected area: {bug.get('suspected_area', '')}\n"
                 f"{bug.get('duplicate_reason', '')}\n\n(Drafted by QAForge Bug Reporter, approved by {decision.get('decided_by')})")
-        res = mcp_gateway.call("bug_reporter", "jira.create_issue",
-                               {"summary": bug["title"], "description": desc, "type": "Bug", "priority": bug["severity"],
-                                "module": "payments.refunds", "labels": ["qaforge", "ci-failure"]}, approval_id=apr_id)
+        res, error = actions.attempt("bug_reporter", "jira.create_issue",
+                                     {"summary": bug["title"], "description": desc, "type": "Bug", "priority": bug["severity"],
+                                      "module": module_of_test(state["project"], state["test"]), "labels": ["qaforge", "ci-failure"]},
+                                     approval_id=apr_id)
+        if error or not res.get("key"):
+            _failed(state, f"Jira did not create the bug: {error or 'no issue key came back'}")
         with session_scope() as s:
             d = s.get(Defect, bug["defect_id"])
             d.external_id, d.status, d.title, d.body = res.get("key"), "filed", bug["title"], bug
@@ -142,7 +154,10 @@ def quarantine(state: TriageState) -> dict:
     hist = state["evidence"].get("history", [])
     flips = sum(1 for a, b in zip(hist, hist[1:]) if a != b)
     score = round(flips / max(1, len(hist) - 1), 2)
-    mcp_gateway.call("failure_triage", "ci.quarantine_test", {"test": state["test"], "reason": state["triage"]["explanation"]})
+    _, error = actions.attempt("failure_triage", "ci.quarantine_test", {"test": state["test"], "reason": state["triage"]["explanation"]})
+    if error:
+        notices.add(state["project"], "flaky test", f"Could not quarantine flaky test {state['test']}", error, state["run_id"])
+        _failed(state, f"Quarantine failed: {error}")
     with session_scope() as s:
         q = s.get(QuarantinedTest, state["test"]) or QuarantinedTest(test_name=state["test"])
         q.reason, q.flakiness_score, q.since = state["triage"]["explanation"], score, utcnow()
@@ -156,14 +171,20 @@ def quarantine(state: TriageState) -> dict:
 
 def heal(state: TriageState) -> dict:
     set_step(state["run_id"], "self_heal")
-    prop, patch = SelfHealing(state["project"]).propose(state["evidence"])
+    try:
+        prop, patch = SelfHealing(state["project"]).propose(state["evidence"])
+    except CannotHeal as e:
+        with session_scope() as s:
+            f = s.get(Failure, state["failure_id"])
+            f.status, f.action = "needs_person", str(e)[:200]
+        return {"heal": {"proposal": None, "patch": None}, "outcome": str(e)}
     return {"heal": {"proposal": prop.model_dump(), "patch": patch}}
 
 
 def heal_gate(state: TriageState) -> dict:
     h = state["heal"]
     if not h.get("patch"):
-        return {"outcome": "No safe patch could be produced; routed to a human"}
+        return {"outcome": state.get("outcome") or "No safe patch could be produced; routed to a human"}
     decision, apr_id = gate(state, "heal", f"Self-healing fix for {state['test']}",
                             {"proposal": h["proposal"], "patch": h["patch"], "test": state["test"]},
                             tools=["code.create_branch_with_patch"])
@@ -211,13 +232,17 @@ def publish_heal(state: TriageState) -> dict:
 def notify_env(state: TriageState) -> dict:
     set_step(state["run_id"], "notify_team")
     kind = "test data" if state["category"] == "test_data" else "environment"
+    res, error = actions.attempt("failure_triage", "ci.rerun_job",
+                                 {"run_id": state["ci_run_id"], "reason": f"{kind} problem"})
+    rerun = f"The re-run could not be started: {error}" if error else (res.get("detail") or "A re-run was started.")
     notices.add(state["project"], kind, f"{kind.capitalize()} problem: {state['test']} failed",
-                f"Run {state['ci_run_id']}. A re-run was requested.\n{state['triage']['explanation']}", state["run_id"])
-    mcp_gateway.call("failure_triage", "ci.rerun_job", {"run_id": state["ci_run_id"], "reason": f"{kind} problem"})
+                f"Run {state['ci_run_id']}. {rerun}\n{state['triage']['explanation']}", state["run_id"])
+    if error:
+        _failed(state, rerun)
     with session_scope() as s:
         f = s.get(Failure, state["failure_id"])
-        f.status, f.action = "actioned", "Team notified; re-run queued"
-    return {"outcome": "Team notified; re-run queued"}
+        f.status, f.action = "actioned", f"Team notified. {rerun}"[:200]
+    return {"outcome": f"Team notified. {rerun}"}
 
 
 def finish(state: TriageState) -> dict:

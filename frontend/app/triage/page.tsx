@@ -81,7 +81,13 @@ export default function Triage() {
                 <TableCell className="pr-3"><Status s={d.status} /></TableCell>
                 <TableCell className="pr-3"><Badge variant={d.source === "ai" ? "indigo" : "gray"}>{d.source}</Badge></TableCell>
                 <TableCell>{mayRetest && d.source === "ai" && d.status === "filed" && (
-                  <Button size="sm" variant="outline" onClick={async () => { const r = await send(`/api/defects/${d.external_id}/fixed`); toast(`Retest queued for: ${r.rerun_tests.join(", ") || "no linked tests"}`, "success"); }}>Mark fixed → retest</Button>)}</TableCell>
+                  <Button size="sm" variant="outline" onClick={async () => {
+                    try {
+                      const r = await send(`/api/defects/${d.external_id}/fixed`);
+                      if (r.failed?.length) toast(`The retest could not be started. ${r.failed[0]}`, "error");
+                      else toast(r.rerun_tests.length ? `Retest started for: ${r.rerun_tests.join(", ")}. ${r.detail}` : "No tests are linked to this bug.", "success");
+                    } catch (e: any) { toast(e.message, "error"); }
+                  }}>Mark fixed → retest</Button>)}</TableCell>
               </TableRow>
             ))}
           </TableBody></Table>

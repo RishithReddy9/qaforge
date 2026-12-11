@@ -208,6 +208,8 @@ def span(name: str, kind: str, **attributes: Any) -> Iterator[dict]:
         raise
     finally:
         _current_span.reset(tok)
+        if kind == "tool" and attrs.get("ok") is False:
+            status = "error"                    # the tool answered, and its answer was an error
         dur = int((time.perf_counter() - t0) * 1000)
         if otel_span is not None:
             for k, v in attrs.items():
