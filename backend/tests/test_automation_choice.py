@@ -30,7 +30,7 @@ def test_only_the_chosen_cases_are_automated():
     from tests.test_design_order_and_checks import run_to_published
     from app.db.models import TestCase, Script, WorkflowRun, Approval
     from app.db.session import session_scope
-    from sqlalchemy import delete, select
+    from sqlalchemy import delete, select, update
     with session_scope() as s:
         before = set(s.scalars(select(TestCase.id)))
         runs_before = set(s.scalars(select(WorkflowRun.id)))
@@ -50,14 +50,18 @@ def test_only_the_chosen_cases_are_automated():
             if pending(r.json()["run_id"]):
                 break
             time.sleep(0.1)
-        (_, _, payload), = pending(r.json()["run_id"])
+        (approval, _, payload), = pending(r.json()["run_id"])
         assert set(payload["covers"]) <= set(chosen)
+        # finish the run the normal way, so it does not block the next automation of this story
+        from app.workflows import engine
+        engine.resume(r.json()["run_id"], approval, {"status": "rejected"}, user="lee", wait=True)
     finally:
         with session_scope() as s:
             new = set(s.scalars(select(WorkflowRun.id))) - runs_before
             s.execute(delete(Approval).where(Approval.run_id.in_(new)))
             s.execute(delete(Script).where(Script.run_id.in_(new)))
             s.execute(delete(TestCase).where(TestCase.id.not_in(before)))
+            s.execute(update(WorkflowRun).where(WorkflowRun.id.in_(new)).values(status="completed"))
 
 
 def test_the_agent_sees_the_relevant_page_object_even_when_it_sorts_last(monkeypatch, library_ws):

@@ -1,11 +1,11 @@
 """A1, A3: test data is designed from the real cases and reaches automation.
 A8: coverage and duplicates are checked against what the cases say, not only their tags and titles."""
 import pytest
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 
 from app.agents.design_agents import Critic, TestDataAgent
 from app.agents.ops_agents import AutomationEngineer
-from app.db.models import TestCase, TestDataSet
+from app.db.models import Approval, Script, TestCase, TestDataSet, WorkflowRun
 from app.db.session import session_scope
 from app.testing import library
 from app.workflows import automation, engine, story_to_tests  # noqa: F401
@@ -20,9 +20,15 @@ def leave_the_library_as_it_was():
     """Cases published here would count as duplicates in every later run of the same story."""
     with session_scope() as s:
         before = set(s.scalars(select(TestCase.id)))
+        runs = set(s.scalars(select(WorkflowRun.id)))
     yield
     with session_scope() as s:
         s.execute(delete(TestCase).where(TestCase.id.not_in(before)))
+        # a run left waiting would block the next automation of the same story
+        new = set(s.scalars(select(WorkflowRun.id))) - runs
+        s.execute(delete(Approval).where(Approval.run_id.in_(new)))
+        s.execute(delete(Script).where(Script.run_id.in_(new)))
+        s.execute(update(WorkflowRun).where(WorkflowRun.id.in_(new)).values(status="completed"))
 
 
 def case(cid, title, steps, expected, covers=("AC-1",), priority="P1"):
