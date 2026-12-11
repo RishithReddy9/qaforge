@@ -1,6 +1,8 @@
 """Synchronous services: CI sync, impact-based regression, retest-on-fix, metrics, insights / release readiness."""
 from __future__ import annotations
 
+import threading
+
 from sqlalchemy import func, select
 
 from app.agents.ops_agents import ImpactAnalyzer, Insights
@@ -16,8 +18,12 @@ from app.testing import library
 from app.workspaces import context as wsx
 
 
+_ci_locks: dict[str, threading.Lock] = {}
+
+
 def sync_ci(project: str) -> dict:
-    with wsx.use(project):
+    # The poller and a workspace sync both come here. Two at once would each save the same new run.
+    with _ci_locks.setdefault(project, threading.Lock()), wsx.use(project):
         return _sync_ci(project)
 
 

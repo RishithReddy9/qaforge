@@ -80,13 +80,16 @@ def repository(hub: Path) -> None:
 
 FLOW = textwrap.dedent("""
     from tests.support import fake_llm; fake_llm.install()
-    import os, time
+    import os, sys, time
     from fastapi.testclient import TestClient
     from sqlalchemy import select
     from app.main import app
     from app.sync import service as sync
     from app.db.models import Approval, Defect, Failure, WorkflowRun
     from app.db.session import session_scope
+
+    # This test starts triage by hand: the background poller must not get there first.
+    sys.modules["app.main"]._ci_poller = lambda: None
 
     def wait(run_id, *statuses):
         for _ in range(300):
