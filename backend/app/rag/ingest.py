@@ -42,8 +42,9 @@ def module_of_test(project: str, test: str) -> str:
     return ""
 
 
-def sync_issue(project: str, issue: dict) -> list[chunking.ChunkIn]:
-    """Upsert one Jira issue into the domain tables + graph; return its chunks."""
+def sync_issue(project: str, issue: dict, fixed: list[str] | None = None) -> list[chunking.ChunkIn]:
+    """Upsert one Jira issue into the domain tables + graph; return its chunks.
+    A bug that was open at the last sync and is done now is added to `fixed`."""
     with session_scope() as s:
         if issue["type"] == "Story":
             r = s.scalar(select(Requirement).where(Requirement.external_id == issue["key"]))
@@ -59,7 +60,10 @@ def sync_issue(project: str, issue: dict) -> list[chunking.ChunkIn]:
                 d = Defect(project=project, external_id=issue["key"], title=issue["summary"], source="human")
                 s.add(d)
             d.title, d.severity = issue["summary"], issue.get("priority", "P2")
-            d.status = "filed" if issue.get("status") != "Closed" else "closed"
+            status = "closed" if issue.get("done") else "filed"
+            if fixed is not None and d.status == "filed" and status == "closed":
+                fixed.append(issue["key"])
+            d.status = status
             d.body = {"description": issue.get("description", ""), "module": issue.get("module", "")}
     kind = "requirement" if issue["type"] == "Story" else "defect"
     if issue.get("module"):
@@ -94,8 +98,9 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
     with wsx.use(project), span("ingest_all", "workflow", project=project, incremental=bool(since_minutes)):
         # Jira stories + bugs
         issues = fetch("Jira", "jira.list_all", {"project": project, **since}, "issues")
+        stats["fixed_bugs"] = []
         for issue in issues:
-            chunks += sync_issue(project, issue)
+            chunks += sync_issue(project, issue, stats["fixed_bugs"])
         stats["issues"] = len(issues)
         # Confluence
         pages = fetch("Confluence", "confluence.search", {"query": "", **since}, "pages")

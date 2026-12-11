@@ -37,11 +37,10 @@ _stop = threading.Event()
 
 def _ci_poller() -> None:
     """CI cannot call us: once GitHub is connected, look for new finished runs every CI_POLL_SECONDS and triage failures."""
-    from app.connections.store import github_connected
-    from app.services.ops import poll_ci_once
+    from app.services.ops import poll_ci_once, poll_targets
     time.sleep(15)                       # let the first sync finish
     while not _stop.is_set():
-        for key in workspaces.all_keys() if github_connected() else []:
+        for key in poll_targets():
             try:
                 r = poll_ci_once(key)
                 if r.get("triage_started"):

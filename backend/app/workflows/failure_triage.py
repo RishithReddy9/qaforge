@@ -233,7 +233,7 @@ def notify_env(state: TriageState) -> dict:
     set_step(state["run_id"], "notify_team")
     kind = "test data" if state["category"] == "test_data" else "environment"
     res, error = actions.attempt("failure_triage", "ci.rerun_job",
-                                 {"run_id": state["ci_run_id"], "reason": f"{kind} problem"})
+                                 {"run_id": state["ci_run_id"], "reason": f"{kind} problem", "tests": [state["test"]]})
     rerun = f"The re-run could not be started: {error}" if error else (res.get("detail") or "A re-run was started.")
     notices.add(state["project"], kind, f"{kind.capitalize()} problem: {state['test']} failed",
                 f"Run {state['ci_run_id']}. {rerun}\n{state['triage']['explanation']}", state["run_id"])

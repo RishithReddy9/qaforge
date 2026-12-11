@@ -71,12 +71,13 @@ def ci_get_test_history(test: str, limit: int = 10) -> dict:
 
 
 @app.tool()
-def ci_rerun_job(run_id: str, reason: str = "") -> dict:
+def ci_rerun_job(run_id: str, reason: str = "", tests: list[str] | None = None) -> dict:
     """Request a re-run (reversible, low risk)."""
     s = load_state(NAME)
-    s.setdefault("reruns", []).append({"run_id": run_id, "reason": reason, "at": datetime.now().isoformat(timespec="seconds")})
+    s.setdefault("reruns", []).append({"run_id": run_id, "reason": reason, "tests": tests or [],
+                                       "at": datetime.now().isoformat(timespec="seconds")})
     save_state(NAME, s)
-    return {"ok": True, "queued": run_id}
+    return {"ok": True, "queued": run_id, "detail": f"Re-running only {', '.join(tests)}." if tests else "Every test is running."}
 
 
 @app.tool()

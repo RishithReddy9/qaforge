@@ -196,7 +196,8 @@ def gh_get(owner: str, repo: str, path: str):
 
 
 @app.post("/repos/{owner}/{repo}/actions/workflows/{wf}/dispatches")
-def gh_dispatch(owner: str, repo: str, wf: str):
+async def gh_dispatch(owner: str, repo: str, wf: str, request: Request):
+    GH["last_dispatch"] = await request.json()
     GH["dispatched"] += 1
     return Response(status_code=204)
 

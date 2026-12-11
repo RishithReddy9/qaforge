@@ -77,7 +77,8 @@ def jira_list_all(project: str = "PAY", updated_since_minutes: int = 0) -> dict:
     """Issues in a project (used for sync). updated_since_minutes > 0 returns only recent changes."""
     s = load_state(NAME)
     project = (ws() or {}).get("jira_project") or project
-    return {"issues": [i for i in s["issues"].values() if i.get("project") == project and _since(i, updated_since_minutes)]}
+    return {"issues": [{**i, "done": i.get("status") in ("Done", "Closed", "Resolved")} for i in s["issues"].values()
+                       if i.get("project") == project and _since(i, updated_since_minutes)]}
 
 
 @app.tool()

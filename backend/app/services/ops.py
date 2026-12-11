@@ -140,6 +140,16 @@ def run_impact(project: str, base: str = "HEAD~1", head: str = "HEAD") -> dict:
             raise
 
 
+def poll_targets() -> list[str]:
+    """The workspaces whose CI results to look for now. Asked on every round, so a workspace connected while
+    QAForge is running is picked up without a restart."""
+    from app.connections.store import github_connected
+    from app.workspaces import service as workspaces
+    if not github_connected():
+        return []
+    return [key for key in workspaces.all_keys() if wsx.mapping(key)["github_repo"]]
+
+
 def retest_on_fix(project: str, defect_key: str) -> dict:
     """When a bug is marked fixed, re-run the tests linked to it (reversible: no approval needed)."""
     with session_scope() as s:
@@ -152,7 +162,7 @@ def retest_on_fix(project: str, defect_key: str) -> dict:
     with wsx.use(project):
         for r in sorted(runs):
             res, error = actions.attempt("orchestrator", "ci.rerun_job",
-                                         {"run_id": r, "reason": f"{defect_key} marked fixed"})
+                                         {"run_id": r, "reason": f"{defect_key} marked fixed", "tests": tests})
             if error:
                 failed.append(f"{r}: {error}")
             elif res.get("detail"):

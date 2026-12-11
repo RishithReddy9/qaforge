@@ -20,7 +20,9 @@ You also need a model key (see `.env.example`).
 
 ## 2. GitHub
 
-1. Have a repository whose tests run in a GitHub Actions workflow with a `workflow_dispatch` trigger.
+1. Have a repository whose tests run in a GitHub Actions workflow with a `workflow_dispatch` trigger. To let QAForge
+   re-run only some tests, give the trigger a `tests` input and pass it to your test runner (see the example below).
+   Without it, a re-run runs everything, and QAForge says so.
 2. The workflow must upload an artifact named **`reports`** containing **`junit.xml`**. Optional, in the same artifact:
    `dom/<test name>.html` snapshots (used to repair broken locators) and `coverage.xml` or `lcov.info` (shown as
    coverage). `sample-app/.github/workflows/ui-tests.yml` is a working example.

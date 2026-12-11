@@ -78,7 +78,9 @@ def normalize(issue: dict, with_comments: bool = True) -> dict:
     status = (f.get("status") or {}).get("name", "")
     if "ready-for-qa" in labels and status.lower() in ("to do", "in progress", "backlog", "selected for development"):
         status = "Ready for QA"
-    out = {"key": issue["key"], "type": kind, "summary": f.get("summary", ""),
+    # Done is a status CATEGORY: teams name the status itself "Closed", "Resolved", "Released" or anything else
+    done = ((f.get("status") or {}).get("statusCategory") or {}).get("key") == "done"
+    out = {"key": issue["key"], "type": kind, "summary": f.get("summary", ""), "done": done,
            "description": strip_ac_block(desc),
            "acceptance_criteria": parse_acceptance_criteria(desc), "status": status,
            "priority": PRIO_TO_P.get(((f.get("priority") or {}).get("name") or "").lower(), "P3"),

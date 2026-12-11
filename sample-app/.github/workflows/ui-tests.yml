@@ -6,6 +6,11 @@
 name: ui-tests
 on:
   workflow_dispatch:
+    inputs:
+      tests:                # QAForge uses this to re-run only the tests linked to a bug
+        description: Run only these tests (a pytest -k expression). Leave empty to run everything.
+        required: false
+        type: string
   push:
     branches: [main]
 jobs:
@@ -29,7 +34,8 @@ jobs:
         env:
           SAMPLE_APP_URL: http://localhost:8100
           QAFORGE_DOM_DIR: reports/dom
-        run: python -m pytest tests -p no:cacheprovider --browser chromium --junitxml=reports/junit.xml
+          ONLY: ${{ inputs.tests }}        # through the environment, never pasted into the script
+        run: python -m pytest tests -p no:cacheprovider --browser chromium --junitxml=reports/junit.xml ${ONLY:+-k "$ONLY"}
       - name: Write the coverage file
         if: always()
         run: |

@@ -91,7 +91,7 @@ def start(key: str, trigger: str = "manual", user: str = "system", full: bool = 
 
 def _sync(key: str, trigger: str, user: str, full: bool) -> dict:
     from app.rag.ingest import ingest_all
-    from app.services.ops import sync_ci
+    from app.services.ops import retest_on_fix, sync_ci
     from app.workspaces import repo
 
     since = None if full else last_success(key)
@@ -112,6 +112,8 @@ def _sync(key: str, trigger: str, user: str, full: bool) -> dict:
             except repo.RepoError as e:
                 code_errors = [f"Repository: {e}"]
             stats = ingest_all(key, since_minutes)
+            for bug in stats.get("fixed_bugs", []):      # only seen once: the next sync finds it already closed
+                retest_on_fix(key, bug)
             ci = sync_ci(key)
             errors = [*code_errors, *stats.get("errors", []), *ci.get("errors", [])]
             counts = {"issues": stats.get("issues", 0), "pages": stats.get("pages", 0), "test_cases": stats.get("test_cases", 0),

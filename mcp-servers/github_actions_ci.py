@@ -24,6 +24,8 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
+import yaml
+
 sys.path.insert(0, str(Path(__file__).parent))
 from _common import STATE_DIR, workspace_tools, ws_value  # noqa: E402
 from _http import Api, ApiError, safe_tools  # noqa: E402
@@ -234,13 +236,46 @@ def ci_get_test_history(test: str, limit: int = 10) -> dict:
         return {"error": str(e), "history": []}
 
 
-@app.tool()
-def ci_rerun_job(run_id: str, reason: str = "") -> dict:
-    """Start a new run of the workflow on the main branch (reversible)."""
+TEST_NAME_RE = re.compile(r"^[A-Za-z0-9_]{1,200}$")      # goes into a workflow input: nothing a shell could read
+
+
+def takes_test_list(text: str) -> bool:
+    """Whether a workflow file declares a `tests` input for workflow_dispatch."""
     try:
-        gh(f"/actions/workflows/{workflow_file()}/dispatches", method="POST", json={"ref": branch_name()}, raw=True)
+        doc = yaml.safe_load(text) or {}
+        on = doc.get("on", doc.get(True)) or {}                    # YAML reads a bare `on:` as the boolean true
+        dispatch = on.get("workflow_dispatch") if isinstance(on, dict) else None
+        return "tests" in ((dispatch or {}).get("inputs") or {})
+    except (yaml.YAMLError, AttributeError, TypeError):
+        return False
+
+
+def _workflow_text() -> str:
+    f = gh(f"/contents/.github/workflows/{workflow_file()}", params={"ref": branch_name()})
+    return base64.b64decode(f["content"]).decode("utf-8", "replace")
+
+
+@app.tool()
+def ci_rerun_job(run_id: str, reason: str = "", tests: list[str] | None = None) -> dict:
+    """Start a new run of the workflow. Only the named tests run if the workflow has a `tests` input; otherwise all do."""
+    try:
+        names = sorted({_test_name(t) for t in tests or []})
+        only = bool(names) and all(TEST_NAME_RE.match(n) for n in names)
+        if only:
+            try:
+                only = takes_test_list(_workflow_text())
+            except ApiError:
+                only = False
+        body = {"ref": branch_name(), **({"inputs": {"tests": " or ".join(names)}} if only else {})}
+        gh(f"/actions/workflows/{workflow_file()}/dispatches", method="POST", json=body, raw=True)
         _runs_caches.clear()
-        return {"ok": True, "queued": pipeline_name(), "reason": reason}
+        if only:
+            detail = f"Re-running only {', '.join(names)}."
+        elif names:
+            detail = "This workflow has no 'tests' input, so every test is running."
+        else:
+            detail = "Every test is running."
+        return {"ok": True, "queued": pipeline_name(), "reason": reason, "scope": "selected" if only else "all", "detail": detail}
     except ApiError as e:
         return {"error": str(e)}
 
