@@ -76,8 +76,8 @@ def _sync_ci(project: str) -> dict:
 def auto_triage_new_failures(project: str, max_new: int = 10) -> list[str]:
     """Start the triage workflow for failures of FRESH finished runs that nobody has looked at yet.
 
-    Cloud CI (GitHub Actions) cannot call a webhook on your laptop, so QAForge polls and does what the Jenkins webhook
-    did. Old history is ignored (CI_AUTO_TRIAGE_HOURS) and at most `max_new` workflows start per poll."""
+    QAForge polls the CI system for finished runs. Old history is ignored (CI_AUTO_TRIAGE_HOURS) and at most
+    `max_new` workflows start per poll."""
     from datetime import timedelta
 
     from app.core.config import settings

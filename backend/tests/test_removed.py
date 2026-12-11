@@ -1,0 +1,30 @@
+"""What was removed stays removed: the product code and the UI do not mention it."""
+import re
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+PRODUCT = ["backend/app", "backend/requirements.txt", "mcp-servers", "frontend/app", "frontend/components", "frontend/lib",
+           "scripts", "deploy", ".github", ".env.example"]
+SKIP = {"__pycache__", "node_modules", ".next"}
+
+REMOVED = {
+    "Jenkins": r"jenkins",
+}
+
+
+def mentions(pattern: str) -> list[str]:
+    found = []
+    for entry in PRODUCT:
+        top = ROOT / entry
+        for f in [top] if top.is_file() else sorted(top.rglob("*")):
+            if f.is_file() and f.name != ".env" and not SKIP & set(f.parts):
+                if re.search(pattern, f.read_text(encoding="utf-8", errors="ignore"), re.IGNORECASE):
+                    found.append(f.relative_to(ROOT).as_posix())
+    return found
+
+
+@pytest.mark.parametrize("what", sorted(REMOVED))
+def test_the_product_does_not_mention_it(what):
+    assert mentions(REMOVED[what]) == []

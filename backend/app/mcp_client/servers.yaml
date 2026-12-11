@@ -23,16 +23,10 @@ servers:
 
   # ---- CI -----------------------------------------------------------------------------------
   ci:
-    enabled_if: "CI_MODE!=jenkins|github"
+    enabled_if: "CI_MODE!=github"
     transport: stdio
     command: python
     args: [mcp-servers/ci_mock.py]
-    namespaces: [ci]
-  jenkins:
-    enabled_if: "CI_MODE==jenkins"
-    transport: stdio
-    command: python
-    args: [mcp-servers/jenkins_ci.py]
     namespaces: [ci]
   github_actions:
     enabled_if: "CI_MODE==github"

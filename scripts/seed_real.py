@@ -1,8 +1,8 @@
 """Load the QAForge demo scenario (story 'Partial refunds', 15 bugs, docs, 40 test cases, a CI job) into your
-REAL free/trial accounts: Atlassian Cloud (Jira + Confluence) and CI (GitHub Actions in the cloud, or a local Jenkins).
+REAL free/trial accounts: Atlassian Cloud (Jira + Confluence) and GitHub Actions.
 
 Usage:  python scripts/dev.py seed-real            (all systems whose mode is real in .env)
-        python scripts/dev.py seed-real jira       (only one: jira | confluence | github | jenkins)
+        python scripts/dev.py seed-real jira       (only one: jira | confluence | github)
         python scripts/dev.py push-sample          (upload changed sample-app files to your GitHub repo)
 
 Idempotent: items that already exist (same summary/title) are skipped. Seeded Jira issues carry the label
@@ -18,7 +18,6 @@ import re
 import sys
 import time
 from pathlib import Path
-from xml.sax.saxutils import escape
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "mcp-servers"))
@@ -169,42 +168,6 @@ def seed_confluence() -> None:
     print(f"{OK} Confluence ready: {site}/wiki/spaces/{space}")
 
 
-# ---------------------------------------------------------------------------------- Jenkins
-def seed_jenkins() -> None:
-    print("\n[Jenkins]")
-    base, job = os.getenv("JENKINS_URL", "http://localhost:8080"), os.getenv("JENKINS_JOB", "shoppay-ui-tests")
-    api = Api(base, os.getenv("JENKINS_USER", ""), os.getenv("JENKINS_API_TOKEN", ""))
-    info = api.get("/api/json", params={"tree": "mode,nodeDescription"})
-    print(f"{OK} connected to Jenkins ({info.get('nodeDescription', 'controller')})")
-    py = Path(sys.executable).as_posix()
-    script = (ROOT / "sample-app" / "Jenkinsfile").read_text(encoding="utf-8")
-    script = (script.replace("__SAMPLE_APP_DIR__", (ROOT / "sample-app").as_posix())
-              .replace("__PYTHON__", py)
-              .replace("__QUARANTINE_FILE__", (DATA / "mock_state" / "quarantine.json").as_posix()))
-    script = "\n".join(l for l in script.splitlines() if not l.startswith("//"))
-    config = f"""<?xml version='1.1' encoding='UTF-8'?>
-<flow-definition plugin="workflow-job">
-  <description>ShopPay UI tests (Playwright). Created by QAForge seed-real. Reports to QAForge via webhook.</description>
-  <keepDependencies>false</keepDependencies>
-  <definition class="org.jenkinsci.plugins.workflow.cps.CpsFlowDefinition" plugin="workflow-cps">
-    <script>{escape(script)}</script>
-    <sandbox>true</sandbox>
-  </definition>
-  <disabled>false</disabled>
-</flow-definition>"""
-    headers = {"Content-Type": "application/xml"}
-    try:
-        api.request("POST", "/createItem", params={"name": job}, data=config.encode(), headers=headers, raw=True)
-        print(f"{OK} created job {job}")
-    except ApiError as e:
-        if "already exists" in str(e) or "400" in str(e):
-            api.request("POST", f"/job/{job}/config.xml", data=config.encode(), headers=headers, raw=True)
-            print(f"{OK} updated job {job}")
-        else:
-            raise
-    print(f"{OK} Jenkins ready: {base}/job/{job}/   Run 'Build Now' while `python scripts/dev.py dev` is running.")
-
-
 # ------------------------------------------------------------------------------ GitHub Actions (cloud CI)
 GH_HEADERS = {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
 SKIP_DIRS = {"__pycache__", ".git", "_history", ".pytest_cache", "reports", "test-results", ".playwright-mcp", ".venv", "venv"}
@@ -285,7 +248,6 @@ def seed_github() -> None:
 
 
 SYSTEMS = {"jira": ("ATLASSIAN_MODE", "cloud", seed_jira), "confluence": ("ATLASSIAN_MODE", "cloud", seed_confluence),
-           "jenkins": ("CI_MODE", "jenkins", seed_jenkins),
            "github": ("CI_MODE", "github", seed_github)}
 
 if __name__ == "__main__":

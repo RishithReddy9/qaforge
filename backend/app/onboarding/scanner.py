@@ -188,7 +188,7 @@ def scan(path: str) -> dict:
     test_dirs = sorted({rel(f.parent) if f.parent != root else "." for f in files if any(
         part in TEST_DIR_NAMES for part in f.relative_to(root).parts[:-1]) and f.suffix in LANG})
     test_dirs = sorted({"/".join(d.split("/")[:next((i + 1 for i, s in enumerate(d.split("/")) if s in TEST_DIR_NAMES), len(d.split("/")))]) for d in test_dirs})
-    ci = [rel(f) for f in files if f.name in ("Jenkinsfile", "azure-pipelines.yml", ".gitlab-ci.yml")
+    ci = [rel(f) for f in files if f.name in ("azure-pipelines.yml", ".gitlab-ci.yml")
           or (".github" in f.parts and "workflows" in f.parts and f.suffix in (".yml", ".yaml"))]
     env_vars: list[str] = []
     for n in (".env.example", ".env.sample", ".env.template"):

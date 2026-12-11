@@ -11,9 +11,9 @@ Usage:  python scripts/dev.py <command>
   ingest      (re)index Jira / Confluence / TestRail / API spec / code into the RAG store
   models      smoke-test every configured model (GenAI Lab, Groq, Gemini) and list live model ids
   mcp-tools   list the tools exposed by every enabled MCP server
-  connect-check   test the connection to every real system enabled in .env (Jira, Confluence, TestRail, Jenkins, browser)
-  seed-real   load the demo scenario into your real Jira / Confluence / TestRail / GitHub Actions or Jenkins  (optional: one system name)
-  browsers    install Playwright + Chromium so the sample app's UI tests can run (needed for Jenkins)
+  connect-check   test the connection to every real system enabled in .env (Jira, Confluence, GitHub, browser)
+  seed-real   load the demo scenario into your real Jira / Confluence / GitHub Actions  (optional: one system name)
+  browsers    install Playwright + Chromium so the sample app's UI tests can run
   push-sample     upload changed sample-app files to your GitHub repo (CI_MODE=github), triggers a new CI run
   context-draft   draft project_context.yaml facts from ingested docs into project_context.draft.yaml (review, then paste)
   evals       run the evaluation suite and print a scorecard

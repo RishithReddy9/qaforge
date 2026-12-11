@@ -1,4 +1,4 @@
-"""Mock CI MCP server (Jenkins / GitHub Actions stand-in): runs, logs, evidence, rerun and quarantine."""
+"""Mock CI MCP server (GitHub Actions stand-in): runs, logs, evidence, rerun and quarantine."""
 from __future__ import annotations
 
 import sys

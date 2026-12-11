@@ -1,6 +1,6 @@
 """Real cloud CI MCP server: GitHub Actions (REST API + the 'reports' artifact of each run).
 
-Same tool names and shapes as ci_mock.py / jenkins_ci.py. Run ids look like 'ui-tests#14' (workflow name + run number).
+Same tool names and shapes as ci_mock.py. Run ids look like 'ui-tests#14' (workflow name + run number).
 Nothing has to be installed or reachable from the internet: the pipeline runs on GitHub's machines and QAForge *polls*
 this API. Evidence per failed test comes from the artifact the workflow uploads: junit.xml + reports/dom/<test>.html
 (a DOM snapshot of every test) for this run and the last passing run.

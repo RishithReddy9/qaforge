@@ -1,4 +1,4 @@
-"""In-memory fakes of the Jira Cloud, Confluence v2 and Jenkins REST endpoints QAForge uses.
+"""In-memory fakes of the Jira Cloud, Confluence v2 and GitHub REST endpoints QAForge uses.
 Used by test_real_connectors.py to exercise the real MCP servers end to end without network access."""
 from __future__ import annotations
 
@@ -12,7 +12,7 @@ import zipfile
 from xml.sax.saxutils import escape, quoteattr
 
 from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi.responses import JSONResponse
 
 app = FastAPI()
 J: dict[str, Any] = {"issues": {}, "seq": 0}
@@ -49,7 +49,6 @@ BUILDS = {
         case("test_refund_history_pagination", "REGRESSION", "AssertionError: expected 10 rows on page 2, found 9"),
         case("test_partial_refund_valid_amount", "PASSED")],
 }
-JOBS = {"created": False, "triggered": 0}
 
 
 # ------------------------------------------------------------------------------------- Jira
@@ -157,54 +156,6 @@ async def create_page(req: Request):
     C["pages"][pid] = {"id": pid, "spaceId": b["spaceId"], "title": b["title"],
                        "body": {"storage": {"value": b["body"]["value"]}}}
     return C["pages"][pid]
-
-
-# ---------------------------------------------------------------------------------- Jenkins
-@app.get("/api/json")
-def jenkins_root():
-    return {"mode": "NORMAL", "nodeDescription": "the Jenkins controller"}
-
-
-@app.post("/createItem")
-def create_item():
-    JOBS["created"] = True
-    return PlainTextResponse("")
-
-
-@app.post("/job/{job}/config.xml")
-def update_job(job: str):
-    return PlainTextResponse("")
-
-
-@app.get("/job/{job}/api/json")
-def job_info(job: str):
-    now = int(time.time() * 1000)
-    return {"builds": [{"number": n, "result": "SUCCESS" if n == 1 else "UNSTABLE", "timestamp": now - (5 - n) * 3600_000,
-                        "building": False, "url": f"/job/{job}/{n}/"} for n in sorted(BUILDS, reverse=True)]}
-
-
-@app.get("/job/{job}/{num}/api/json")
-def build_info(job: str, num: int):
-    return {"number": num, "result": "SUCCESS" if num == 1 else "UNSTABLE", "timestamp": int(time.time() * 1000),
-            "building": False, "url": f"/job/{job}/{num}/"}
-
-
-@app.get("/job/{job}/{num}/testReport/api/json")
-def test_report(job: str, num: int):
-    return {"suites": [{"cases": BUILDS[num]}]}
-
-
-@app.get("/job/{job}/{num}/artifact/{path:path}")
-def artifact(job: str, num: int, path: str):
-    if "test_submit_refund_button" in path:
-        return PlainTextResponse(OLD_DOM if num == 1 else NEW_DOM)
-    return PlainTextResponse("<html><body>page</body></html>")
-
-
-@app.post("/job/{job}/build")
-def build(job: str):
-    JOBS["triggered"] += 1
-    return PlainTextResponse("", status_code=201)
 
 
 # --------------------------------------------------------------------------- GitHub Actions

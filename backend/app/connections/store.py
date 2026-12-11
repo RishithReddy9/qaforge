@@ -19,7 +19,7 @@ SYSTEMS: dict[str, dict[str, str]] = {
                "GITHUB_BRANCH": "text"},
     "general": {"QAFORGE_DEFAULT_PROJECT": "text"},
 }
-MODES = {"ATLASSIAN_MODE": {"mock", "cloud"}, "CI_MODE": {"mock", "github", "jenkins"}}
+MODES = {"ATLASSIAN_MODE": {"mock", "cloud"}, "CI_MODE": {"mock", "github"}}
 ALL_KEYS = {k: kind for system in SYSTEMS.values() for k, kind in system.items()}
 DEFAULTS = {"ATLASSIAN_MODE": "mock", "CI_MODE": "mock", "JIRA_PROJECT_KEY": "PAY",
             "CONFLUENCE_SPACE_KEY": "QA", "GITHUB_WORKFLOW": "ui-tests.yml", "GITHUB_BRANCH": "main", "QAFORGE_DEFAULT_PROJECT": "PAY"}

@@ -112,7 +112,7 @@ class Settings:
     triage_confidence_threshold: float = field(default_factory=lambda: float(os.getenv("TRIAGE_CONFIDENCE_THRESHOLD", "0.7")))
 
     # --- integrations ----------------------------------------------------------------------
-    # mock = built-in mocks; real systems: ATLASSIAN_MODE=cloud, CI_MODE=jenkins|github (cloud)
+    # mock = built-in mocks; real systems: ATLASSIAN_MODE=cloud, CI_MODE=github
     atlassian_mode: str = field(default_factory=lambda: os.getenv("ATLASSIAN_MODE", "mock"))
     ci_mode: str = field(default_factory=lambda: os.getenv("CI_MODE", "mock"))
     ci_poll_seconds: int = field(default_factory=lambda: _int("CI_POLL_SECONDS", 60))          # cloud CI cannot call us: we poll

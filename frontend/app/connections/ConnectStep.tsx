@@ -16,7 +16,7 @@ type Field = [key: string, label: string, kind: "text" | "secret", placeholder?:
 const SYSTEMS: { id: string; name: string; mode: string; options: [string, string][]; fields: Field[] }[] = [
   { id: "jira", name: "Jira and Confluence", mode: "ATLASSIAN_MODE", options: [["mock", "Demo data"], ["cloud", "Use real Jira / Confluence"]],
     fields: [["ATLASSIAN_SITE_URL", "Site URL", "text", "https://yourteam.atlassian.net"], ["ATLASSIAN_EMAIL", "Account email", "text"], ["ATLASSIAN_API_TOKEN", "API token", "secret"]] },
-  { id: "github", name: "GitHub (code and CI)", mode: "CI_MODE", options: [["mock", "Demo data"], ["github", "GitHub Actions"], ["jenkins", "Jenkins"]],
+  { id: "github", name: "GitHub (code and CI)", mode: "CI_MODE", options: [["mock", "Demo data"], ["github", "GitHub Actions"]],
     fields: [["GITHUB_ACTIONS_TOKEN", "GitHub token (fine-grained: Contents, Pull requests and Actions read/write)", "secret"]] },
 ];
 
@@ -59,7 +59,6 @@ export function ConnectStep({ onSaved }: { onSaved: () => void }) {
       <p className="text-sm text-muted-foreground">Credentials apply to the whole installation. They are stored only on the server and never shown again. A system left on demo data uses the built-in simulator.</p>
       {SYSTEMS.map((sys) => {
         const live = vals[sys.mode] && vals[sys.mode] !== "mock";
-        const testable = sys.id !== "github" || vals[sys.mode] !== "jenkins";
         return (
           <Card key={sys.id}>
             <CardHeader>
@@ -82,9 +81,8 @@ export function ConnectStep({ onSaved }: { onSaved: () => void }) {
                   </div>
                 ))}
               </div>
-              {vals[sys.mode] === "jenkins" && <p className="mt-2 text-xs text-muted-foreground">Jenkins is configured in <code>.env</code> (JENKINS_URL, JENKINS_USER, JENKINS_API_TOKEN).</p>}
               <div className="mt-4 flex flex-wrap items-center gap-2">
-                {testable && <Button variant="outline" disabled={!!busy} onClick={() => test(sys.id)}>{busy === sys.id ? "Working…" : "Test connection"}</Button>}
+                <Button variant="outline" disabled={!!busy} onClick={() => test(sys.id)}>{busy === sys.id ? "Working…" : "Test connection"}</Button>
                 <Button disabled={!!busy} onClick={() => save(sys)}>Save</Button>
                 {msg[sys.id] && <span role="status" className={cn("text-sm", msg[sys.id].ok ? "text-teal" : "text-rose")}>{msg[sys.id].ok ? "Connected: " : "Problem: "}{msg[sys.id].text}</span>}
               </div>

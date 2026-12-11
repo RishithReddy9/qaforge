@@ -59,7 +59,7 @@ def kind_of(path: str) -> list[str]:
         kinds.append("test")
     if name in DEPS_FILES:
         kinds.append("deps")
-    if low.startswith(".github/workflows/") or name in ("jenkinsfile", ".gitlab-ci.yml", "azure-pipelines.yml") or "/.circleci/" in "/" + low:
+    if low.startswith(".github/workflows/") or name in (".gitlab-ci.yml", "azure-pipelines.yml") or "/.circleci/" in "/" + low:
         kinds.append("ci")
     if "migration" in low or "/alembic/" in "/" + low or (p.suffix == ".sql" and "schema" in low):
         kinds.append("migration")

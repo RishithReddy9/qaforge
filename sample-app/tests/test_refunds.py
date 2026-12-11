@@ -43,7 +43,7 @@ def test_refund_exceeds_balance(page: Page, base_url: str):
 
 def test_refund_history_pagination(page: Page, base_url: str):
     """DELIBERATELY FLAKY demo test: simulates a timing-dependent assertion so QAForge's triage can show
-    flaky-test detection and quarantine on real Jenkins history. Fails ~50% of runs."""
+    flaky-test detection and quarantine on real CI history. Fails ~50% of runs."""
     import random
     RefundPage(page, base_url).open("ORD-1001")
     rows_on_page_2 = 10 if random.random() < 0.5 else 9

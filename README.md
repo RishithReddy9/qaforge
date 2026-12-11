@@ -139,16 +139,16 @@ QAForge publishes its own MCP server with `generate_tests`, `triage_failure`, `a
 The repo's `.mcp.json` registers it for Claude Code automatically (approve it when prompted, check with `/mcp`).
 Keep `dev.py dev` running, then ask your assistant e.g. *"Use qaforge to generate tests for PAY-412"*.
 
-## 7. Connect real tools (Jira, Confluence, GitHub Actions or Jenkins, real browser)
+## 7. Connect real tools (Jira, Confluence, GitHub Actions, real browser)
 
 Follow **[docs/REAL_TOOLS_SETUP.md](docs/REAL_TOOLS_SETUP.md)**: free Atlassian Cloud (Jira + Confluence),
-GitHub Actions as cloud CI (or Jenkins on your laptop) and Microsoft's Playwright MCP. In short:
+GitHub Actions as cloud CI and Microsoft's Playwright MCP. In short:
 
 ```bash
-# set ATLASSIAN_MODE=cloud, CI_MODE=github (or jenkins), PLAYWRIGHT_MCP_ENABLED=true + credentials in .env
-python scripts/dev.py browsers        # Playwright + Chromium (real browser; also needed if Jenkins runs the UI tests)
+# set ATLASSIAN_MODE=cloud, CI_MODE=github, PLAYWRIGHT_MCP_ENABLED=true + credentials in .env
+python scripts/dev.py browsers        # Playwright + Chromium (real browser)
 python scripts/dev.py connect-check   # PASS/FAIL per system
-python scripts/dev.py seed-real       # demo data into your Jira, Confluence and your CI (GitHub Actions or Jenkins)
+python scripts/dev.py seed-real       # demo data into your Jira, Confluence and GitHub
 python scripts/dev.py reset && python scripts/dev.py dev
 ```
 
@@ -220,7 +220,7 @@ backend/app/
   services/      CI sync, impact analysis, metrics, insights, retest-on-fix
   qaforge_mcp/   QAForge's own MCP server
   api/routes.py  REST API
-mcp-servers/     mocks + REAL servers (atlassian_cloud, github_actions_ci, jenkins_ci); local code host (git)
+mcp-servers/     mocks + REAL servers (atlassian_cloud, github_actions_ci); local code host (git)
 sample-app/      ShopPay refund app under test + Playwright tests + module map
 seed/            demo data generator (PAY-412 scenario)
 evals/           golden sets, thresholds, run_evals.py

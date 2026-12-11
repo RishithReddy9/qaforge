@@ -1,9 +1,9 @@
 """Shared fixtures for the ShopPay UI tests.
 
 * base_url        — the app under test (SAMPLE_APP_URL, default http://localhost:8100)
-* DOM snapshots   — after every test the page HTML is saved to $QAFORGE_DOM_DIR/<test>.html. Jenkins archives
+* DOM snapshots   — after every test the page HTML is saved to $QAFORGE_DOM_DIR/<test>.html. CI archives
                     them, and QAForge's triage / self-healing agents compare the last passing and current DOM.
-* quarantine      — tests listed in $QAFORGE_QUARANTINE_FILE (Jenkins) or in quarantine.json at the repo root
+* quarantine      — tests listed in $QAFORGE_QUARANTINE_FILE (CI) or in quarantine.json at the repo root
                     (committed by QAForge when it runs on GitHub Actions) are skipped as flaky.
 * fast failures   — default Playwright timeout 5s so broken locators fail quickly.
 """

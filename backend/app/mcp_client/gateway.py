@@ -68,7 +68,7 @@ def _enabled(cfg: dict) -> bool:
     cond = cfg.get("enabled_if")
     if not cond:
         return True
-    # "VAR==a" / "VAR!=a" ; several values with | ("CI_MODE!=jenkins|github" = none of them)
+    # "VAR==a" / "VAR!=a" ; several values with | ("VAR!=a|b" = none of them)
     if "!=" in cond:
         var, val = cond.split("!=")
         return os.getenv(var.strip(), "").lower() not in {v.strip().lower() for v in val.split("|")}

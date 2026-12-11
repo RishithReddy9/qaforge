@@ -1,5 +1,5 @@
-"""End-to-end test of the REAL-system MCP servers (Atlassian Cloud, Jenkins) against local fakes of
-their REST APIs: seed-real → ingestion → story workflow → publish to the test library → Jenkins triage → Jira bug →
+"""End-to-end test of the REAL-system MCP servers (Atlassian Cloud, GitHub Actions) against local fakes of
+their REST APIs: seed-real → ingestion → story workflow → publish to the test library → CI triage → Jira bug →
 self-healing branch. Runs in a subprocess because modes are read from the environment at start-up."""
 import os
 import socket
@@ -44,7 +44,7 @@ FLOW = textwrap.dedent('''
     from pathlib import Path
     ROOT = Path(sys.argv[1])
     r = subprocess.run([sys.executable, str(ROOT / "scripts" / "seed_real.py")], capture_output=True, text=True, encoding="utf-8", errors="replace")
-    assert "story PAY-412 →" in r.stdout and "created job" in r.stdout, r.stdout + r.stderr
+    assert "story PAY-412 →" in r.stdout and "run(s) started" in r.stdout, r.stdout + r.stderr
     from app.db.session import init_db, session_scope
     from app.rag.ingest import ingest_all
     from app.services.ops import sync_ci
@@ -70,7 +70,7 @@ FLOW = textwrap.dedent('''
     with session_scope() as s:
         pub = [c.external_id for c in s.scalars(select(TestCase).where(TestCase.run_id == rid, TestCase.status == "published"))]
     print("PUBLISHED", len(pub), pub[:3]); assert pub and all(x.startswith("C") for x in pub)
-    run_id = "shoppay-ui-tests#4"
+    run_id = "ui-tests#4"
     cats = {}
     for test in ["test_partial_refund_rounding", "test_submit_refund_button", "test_refund_history_pagination"]:
         r = engine.start("failure_triage", "PAY", test, {"ci_run_id": run_id, "test": test}, wait=True)
@@ -94,13 +94,20 @@ FLOW = textwrap.dedent('''
 ''')
 
 
+@pytest.fixture(autouse=True)
+def empty_github(fake_url):
+    """Both end-to-end tests upload to the fake repository and count its runs, so each starts with an empty one."""
+    from fake_real_tools import GH
+    GH.update(files={}, dispatched=0)
+
+
 def test_real_connectors_end_to_end(fake_url, tmp_path):
     data = tmp_path / "data"
     env = {**os.environ, "QAFORGE_DATA_DIR": str(data), "LLM_CACHE_ENABLED": "false",
            "ATLASSIAN_MODE": "cloud", "ATLASSIAN_SITE_URL": fake_url, "ATLASSIAN_EMAIL": "demo@example.com",
            "ATLASSIAN_API_TOKEN": "x", "JIRA_PROJECT_KEY": "PAY", "CONFLUENCE_SPACE_KEY": "QA",
-           "CI_MODE": "jenkins", "JENKINS_URL": fake_url, "JENKINS_USER": "admin",
-           "JENKINS_API_TOKEN": "x", "JENKINS_JOB": "shoppay-ui-tests", "PLAYWRIGHT_MCP_ENABLED": "false",
+           "CI_MODE": "github", "GITHUB_REPO": "demo/shoppay-ui-tests", "GITHUB_ACTIONS_TOKEN": "x", "GITHUB_API_URL": fake_url,
+           "GITHUB_WORKFLOW": "ui-tests.yml", "GITHUB_BRANCH": "main", "PLAYWRIGHT_MCP_ENABLED": "false",
            "PYTHONPATH": str(ROOT / "backend"), "PYTHONUTF8": "1", "QAFORGE_SKIP_DOTENV": "1"}
     r = subprocess.run([sys.executable, "-c", FLOW, str(ROOT)], cwd=ROOT / "backend", env=env, capture_output=True,
                        text=True, encoding="utf-8", errors="replace", timeout=600)

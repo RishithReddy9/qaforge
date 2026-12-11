@@ -25,5 +25,5 @@ azure-monitor-opentelemetry-exporter==1.0.0b60
 
 # Optional extras (uncomment as needed)
 # presidio-analyzer presidio-anonymizer                        # PII_ENGINE=presidio (+ python -m spacy download en_core_web_lg)
-# pytest-playwright                                            # UI tests for Jenkins: python scripts/dev.py browsers
+# pytest-playwright                                            # the sample app's UI tests: python scripts/dev.py browsers
 truststore>=0.10
