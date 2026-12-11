@@ -48,7 +48,7 @@ class AutomationEngineer(BaseAgent):
         The code is never imported or run here (even `pytest --collect-only` executes it): nobody has seen it yet.
         It first runs in CI, after a person has approved it."""
         with span("sandbox_validate", "guardrail", file=path) as sp:
-            res = check_generated_python(content, path)
+            res = check_generated_python(content, path, app_url=wsx.mapping()["app_url"])
             p = PurePosixPath(path.replace("\\", "/"))
             if p.is_absolute() or ".." in p.parts or ":" in path:
                 res["issues"].append("File path escapes the repository")
@@ -140,7 +140,7 @@ class SelfHealing(BaseAgent):
             if prop.old_locator in code and not re.search(r'["\\\r\n]', prop.new_locator):
                 new_code = code.replace(f"'{prop.old_locator}'", f'"{prop.new_locator}"').replace(
                     f'"{prop.old_locator}"', f'"{prop.new_locator}"')
-                checks = check_generated_python(new_code, file)
+                checks = check_generated_python(new_code, file, app_url=app_url, original=code)
                 import difflib
                 diff = "".join(difflib.unified_diff(code.splitlines(True), new_code.splitlines(True),
                                                     fromfile=f"a/{file}", tofile=f"b/{file}"))

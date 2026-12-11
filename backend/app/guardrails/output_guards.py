@@ -6,6 +6,7 @@ import ast
 import json
 import re
 from typing import Iterable, Optional, Type, TypeVar
+from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ValidationError
 
@@ -69,22 +70,69 @@ def check_grounding(items: Iterable[dict], known_sources: set[str], field: str =
 # ------------------------------------------------------------------------ generated code
 _SECRET_RE = re.compile(
     r"(?i)(?:api[_-]?key|secret|password|token)\s*=\s*['\"][^'\"]{6,}['\"]|\b(?:sk|gsk|AIza)[-_A-Za-z0-9]{16,}\b")
-_FORBIDDEN_CALLS = ("os.system", "subprocess", "shutil.rmtree", "eval(", "exec(", "__import__", "requests.post(\"http")
+# What a browser test needs, and nothing else: no operating system, files, processes or network libraries.
+ALLOWED_IMPORTS = {"__future__", "collections", "dataclasses", "datetime", "decimal", "enum", "functools", "itertools",
+                   "json", "math", "playwright", "pytest", "random", "re", "string", "time", "typing", "uuid",
+                   "tests", "pages", "conftest"}                       # the last three: the repository's own test code
+FORBIDDEN_NAMES = {"__builtins__", "__import__", "breakpoint", "compile", "eval", "exec", "getattr", "globals",
+                   "input", "locals", "open", "setattr", "vars"}
+_URL_RE = re.compile(r"\b(?:https?|wss?|ftp)://(?:[^/\s'\"@]*@)?([^/\s'\":?#]+)", re.IGNORECASE)
+_PAGE_NETWORK = ("fetch(", "xmlhttprequest", "sendbeacon", "websocket(", "importscripts(")
+_FILE_METHODS = {"add_init_script", "add_script_tag", "add_style_tag"}          # with path=..., they read a file
 
 
-def check_generated_python(code: str, filename: str = "<generated>") -> dict:
+def _unsafe(tree: ast.AST, allowed_hosts: set[str]) -> list[str]:
+    found: list[str] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Import):
+            found += [f"Import not allowed: {a.name}" for a in node.names if a.name.split(".")[0] not in ALLOWED_IMPORTS]
+        elif isinstance(node, ast.ImportFrom) and not node.level:               # relative imports stay in the repository
+            if (node.module or "").split(".")[0] not in ALLOWED_IMPORTS:
+                found.append(f"Import not allowed: {node.module}")
+        elif isinstance(node, ast.Name) and node.id in FORBIDDEN_NAMES:
+            found.append(f"Not allowed: {node.id}")
+        elif isinstance(node, ast.Attribute):
+            if node.attr == "request":                                          # page.request: HTTP to any address
+                found.append("Not allowed: direct HTTP requests (.request)")
+            elif node.attr.startswith("__") and node.attr.endswith("__") and node.attr not in ("__init__", "__name__"):
+                found.append(f"Not allowed: {node.attr}")
+        elif isinstance(node, ast.Call) and isinstance(node.func, ast.Attribute):
+            if node.func.attr in _FILE_METHODS and any(k.arg == "path" for k in node.keywords):
+                found.append(f"Reads a file: {node.func.attr}(path=...)")
+            if node.func.attr == "set_input_files":
+                for arg in ast.walk(node):
+                    if isinstance(arg, ast.Constant) and isinstance(arg.value, str) and (
+                            arg.value.startswith(("/", "~", "\\")) or ".." in arg.value or ":" in arg.value[:3]):
+                        found.append("Reads a file outside the repository: set_input_files")
+        elif isinstance(node, ast.Constant) and isinstance(node.value, str):
+            for host in _URL_RE.findall(node.value):
+                if host.lower() not in allowed_hosts:
+                    found.append(f"Contacts another site: {host}")
+            if any(marker in node.value.lower().replace(" ", "") for marker in _PAGE_NETWORK):
+                found.append("Makes a network call from inside the page")
+    return list(dict.fromkeys(found))
+
+
+def check_generated_python(code: str, filename: str = "<generated>", app_url: str = "", original: Optional[str] = None) -> dict:
+    """Static checks on code a model wrote. `app_url` is the one site it may name. `original` is the file being changed:
+    only what the change ADDS is reported."""
     issues: list[str] = []
+    allowed = {"localhost", "127.0.0.1", (urlsplit(app_url).hostname or "").lower()} - {""}
     try:
-        ast.parse(code, filename=filename)
+        tree = ast.parse(code, filename=filename)
         compiled = True
+        unsafe = _unsafe(tree, allowed)
+        if original is not None:
+            try:
+                unsafe = [i for i in unsafe if i not in set(_unsafe(ast.parse(original), allowed))]
+            except SyntaxError:
+                pass
+        issues += unsafe
     except SyntaxError as e:
         compiled = False
         issues.append(f"SyntaxError line {e.lineno}: {e.msg}")
-    if _SECRET_RE.search(code):
+    if _SECRET_RE.search(code) and not (original and _SECRET_RE.search(original)):
         issues.append("Possible hard-coded secret")
-    for f in _FORBIDDEN_CALLS:
-        if f in code:
-            issues.append(f"Forbidden call: {f}")
     pm = azure_guardrails.protected_material(code, filename)         # GUARDRAIL_PROVIDER=azure|both
     if pm and pm.detected:
         issues.append("Protected material: matches public code" + (f" ({', '.join(pm.citations[:2])})" if pm.citations else ""))

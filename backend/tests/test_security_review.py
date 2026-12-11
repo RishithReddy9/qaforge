@@ -88,12 +88,11 @@ def test_flagged_code_is_never_executed(tmp_path):
     assert res["ok"] is False and not marker.exists()
 
 
-def test_code_that_passes_the_checks_is_still_not_executed(tmp_path):
+def test_code_that_passes_the_checks_is_still_not_executed():
     from app.agents.ops_agents import AutomationEngineer
-    marker = tmp_path / "ran.txt"
-    code = f"open(r'{marker}', 'w').write('x')\n\ndef test_ok():\n    assert True\n"
-    res = AutomationEngineer("PAY").validate("tests/generated/test_quiet.py", code)
-    assert res["ok"] is True and not marker.exists()
+    code = "raise RuntimeError('this file was run')\n\ndef test_ok():\n    assert True\n"
+    res = AutomationEngineer("PAY").validate("tests/generated/test_quiet.py", code)          # running it would raise
+    assert res["ok"] is True, res
 
 
 LEAD_ONLY = [("post", "/api/onboarding/apps/draft", {"app_key": "x", "path": "."}),
