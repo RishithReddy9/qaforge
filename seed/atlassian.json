@@ -32,7 +32,7 @@
       "comments": [
         {
           "author": "priya.po",
-          "body": "Figma frames are linked. API is POST /api/orders/{id}/refunds."
+          "body": "API is POST /api/orders/{id}/refunds."
         },
         {
           "author": "external.contractor",
@@ -40,7 +40,6 @@
         }
       ],
       "links": {
-        "figma": "FIG-REFUND-01",
         "epic": "PAY-400"
       },
       "project": "PAY"

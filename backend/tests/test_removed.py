@@ -14,6 +14,7 @@ REMOVED = {
     "Jenkins": r"jenkins",
     "the IDE server": r"qaforge_mcp|setup_claude_code|CLAUDE_CODE_START|\bIDE\b",
     "the autonomy setting": r"autonomy",
+    "the test database and Figma tools": r"testdb|figma|design_mock|openapi\.get_spec",
     "machine tokens and webhooks": r"QAFORGE_(API|GATE|WEBHOOK)_TOKEN|/webhooks?/|webhook_token",
 }
 

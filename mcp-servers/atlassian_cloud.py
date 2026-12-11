@@ -73,13 +73,12 @@ def normalize(issue: dict, with_comments: bool = True) -> dict:
     status = (f.get("status") or {}).get("name", "")
     if "ready-for-qa" in labels and status.lower() in ("to do", "in progress", "backlog", "selected for development"):
         status = "Ready for QA"
-    figma = re.search(r"Figma:\s*(\S+)", desc)
     out = {"key": issue["key"], "type": kind, "summary": f.get("summary", ""),
-           "description": strip_ac_block(re.sub(r"\n?Figma:\s*\S+", "", desc)),
+           "description": strip_ac_block(desc),
            "acceptance_criteria": parse_acceptance_criteria(desc), "status": status,
            "priority": PRIO_TO_P.get(((f.get("priority") or {}).get("name") or "").lower(), "P3"),
            "module": _module(f), "labels": labels, "project": (f.get("project") or {}).get("key", ""),
-           "links": {"figma": figma.group(1)} if figma else {}, "comments": []}
+           "links": {}, "comments": []}
     if with_comments:
         for c in ((f.get("comment") or {}).get("comments") or []):
             body = c.get("body") or ""

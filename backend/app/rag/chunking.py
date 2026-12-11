@@ -52,15 +52,6 @@ def doc_chunks(page: dict) -> list[ChunkIn]:
     return out
 
 
-def api_chunks(spec: dict) -> list[ChunkIn]:
-    out = []
-    for path, ops in spec.get("paths", {}).items():
-        for method, op in ops.items():
-            out.append(ChunkIn("api", f"{method.upper()} {path}", f"{method.upper()} {path} — {op.get('summary', '')}",
-                               json.dumps(op, ensure_ascii=False, indent=1)[:4000], {"path": path, "method": method}))
-    return out
-
-
 _ROUTE = re.compile(r"@\w+(?:\.\w+)*\.(?:get|post|put|patch|delete|route|websocket|api_route)\s*\(|\b(?:app|router)\.(?:get|post|put|patch|delete)\s*\(\s*['\"]/")
 _AUTH = re.compile(r"(?i)\b\w*(?:authori[sz]|authenticat|permission|require_role|require_auth|login_required|current_user|check_access|csrf|jwt|api_key)\w*")
 _VALIDATION = re.compile(r"raise\s+\w*(?:ValueError|ValidationError|HTTPException|Invalid\w*|BadRequest)|\b(?:Field|Query|Path)\s*\([^)]*\b(?:ge|le|gt|lt|min_length|max_length|pattern)\s*=|@(?:field_|model_)?validator|\.(?:fullmatch|match)\s*\(|throw new \w*(?:Validation|Range|Type)?Error")

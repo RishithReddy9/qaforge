@@ -1,16 +1,11 @@
 agent: test_data
 version: 1.0.0
-description: Creates synthetic datasets for the designed cases; masks personal data when sampling the read-only
-  test DB.
+description: Designs synthetic datasets from the story and its test cases.
 model_tier: fast
 input_schema: Cases
 output_schema: TestDataBundle
-rag_scopes:
-- api
-mcp_tools:
-- testdb.describe
-- testdb.query
-- openapi.get_spec
+rag_scopes: []
+mcp_tools: []
 limits:
   max_steps: 4
   max_tokens: 30000
@@ -18,6 +13,5 @@ limits:
 guardrails:
 - pii_redact
 - schema_check
-- read_only_db
 evals:
 - dataset_validity

@@ -16,8 +16,6 @@ mcp_tools:
 - jira.search
 - confluence.search
 - confluence.get_page
-- figma.get_frames
-- openapi.get_spec
 - code.search
 - code.read_file
 limits:

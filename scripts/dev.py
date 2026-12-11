@@ -8,7 +8,7 @@ Usage:  python scripts/dev.py <command>
   api         start only the API
   reset       wipe data/ and re-seed (keeps dependencies)
   demo        reset + dev (fresh demo)
-  ingest      (re)index Jira / Confluence / TestRail / API spec / code into the RAG store
+  ingest      (re)index Jira / Confluence / code into the RAG store
   models      smoke-test every configured model (GenAI Lab, Groq, Gemini) and list live model ids
   mcp-tools   list the tools exposed by every enabled MCP server
   connect-check   test the connection to every real system enabled in .env (Jira, Confluence, GitHub, browser)

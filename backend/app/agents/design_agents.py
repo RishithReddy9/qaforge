@@ -94,8 +94,6 @@ class RequirementsAnalyst(BaseAgent):
         issue = self.tool("jira.get_issue", {"key": story_key})
         if "error" in issue:
             raise ValueError(issue["error"])
-        figma_key = (issue.get("links") or {}).get("figma")
-        frames = self.try_tool("figma.get_frames", {"file_key": figma_key}, {}) if figma_key else {}
         query = f"{issue['summary']} {issue.get('description', '')[:300]}"
         related = self.retrieve(query, scopes=["story", "bug", "doc", "api"], k=10)
         code = self.retrieve(query + " limit validation rounding status", scopes=["code"], k=8)
@@ -109,7 +107,6 @@ class RequirementsAnalyst(BaseAgent):
             "story": {"key": issue["key"], "title": issue["summary"], "description": issue.get("description", ""),
                       "acceptance_criteria": issue.get("acceptance_criteria", []), "module": issue.get("module", ""),
                       "comments": issue.get("comments", [])},
-            "figma": frames.get("frames", []) if isinstance(frames, dict) else [],
             "related": [h.as_dict() for h in related.hits],
             "related_bugs": [{"key": h.source_id, "title": h.title, "body": h.body} for h in related.hits if h.source_type == "bug"],
             "code": code_hits,
@@ -124,7 +121,6 @@ class RequirementsAnalyst(BaseAgent):
             user = (f"STORY {story['key']}: {story['title']}\n"
                     f"{wrap_untrusted(dumps({k: story[k] for k in ('description', 'acceptance_criteria', 'comments')}), 'jira')}\n\n"
                     f"PO ANSWERS SO FAR: {dumps(answers or [])}\n\n"
-                    f"FIGMA FRAMES: {dumps(ctx.get('figma', []), 2000)}\n\n"
                     f"RELATED STORIES / BUGS / DOCS (RAG):\n{_ctx(ctx['related'])}\n\n"
                     f"CODE THAT IMPLEMENTS THIS AREA:\n{_ctx(ctx['code'])}\n\n"
                     f"CONSTANTS FOUND IN CODE: {dumps(ctx['code_facts'])}\n\n"
@@ -261,11 +257,10 @@ class TestDataAgent(BaseAgent):
 
     def build(self, ctx: dict, cases: list[dict]) -> TestDataBundle:
         with self.agent_run() as acc:
-            schema = self.try_tool("testdb.describe", {}, {})
-            sample = self.try_tool("testdb.query", {"sql": "SELECT order_id, amount, paid_by, status, refunded, "
-                                                           "refund_count, chargeback FROM orders"}, {})
-            user = (f"CASES NEEDING DATA:\n{dumps([{k: c[k] for k in ('id', 'title', 'preconditions', 'data_ref')} for c in cases], 6000)}\n\n"
-                    f"TEST DB SCHEMA: {dumps(schema)}\nSAMPLE ROWS (no personal data columns): {dumps(sample, 3000)}")
+            story = ctx["story"]
+            user = (f"STORY {story['key']}: {story['title']}\n"
+                    f"{wrap_untrusted(dumps({k: story[k] for k in ('description', 'acceptance_criteria')}), 'jira')}\n\n"
+                    f"CASES NEEDING DATA:\n{dumps([{k: c[k] for k in ('id', 'title', 'preconditions', 'data_ref')} for c in cases], 6000)}")
             res = self.ask(TestDataBundle, user, hint={**ctx, "cases": cases})
             acc["output"] = {"datasets": len(res.datasets)}
             return res

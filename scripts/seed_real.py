@@ -118,8 +118,6 @@ def seed_jira() -> None:
             continue
         desc = st["description"] + "\n\nh3. Acceptance criteria\n" + "\n".join(
             f"* {a['id']}: {a['text']}" for a in st["acceptance_criteria"])
-        if st.get("links", {}).get("figma"):
-            desc += f"\n\nFigma: {st['links']['figma']}"
         labels = [st["module"], "qaforge-seed"] + (["ready-for-qa"] if st["status"] == "Ready for QA" else [])
         real = create({"project": {"key": key}, "summary": st["summary"], "description": desc,
                        "issuetype": {"name": story_t}, "labels": labels})

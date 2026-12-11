@@ -36,21 +36,11 @@ servers:
     namespaces: [ci]
 
   # ---- Always local -------------------------------------------------------------------------
-  testdb:
-    transport: stdio
-    command: python
-    args: [mcp-servers/testdb_mock.py]
-    namespaces: [testdb]
   code:
     transport: stdio
     command: python
     args: [mcp-servers/code_local.py]
     namespaces: [code]
-  design:
-    transport: stdio
-    command: python
-    args: [mcp-servers/design_mock.py]
-    namespaces: [figma, openapi]
   notify:
     transport: stdio
     command: python

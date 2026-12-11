@@ -102,11 +102,6 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
             if c.get("module"):
                 link(project, "test_case", c["id"], "in_module", "module", c["module"])
         stats["test_cases"] = len(cases)
-        # API spec
-        try:
-            chunks += chunking.api_chunks(mcp_gateway.call(ACTOR, "openapi.get_spec", {}))
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"API spec: {e}"[:300])
         # Code of the workspace's repository, split by structure
         code_chunks: list[chunking.ChunkIn] = []
         if wsx.source_dir(project):

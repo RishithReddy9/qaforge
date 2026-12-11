@@ -32,7 +32,7 @@ export default function Ask() {
 
   return (
     <div className="max-w-3xl">
-      <PageHeader title="Ask-QA" kicker="Answers only from your team's stories, bugs, test cases, docs, API spec and code, with citations." eyebrow="Team knowledge assistant" />
+      <PageHeader title="Ask-QA" kicker="Answers only from your team's stories, bugs, test cases, docs and code, with citations." eyebrow="Team knowledge assistant" />
       <Card>
         <CardContent className="pt-4">
           <div className="min-h-[300px] space-y-4">
