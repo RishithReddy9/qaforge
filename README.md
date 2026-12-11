@@ -17,7 +17,7 @@ This repository implements the design in `docs/QAForge_Solution_Design.pdf` end 
 | Guardrails: input (PII, injection, scope), retrieval, action (allowlist, approvals, kill switch, budgets), output (schema, grounding, code checks) | `backend/app/guardrails/`, gateway code |
 | Observability: spans for every agent/LLM/tool/retrieval step, audit log, cost, fallbacks; Azure Application Insights | `backend/app/core/observability.py`, Operations → Observability |
 | Evals: golden sets, LLM-as-judge, triage accuracy, RAG hit@5, guardrail tests, quality gate | `evals/` |
-| Web app: Dashboard, Stories, Review queue, Triage board, Ask-QA, the Trust pages and the Operate pages | `frontend/` (Next.js) |
+| Web app: My work, Stories, Test cases, Failures, Test evidence, Ask, Reports; for admins AI oversight, Setup and Users | `frontend/` (Next.js) |
 | App under test (with a real regression, a broken locator and a story/code mismatch) | `sample-app/` |
 
 Everything runs as local processes with SQLite. You need a Jira Cloud site and a GitHub repository (free accounts work).
@@ -89,8 +89,8 @@ Follow **[docs/REAL_TOOLS_SETUP.md](docs/REAL_TOOLS_SETUP.md)** (or **[docs/DEMO
 
 1. **Stories** → pick a story → **Generate test cases**. Answer the questions, review the cases, add them to the library.
 2. Press **Automate** on the story to draft Playwright tests; a lead approves the code and the pull request.
-3. When CI fails, the **Triage board** sorts the failure and drafts a bug or a locator fix for approval. Flaky,
-   environment and test data problems show as notices on the Dashboard.
+3. When CI fails, **Failures** sorts the failure and drafts a bug or a locator fix for approval. Flaky,
+   environment and test data problems show as notices on My work.
 4. **Release gate** scores a change; **Safety**, **Evals** and **Governance** show how the AI is being controlled.
 
 For a ready-made refund scenario in a trial account, see "Optional: demo data" in that guide.
@@ -194,7 +194,7 @@ docs/            solution design PDF, architecture notes
 | 401/403 from GenAI Lab | Check key and that the base URL is the OpenAI-compatible endpoint (with `/v1` if required) |
 | Run fails with "non-retriable error" | The primary model rejected the request (4xx): check the model id in `models.yaml` |
 | Web app shows "Can't reach the QAForge API" | Start `dev.py dev`; API must be on port 8000 |
-| Ask-QA says "keyword search only" | Embedding model unreachable — check `dev.py models` |
+| Ask says "basic search only" | Embedding model unreachable — check `dev.py models` |
 | Port already in use | Change `QAFORGE_API_PORT` / `SAMPLE_APP_PORT` in `.env` |
 | Web app not started / localhost:3000 unreachable | Install Node.js LTS (20+), open a new terminal, run `python scripts/dev.py dev` again (it now runs `npm install` itself when needed) |
 | Eval `designer.*` metrics fail after a demo | The demo added cases to the test library, so new cases look like duplicates. Run `python scripts/dev.py reset` first |

@@ -66,16 +66,16 @@ connected" when it cannot. The Jira and CI stand-ins live in `backend/tests/doub
     folder a person chose (`source_path`).
 
 ## Product surface (sidebar)
-Work: Dashboard, Stories, Test cases (grouped by story), Review queue, Triage board, Ask-QA · Trust: Release gate, Metrics, Safety, Evals,
-Governance & security, Reports · Operate: Setup (connect, workspace, members, describe the app), Operations (incl. Observability, Sync),
-Developer tools (download every report), Users. Header: workspace switcher.
+Everyone: My work (home), Stories, Test cases (with Test cycles), Failures, Test evidence, Ask, Reports (coverage,
+traceability, failures, sign-off). Admins also: AI oversight (Governance & security, Safety, Evals, Metrics,
+Operations, oversight reports), Setup (connect, workspace, members, describe the app, day-to-day settings), Users.
+Header: workspace switcher. Screens use plain words; run ids, model tiers, tokens and agent names are shown to admins only.
+Day-to-day settings live on the web (`app/services/app_settings.py`); `.env` keeps what starts the server and secrets.
 Removed on purpose: Test drive, AI app testing, mock mode, manual re-ingest, code scanning / security findings / AI code
 review, a separate Security page, Langfuse and generic OTLP export (traces go to Azure Application Insights only), Jenkins,
 Slack, QAForge's own MCP server for IDEs, access tokens, inbound webhooks, the CI release-gate client, agent autonomy
 levels (the approval lists are the control), demo mode, the test database and Figma/API-spec tools, the default workspace.
-In-app notices are wanted (`app/services/notices.py`; no email or chat). They show on the Dashboard until "My work" exists.
-Planned sidebar (not built yet): testers get My work, Stories, Test cases, Failures, Test evidence, Ask, Reports; Safety,
-Evals, Governance, Metrics and Operations move to one admin area, "AI oversight"; Setup and Users are admin pages.
+In-app notices are wanted (`app/services/notices.py`; no email or chat). They show on My work, with a count in the menu.
 Automation is never part of test generation: a person starts it for a story after its cases are published (`workflows/automation.py`).
 AI-specific checks run automatically for stories about AI features (`agents/ai_checks.py`).
 Metrics page = `app/reporting/metrics.py` (one shape per area, one view). Cost = token counts × list prices in `models.yaml`

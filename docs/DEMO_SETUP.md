@@ -102,12 +102,12 @@ own QR code.
 
 **As lee (lead)**
 
-5. **Review queue** → open the request → read the code → approve.
+5. **My work** → open the request → read the code → approve.
 6. A second approval appears: push the branch and open a pull request. Approve it and open the link on GitHub.
 
 **A failing test**
 
-7. **Triage board** → pick a failed test → triage it. A product bug produces a bug draft; approve it and it appears in
+7. **Failures** → pick a failed test → **Find out why**. A product bug produces a bug draft; approve it and it appears in
    Jira. A broken locator produces a fix that lee approves. A flaky test asks lee to approve quarantining it.
 8. In Jira, move that bug to **Done**. In QAForge, **Operations → Sync → Sync now**. QAForge re-runs the linked test.
 

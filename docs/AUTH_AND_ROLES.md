@@ -43,7 +43,7 @@ Server-side sessions in an httpOnly cookie, rotated after MFA; CSRF header on ev
 The browser and API must share a site: use `localhost` for both, not `localhost` and `127.0.0.1`. Behind HTTPS set `QAFORGE_COOKIE_SECURE=true`.
 
 ## Guided tour and UI
-New users get a skippable tour on first sign-in; replay it from the user menu. Press **Ctrl+K** to search anywhere. Review queue: **J/K** move, **A/R** open to approve/reject. Dark mode: user menu or Account.
+New users get a skippable tour on first sign-in; replay it from the user menu. Press **Ctrl+K** to search anywhere. All approvals: **J/K** move, **A/R** open to approve/reject. Dark mode: user menu or Account.
 
 ## Sessions and sign-in events (admin)
 **Security → Sign-ins & sessions** lists every active session with a Revoke button, locked accounts with Unlock, and the last

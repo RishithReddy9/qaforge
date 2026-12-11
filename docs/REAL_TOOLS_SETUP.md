@@ -89,5 +89,5 @@ python scripts/dev.py seed-real
 | Jira 401 | Wrong email and token pair, or a "token with scopes": create a plain API token |
 | GitHub 401, 403 or 404 | The token needs Actions, Contents and Pull requests read and write on that repository |
 | Runs visible but no test details | The `reports` artifact is missing or expired, or your network blocks `*.blob.core.windows.net` |
-| No automatic triage | Wait one poll or press **Sync CI** on the Triage board |
+| No automatic triage | Wait one poll or press **Check for new results** on the Failures page |
 | Every system fails | Usually TLS inspection or a proxy: `pip install truststore`, or set `REAL_TOOLS_CA_BUNDLE`; set `HTTPS_PROXY` if a proxy is required. Do not turn off certificate checking |

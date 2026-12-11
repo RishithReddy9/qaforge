@@ -69,7 +69,7 @@ QAForge reads coverage from CI; it does not compute it. Publish `coverage.xml` (
 `coverage`) artifact on GitHub Actions. The sample
 workflow (`sample-app/.github/workflows/ui-tests.yml`) shows how.
 
-The Dashboard shows overall and per-module coverage and the changed files that are not fully covered. The release gate uses
+Reports → Coverage shows overall and per-module coverage and the changed files that are not fully covered. The release gate uses
 **measured** coverage of the changed files when CI published it for that exact commit (target `min_changed_coverage`, default
 80%). Otherwise it falls back to the module map and labels the factor **estimated**.
 
