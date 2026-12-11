@@ -17,7 +17,7 @@ from sqlalchemy import delete, literal_column, select
 
 from app.core.observability import audit
 from app.db.base import utcnow
-from app.db.models import Approval, CaseAutomation, Requirement, Script, TestCase, TestExecution, TestResult, TestRun, WorkflowRun
+from app.db.models import Approval, CaseAutomation, CaseReview, Requirement, Script, TestCase, TestExecution, TestResult, TestRun, WorkflowRun
 from app.db.session import session_scope
 
 RESULTS = ("passed", "failed", "blocked")
@@ -154,6 +154,7 @@ def cases(project: str) -> list[dict]:
         waiting = _awaiting(s, project)
         stories = {r.id: {"key": r.external_id, "title": r.title}
                    for r in s.scalars(select(Requirement).where(Requirement.project == project))}
+        flags = {f.case_id: f.reason for f in s.scalars(select(CaseReview).where(CaseReview.project == project))}
         manual: dict[str, TestExecution] = {}
         for e in s.scalars(select(TestExecution).where(TestExecution.project == project).order_by(*_NEWEST_EXECUTION)):
             manual.setdefault(e.case_id, e)
@@ -176,7 +177,7 @@ def cases(project: str) -> list[dict]:
                         "technique": c.technique, "preconditions": c.preconditions or [], "steps": c.steps or [], "expected": c.expected,
                         "origin": c.source, "story": stories.get(c.requirement_id), "automated_tests": automated,
                         "automation": "automated" if automated else "awaiting_approval" if c.external_id in waiting else "manual",
-                        "automation_run": waiting.get(c.external_id, ""),
+                        "automation_run": waiting.get(c.external_id, ""), "needs_review": flags.get(c.id, ""),
                         "result": "not_run" if not last or stale else last["status"], "stale": stale,
                         "last": None if not last else {**last, "at": last["at"].isoformat() + "Z"}})
     return out
@@ -208,6 +209,18 @@ def record(project: str, case_ids: list[str], status: str, notes: str, user: str
         refs = [c.external_id or c.case_key for c in rows]
     audit(user, "test_result_recorded", ", ".join(refs)[:200], {"project": project, "status": status, "count": len(ids), "notes": notes[:200]})
     return len(ids)
+
+
+def mark_reviewed(project: str, case_id: str, user: str) -> None:
+    """A person looked at a flagged case and it is still right."""
+    with session_scope() as s:
+        c = s.get(TestCase, case_id)
+        if c is None or c.project != project:
+            raise LibraryError("test case not found in this workspace", 404)
+        if (flag := s.get(CaseReview, case_id)) is not None:
+            s.delete(flag)
+        ref = c.external_id or c.case_key
+    audit(user, "test_case_rechecked", ref, {"project": project})
 
 
 def history(project: str, case_id: str, limit: int = 20) -> list[dict]:

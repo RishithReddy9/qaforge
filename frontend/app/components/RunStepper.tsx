@@ -14,6 +14,10 @@ const FLOWS: Record<string, Stage[]> = {
     { label: "Your review", match: /^gate:automation/, gate: "automation" },
     { label: "Pull request", match: /^pull|^publish_pr/, gate: "publish_pr" },
   ],
+  manual_bug: [
+    { label: "Draft the bug", match: /^draft/ },
+    { label: "Your decision", match: /^gate:bug/, gate: "bug" },
+  ],
   failure_triage: [
     { label: "Collect", match: /^(collect|gather|fetch)/ },
     { label: "Find the cause", match: /^(classify|triage|analy)/ },

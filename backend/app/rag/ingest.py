@@ -11,7 +11,8 @@ import yaml
 from sqlalchemy import select
 
 from app.core.observability import span
-from app.db.models import Defect, Requirement, TeamMemory
+from app.db.base import utcnow
+from app.db.models import CaseReview, Defect, Requirement, TeamMemory, TestCase
 from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
 from app.services import assignments
@@ -43,6 +44,27 @@ def module_of_test(project: str, test: str) -> str:
     return ""
 
 
+def _what_changed(r: Requirement, issue: dict) -> str:
+    """What changed in a way that can make a test case wrong; '' for nothing (spacing and status do not count)."""
+    def words(text) -> str:
+        return " ".join(str(text or "").split())
+
+    def criteria(items) -> list:
+        return [words(a.get("text")) for a in items or []]
+
+    changed = [name for name, differs in (
+        ("title", words(r.title) != words(issue["summary"])),
+        ("description", words(r.description) != words(issue.get("description"))),
+        ("acceptance criteria", criteria(r.acceptance_criteria) != criteria(issue.get("acceptance_criteria")))) if differs]
+    return " and ".join(changed)
+
+
+def _flag_cases(s, project: str, requirement_id: str, reason: str) -> None:
+    for case_id in s.scalars(select(TestCase.id).where(TestCase.project == project, TestCase.requirement_id == requirement_id,
+                                                       TestCase.status == "published")):
+        s.merge(CaseReview(case_id=case_id, project=project, reason=reason[:200], flagged_at=utcnow()))
+
+
 def sync_issue(project: str, issue: dict, fixed: list[str] | None = None) -> list[chunking.ChunkIn]:
     """Upsert one Jira issue into the domain tables + graph; return its chunks.
     A bug that was open at the last sync and is done now is added to `fixed`."""
@@ -52,6 +74,8 @@ def sync_issue(project: str, issue: dict, fixed: list[str] | None = None) -> lis
             if r is None:
                 r = Requirement(project=project, external_id=issue["key"], title=issue["summary"])
                 s.add(r)
+            elif what := _what_changed(r, issue):
+                _flag_cases(s, project, r.id, f"The story's {what} changed")
             r.title, r.description = issue["summary"], issue.get("description", "")
             r.acceptance_criteria, r.status = issue.get("acceptance_criteria", []), issue.get("status", "")
             r.module = issue.get("module", "")

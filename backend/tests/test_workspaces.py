@@ -366,3 +366,16 @@ def test_only_a_lead_or_admin_reassigns_a_story(people):
     assert people.lead.put("/api/stories/PAY-9002/assignment", json=body, headers=in_ws("PAY")).status_code == 200
     with session_scope() as s:
         s.execute(delete(Requirement).where(Requirement.external_id == "PAY-9002"))
+
+
+def test_cases_of_another_workspace_cannot_be_rechecked_or_reported(people):
+    from app.db.models import TestCase
+    with session_scope() as s:
+        c = TestCase(project=OTHER, case_key="TC-OTHER", title="Theirs", status="published")
+        s.add(c)
+        s.flush()
+        cid = c.id
+    for action in ("reviewed", "bug"):
+        assert people.lead.post(f"/api/tests/{cid}/{action}", headers=in_ws("PAY")).status_code == 404, action
+    with session_scope() as s:
+        s.execute(delete(TestCase).where(TestCase.id == cid))

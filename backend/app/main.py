@@ -27,7 +27,7 @@ from app.db.session import init_db
 from app.llm import pricing
 from app.sync import service as sync
 from app.workspaces import service as workspaces
-from app.workflows import automation, failure_triage, story_to_tests  # noqa: F401  (register workflows)
+from app.workflows import automation, failure_triage, manual_bug, story_to_tests  # noqa: F401  (register workflows)
 
 log = logging.getLogger("qaforge")
 

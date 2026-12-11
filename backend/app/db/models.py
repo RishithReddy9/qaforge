@@ -698,6 +698,15 @@ class Assignment(Base):
     since: Mapped[datetime] = mapped_column(DateTime, default=utcnow)       # when the current assignee got it
 
 
+class CaseReview(Base):
+    """A test case somebody should look at again, because its story changed after it was written."""
+    __tablename__ = "case_reviews"
+    case_id: Mapped[str] = mapped_column(String(60), primary_key=True)
+    project: Mapped[str] = mapped_column(String(20), index=True)
+    reason: Mapped[str] = mapped_column(String(200), default="")
+    flagged_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class WorkspaceDataPolicy(Base):
     __tablename__ = "workspace_data_policy"
     workspace_key: Mapped[str] = mapped_column(String(20), primary_key=True)

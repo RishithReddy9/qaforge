@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from datetime import date, datetime
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 
-from app.db.models import Approval, Requirement, WorkflowRun
+from app.db.models import Approval, CaseReview, Requirement, TestCase, WorkflowRun
 from app.db.session import session_scope
 from app.governance.roles import can_decide, enforced, role_of
 from app.services import assignments
@@ -62,6 +62,20 @@ def items(project: str, user: str) -> list[dict]:
             out.append(_item("ask_lead", "Ask a lead to approve", f"{ask}: {name}", "Ask", f"/runs/{run_id}", created))
 
     cases = library.cases(project)
+    with session_scope() as s:
+        flagged_at = dict(s.execute(select(Requirement.external_id, func.min(CaseReview.flagged_at))
+                                    .join(TestCase, TestCase.requirement_id == Requirement.id)
+                                    .join(CaseReview, CaseReview.case_id == TestCase.id)
+                                    .where(CaseReview.project == project).group_by(Requirement.external_id)).all())
+    flagged: dict[str, int] = {}
+    for c in cases:
+        if c["needs_review"] and c["story"]:
+            flagged[c["story"]["key"]] = flagged.get(c["story"]["key"], 0) + 1
+    for key, n in flagged.items():
+        who = assigned.get(key, {}).get("assignee", "")
+        if who == user or (not who and lead):
+            out.append(_item("recheck", f"Check {n} test case{'s' if n > 1 else ''}: the story changed", f"{key} · {titles.get(key, '')}",
+                             "Check", f"/tests?story={key}", flagged_at.get(key), assigned.get(key, {}).get("due", "")))
     for key, a in assigned.items():
         if a["done"] or key not in titles:
             continue

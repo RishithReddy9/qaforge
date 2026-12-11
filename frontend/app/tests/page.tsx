@@ -3,6 +3,7 @@
 // in from CI.
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import { Fragment, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,6 +29,7 @@ const PAGE = 50;
 
 export default function TestCases() {
   const { toast } = useToast();
+  const router = useRouter();
   const { data, error, reload } = usePoll<any>("/api/tests", 10000, () => true);
   const [type, setType] = useState<TypeFilter>("all");
   const [result, setResult] = useState("all");
@@ -42,6 +44,16 @@ export default function TestCases() {
   const [busy, setBusy] = useState(false);
   useEffect(() => { setSearch(new URLSearchParams(window.location.search).get("story") || ""); }, []);
 
+  const reportBug = async (id: string) => {
+    try {
+      const r = await send(`/api/tests/${id}/bug`);
+      router.push(`/runs/${r.run_id}`);
+    } catch (e: any) { toast(e.message, "error"); }
+  };
+  const stillRight = async (id: string) => {
+    try { await send(`/api/tests/${id}/reviewed`); await reload(); } catch (e: any) { toast(e.message, "error"); }
+  };
+
   const record = async (ids: string[], status: string) => {
     if (status !== "passed" && note.trim().length < 5) {
       toast("Write what happened first: a failed or blocked result needs a note.", "error");
@@ -50,7 +62,8 @@ export default function TestCases() {
     setBusy(true);
     try {
       await send("/api/tests/results", { case_ids: ids, status, notes: note });
-      toast(`${ids.length} case${ids.length > 1 ? "s" : ""} marked ${status}.`, "success");
+      toast(`${ids.length} case${ids.length > 1 ? "s" : ""} marked ${status}.`, "success",
+        status === "failed" && ids.length === 1 ? { label: "Report a bug", run: () => reportBug(ids[0]) } : undefined);
       setNote(""); setPicked([]);
       await reload();
     } catch (e: any) { toast(e.message, "error"); }
@@ -181,6 +194,8 @@ export default function TestCases() {
                             <TableCell data-label="Title" className="max-w-md whitespace-normal text-sm">
                               <div>
                                 <div className="text-heading">{c.title}</div>
+                                {c.needs_review && <div className="my-1 flex flex-wrap items-center gap-2"><Badge variant="amber">{c.needs_review}</Badge>
+                                  <Button size="sm" variant="outline" onClick={() => stillRight(c.case_id)}>Still correct</Button></div>}
                                 <div className="break-words text-[11px] text-muted-foreground">{c.module || "no module"}{c.automated_tests.length > 0 && ` · ${c.automated_tests.join(", ")}`}</div>
                               </div>
                             </TableCell>
@@ -207,7 +222,8 @@ export default function TestCases() {
                                   <div><b className="text-heading">Expected:</b> {c.expected}</div>
                                   {c.last?.notes && <div className="text-xs text-muted-foreground">Last note: {c.last.notes}</div>}
                                   <Textarea aria-label="What happened" rows={2} maxLength={2000} placeholder="What happened? (required for failed or blocked)" value={note} onChange={(e) => setNote(e.target.value)} />
-                                  <div className="flex flex-wrap gap-2">{buttons([c.case_id])}</div>
+                                  <div className="flex flex-wrap gap-2">{buttons([c.case_id])}
+                                    {c.last?.source === "manual" && c.last.status === "failed" && <Button size="sm" variant="outline" onClick={() => reportBug(c.case_id)}>Report a bug</Button>}</div>
                                 </div>
                               </TableCell>
                             </TableRow>
