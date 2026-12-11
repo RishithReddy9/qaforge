@@ -52,14 +52,18 @@ export function StoryPath({ storyKey, runs, cases, starting, onStart }: { storyK
     <Card className="mb-5">
       <CardContent className="space-y-4">
         <ol className="flex gap-1" aria-label="Progress">
-          {STEPS.map((s, i) => (
-            <li key={s} className="min-w-0 flex-1" aria-current={i === step ? "step" : undefined}>
-              <div className={cn("h-1.5 rounded-full", i < step ? "bg-teal" : i === step ? "bg-ember" : "bg-border")} />
-              <div className={cn("mt-1 flex items-center gap-1 truncate text-[11px]", i === step ? "font-bold text-heading" : "text-muted-foreground")}>
-                {i < step && <Check className="size-3 shrink-0 text-teal" aria-hidden />}{s}
-              </div>
-            </li>
-          ))}
+          {STEPS.map((s, i) => {
+            // a step that was passed over is not ticked: automating is optional
+            const done = i < step && !(s === "Automate" && !automated);
+            return (
+              <li key={s} className="min-w-0 flex-1" aria-current={i === step ? "step" : undefined}>
+                <div className={cn("h-1.5 rounded-full", done ? "bg-teal" : i === step ? "bg-ember" : "bg-border")} />
+                <div className={cn("mt-1 flex items-center gap-1 truncate text-[11px]", i === step ? "font-bold text-heading" : "text-muted-foreground")}>
+                  {done && <Check className="size-3 shrink-0 text-teal" aria-hidden />}{s}
+                </div>
+              </li>
+            );
+          })}
         </ol>
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div>

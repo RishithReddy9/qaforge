@@ -59,8 +59,8 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
           <Link href="/tests" className="mt-3 inline-block text-sm font-semibold text-primary hover:underline">Record results on the Test cases page</Link>
         </CardContent></Card>
       )}
-      <div className="grid lg:grid-cols-3 gap-5">
-        <Card className="lg:col-span-2"><CardHeader><CardTitle>Story, from Jira</CardTitle></CardHeader><CardContent>
+      <div className="grid grid-cols-1 gap-5 lg:grid-cols-3">
+        <Card className="min-w-0 lg:col-span-2"><CardHeader><CardTitle>Story, from Jira</CardTitle></CardHeader><CardContent>
           {!issue ? <Empty>Loading…</Empty> : (
             <div className="space-y-4 text-sm">
               <div className="flex gap-2"><Badge variant="indigo">{issue.status}</Badge><Badge>{issue.module}</Badge></div>
@@ -99,7 +99,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
             </div>
           )}
         </CardContent></Card>
-        <div className="space-y-5">
+        <div className="min-w-0 space-y-5">
           <Assignee storyKey={key} value={data?.assignment} onChanged={() => reload?.()} />
           <Assumptions storyKey={key} items={data?.assumptions || []} onChanged={() => reload?.()} />
           <Card><CardHeader><CardTitle>{`Coverage ${cov ? cov.coverage_pct + "%" : ""}`}</CardTitle></CardHeader><CardContent>
