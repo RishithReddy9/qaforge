@@ -488,7 +488,6 @@ def admin_agents() -> list[dict]:
         st = settings_map.get(sp.agent)
         row = stats.get(sp.agent)
         out.append({**sp.__dict__, "enabled": st.enabled if st else True,
-                    "autonomy_effective": (st.autonomy if st and st.autonomy else sp.autonomy),
                     "runs": row[1] if row else 0, "tokens": int(row[2] or 0) if row else 0,
                     "errors": int(row[3] or 0) if row else 0, "avg_latency_ms": int(row[4] or 0) if row else 0})
     return out
@@ -496,27 +495,18 @@ def admin_agents() -> list[dict]:
 
 class AgentPatch(BaseModel):
     enabled: Optional[bool] = None
-    autonomy: Optional[str] = None
     daily_token_budget: Optional[int] = Field(default=None, ge=0, le=100_000_000)      # 0 removes the budget
 
 
 @router.patch("/admin/agents/{name}")
 def patch_agent(name: str, body: AgentPatch, request: Request) -> dict:
     from app.core.observability import audit
-    from app.governance.policy import LEVELS, level_ok, max_autonomy_for
     from app.governance.roles import require_role
     user = require_role(request, "admin_actions")
-    if body.autonomy is not None:
-        if body.autonomy not in LEVELS:
-            raise HTTPException(422, f"autonomy must be one of {', '.join(LEVELS)}")
-        if not level_ok(body.autonomy, max_autonomy_for(name)):
-            raise HTTPException(422, f"policy allows at most {max_autonomy_for(name)} for {name}")
     with session_scope() as s:
         st = s.get(AgentSetting, name) or AgentSetting(agent=name)
         if body.enabled is not None:
             st.enabled = body.enabled
-        if body.autonomy is not None:
-            st.autonomy = body.autonomy
         if body.daily_token_budget is not None:
             st.max_tokens = body.daily_token_budget or None
         s.merge(st)

@@ -16,4 +16,3 @@ guardrails:
 - schema_check
 evals:
 - judge_score
-autonomy: L1

@@ -376,7 +376,7 @@ class AgentSetting(Base):
     __tablename__ = "agent_settings"
     agent: Mapped[str] = mapped_column(String(60), primary_key=True)
     enabled: Mapped[bool] = mapped_column(Boolean, default=True)        # kill switch
-    autonomy: Mapped[str] = mapped_column(String(5), default="")       # override of spec (L1/L2/L3)
+    autonomy: Mapped[str] = mapped_column(String(5), default="")       # unused (the autonomy setting was removed)
     max_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
 

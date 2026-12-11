@@ -24,4 +24,3 @@ guardrails:
 - audit
 evals:
 - end_to_end_demo
-autonomy: L2

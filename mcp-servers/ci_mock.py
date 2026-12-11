@@ -70,7 +70,7 @@ def ci_get_test_history(test: str, limit: int = 10) -> dict:
 
 @app.tool()
 def ci_rerun_job(run_id: str, reason: str = "") -> dict:
-    """Request a re-run (reversible, low risk: autonomy L3)."""
+    """Request a re-run (reversible, low risk)."""
     s = load_state(NAME)
     s.setdefault("reruns", []).append({"run_id": run_id, "reason": reason, "at": datetime.now().isoformat(timespec="seconds")})
     save_state(NAME, s)
@@ -79,7 +79,7 @@ def ci_rerun_job(run_id: str, reason: str = "") -> dict:
 
 @app.tool()
 def ci_quarantine_test(test: str, reason: str = "") -> dict:
-    """Quarantine a flaky test so it no longer blocks the pipeline (reversible: autonomy L3)."""
+    """Quarantine a flaky test so it no longer blocks the pipeline (reversible)."""
     s = load_state(NAME)
     if test not in s.setdefault("quarantined", []):
         s["quarantined"].append(test)

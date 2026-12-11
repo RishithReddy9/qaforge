@@ -8,11 +8,10 @@ from __future__ import annotations
 from datetime import timedelta
 from typing import Any
 
-from app.agents.registry import list_specs
 from app.core.config import settings
 from app.db.base import utcnow
 from app.governance import audit_seal, registry
-from app.governance.policy import is_production, level_ok, max_autonomy_for, policy
+from app.governance.policy import is_production, policy
 from app.mcp_client.gateway import registry as tool_registry
 
 
@@ -31,11 +30,6 @@ def compliance_checks() -> list[dict]:
     missing = sorted(required - gated)
     checks.append(_chk("approvals_enforced", "Write tools stay behind a human approval", not missing,
                        "all policy-listed tools require approval" if not missing else f"not behind an approval: {', '.join(missing)}"))
-
-    over = [f"{s.agent}={s.autonomy} (max {max_autonomy_for(s.agent)})" for s in list_specs()
-            if not level_ok(s.autonomy, max_autonomy_for(s.agent))]
-    checks.append(_chk("autonomy_within_policy", "Agent autonomy within policy", not over,
-                       "all agents within their maximum" if not over else "; ".join(over)))
 
     from app.llm.providers import get_provider
     live = [p for p in ("genailab", "azure", "groq", "gemini") if get_provider(p).configured]

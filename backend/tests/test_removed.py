@@ -8,10 +8,12 @@ ROOT = Path(__file__).resolve().parents[2]
 PRODUCT = ["backend/app", "backend/requirements.txt", "mcp-servers", "frontend/app", "frontend/components", "frontend/lib",
            "scripts", "deploy", ".github", ".env.example"]
 SKIP = {"__pycache__", "node_modules", ".next"}
+KEPT = {"the autonomy setting": {"backend/app/db/models.py"}}      # columns are never dropped from the database
 
 REMOVED = {
     "Jenkins": r"jenkins",
     "the IDE server": r"qaforge_mcp|setup_claude_code|CLAUDE_CODE_START|\bIDE\b",
+    "the autonomy setting": r"autonomy",
     "machine tokens and webhooks": r"QAFORGE_(API|GATE|WEBHOOK)_TOKEN|/webhooks?/|webhook_token",
 }
 
@@ -29,4 +31,4 @@ def mentions(pattern: str) -> list[str]:
 
 @pytest.mark.parametrize("what", sorted(REMOVED))
 def test_the_product_does_not_mention_it(what):
-    assert mentions(REMOVED[what]) == []
+    assert sorted(set(mentions(REMOVED[what])) - KEPT.get(what, set())) == []

@@ -21,4 +21,3 @@ guardrails:
 - approval_for_writes
 evals:
 - duplicate_precision
-autonomy: L2

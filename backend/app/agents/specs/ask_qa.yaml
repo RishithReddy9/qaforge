@@ -25,4 +25,3 @@ guardrails:
 - citations_required
 evals:
 - answer_faithfulness
-autonomy: L1

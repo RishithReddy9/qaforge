@@ -17,4 +17,3 @@ guardrails:
 - schema_check
 evals:
 - report_accuracy
-autonomy: L3

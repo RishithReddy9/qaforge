@@ -19,10 +19,6 @@ approvals:
     - code.create_branch_with_patch
     - code.publish_branch_pr
 
-autonomy:
-  max_level: L3            # L1 suggest, L2 acts after approval, L3 acts alone on reversible actions
-  overrides: {}            # e.g.  bug_reporter: L2
-
 roles:
   default_role: tester     # anyone not listed below. Order: tester < lead < admin
   assignments: {}          # e.g.  priya: lead   ravi: admin
@@ -34,7 +30,7 @@ roles:
     heal: [lead, admin]
     automation: [lead, admin]
     publish_pr: [lead, admin]            # push the branch to GitHub and open the pull request
-  admin_actions: [admin]                 # agent kill switch / autonomy, team-memory edits, retention, sealing
+  admin_actions: [admin]                 # agent kill switch, team-memory edits, retention, sealing
   governance_approvers: [lead, admin]    # approve or reject registry changes
   onboarding_approvers: [lead, admin]    # confirm an application profile (one-time onboarding)
   release_approvers: [lead, admin]       # override a blocked release gate (needs a written reason)

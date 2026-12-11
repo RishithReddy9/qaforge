@@ -21,4 +21,3 @@ guardrails:
 - schema_check
 evals:
 - missed_regression_rate
-autonomy: L3

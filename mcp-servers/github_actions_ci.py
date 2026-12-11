@@ -232,7 +232,7 @@ def ci_get_test_history(test: str, limit: int = 10) -> dict:
 
 @app.tool()
 def ci_rerun_job(run_id: str, reason: str = "") -> dict:
-    """Start a new run of the workflow on the main branch (reversible, autonomy L3)."""
+    """Start a new run of the workflow on the main branch (reversible)."""
     try:
         gh(f"/actions/workflows/{workflow_file()}/dispatches", method="POST", json={"ref": branch_name()}, raw=True)
         _runs_caches.clear()

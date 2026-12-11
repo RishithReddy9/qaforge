@@ -143,7 +143,7 @@ def run_impact(project: str, base: str = "HEAD~1", head: str = "HEAD") -> dict:
 
 
 def retest_on_fix(project: str, defect_key: str) -> dict:
-    """When a bug is marked fixed, re-run the tests linked to it (autonomy L3: reversible)."""
+    """When a bug is marked fixed, re-run the tests linked to it (reversible: no approval needed)."""
     with session_scope() as s:
         failures = s.scalars(select(TraceLink).where(TraceLink.rel == "reported_as", TraceLink.dst_id == defect_key)).all()
         fids = [l.src_id for l in failures]

@@ -26,7 +26,7 @@ def test_controls_show_who_may_approve_what():
     c = dashboard.controls()
     gates = {g["gate"]: g for g in c["gates"]}
     assert gates["publish_pr"]["second_person"] and gates["publish_pr"]["roles"] == ["lead", "admin"]
-    assert "code.publish_branch_pr" in c["write_tools"] and c["agents"]
+    assert "code.publish_branch_pr" in c["write_tools"]
 
 
 def test_a_change_cannot_be_decided_without_a_reason(on, monkeypatch):  # noqa: F811

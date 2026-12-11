@@ -21,4 +21,3 @@ guardrails:
 - read_only_db
 evals:
 - dataset_validity
-autonomy: L2

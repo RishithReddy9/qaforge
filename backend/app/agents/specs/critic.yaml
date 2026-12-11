@@ -16,4 +16,3 @@ guardrails:
 - schema_check
 evals:
 - gap_detection_recall
-autonomy: L1

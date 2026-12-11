@@ -31,4 +31,3 @@ guardrails:
 evals:
 - question_relevance
 - mismatch_detection
-autonomy: L1

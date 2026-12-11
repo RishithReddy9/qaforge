@@ -28,4 +28,3 @@ guardrails:
 - confidence_threshold
 evals:
 - triage_accuracy@golden
-autonomy: L3

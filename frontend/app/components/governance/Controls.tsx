@@ -52,10 +52,6 @@ export function Controls({ c }: { c: any }) {
           <p className="mb-2 text-sm text-muted-foreground">These tools refuse to run without a recorded human approval.</p>
           <ul className="flex flex-wrap gap-1.5">{c.write_tools.map((t: string) => <li key={t} className="rounded-md border bg-muted px-2 py-1 font-mono text-xs">{t}</li>)}</ul>
         </CardContent></Card>
-        <Card><CardHeader><CardTitle>Agent autonomy</CardTitle></CardHeader><CardContent>
-          <p className="mb-2 text-sm text-muted-foreground">L1 suggests · L2 acts after approval · L3 acts alone on reversible actions.</p>
-          <ul className="flex flex-wrap gap-1.5">{c.agents.map((a: any) => <li key={a.agent}><Badge variant={a.autonomy === "L3" ? "amber" : "gray"}>{a.agent.replace(/_/g, " ")} · {a.autonomy}</Badge></li>)}</ul>
-        </CardContent></Card>
         <Pairs title="Sign-in rules" rows={c.sign_in} />
         <Pairs title="Data retention" rows={c.retention} action={admin ? <Button size="sm" variant="outline" onClick={dryRun}>Preview next purge</Button> : undefined} />
       </div>

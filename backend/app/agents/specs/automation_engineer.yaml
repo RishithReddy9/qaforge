@@ -27,4 +27,3 @@ guardrails:
 evals:
 - compile_rate
 - mutation_score
-autonomy: L2

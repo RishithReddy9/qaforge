@@ -24,4 +24,3 @@ guardrails:
 - approval_for_writes
 evals:
 - heal_success_rate
-autonomy: L2

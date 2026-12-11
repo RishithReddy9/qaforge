@@ -109,7 +109,7 @@ python scripts/dev.py dev
 7. **Dashboard → Impact analysis**: 5 of 6 tests selected for the last commit. **Explain** the release
    readiness score.
 8. **Ask-QA**: "What broke in refunds before?" → cited answer.
-9. **Operations**: agents (autonomy levels, kill switch), LLM calls with provider and fallback reasons, every
+9. **Operations**: agents (kill switch, budgets), LLM calls with provider and fallback reasons, every
    run's trace, team memory learned from your edits, MCP tools. **Safety**, **Governance** and **Evals** hold the
    guardrail events, audit log and eval scorecard.
 

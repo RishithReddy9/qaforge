@@ -25,7 +25,6 @@ class AgentSpec:
     limits: dict = field(default_factory=dict)
     guardrails: list[str] = field(default_factory=list)
     evals: list[str] = field(default_factory=list)
-    autonomy: str = "L1"
 
 
 @lru_cache(maxsize=None)

@@ -37,8 +37,7 @@ def system_card() -> bytes:
                 [["Second person required", g] for g in d["human_oversight"]["four_eyes_gates"]]
     return pdf.render("QAForge AI system card", _meta(), [
         pdf.section("Purpose", ["", ""], [["What it is for", d["purpose"]]], [2, 8]),
-        pdf.section("Agents and autonomy", ["Agent", "Autonomy", "Policy maximum"],
-                    [[a["agent"], a["autonomy"], a["max_allowed"]] for a in d["agents"]], [4, 2, 2]),
+        pdf.section("Agents", ["Agent", "What it does"], [[a["agent"], a["does"]] for a in d["agents"]], [3, 7]),
         pdf.section("Human oversight", ["Control", "Applies to"], oversight, [3, 7]),
         pdf.section("Data handling", ["Item", "Value"], [[k, v] for k, v in d["data_handling"].items()], [3, 7]),
         pdf.section("Safeguards", ["Safeguard"], [[x] for x in d["safeguards"]], [1]),
