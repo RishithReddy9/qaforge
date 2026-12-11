@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import copy
 import time
+from pathlib import Path
 
 import pytest
 from fastapi.testclient import TestClient
@@ -438,6 +439,13 @@ def test_application_insights_check_says_what_happened(monkeypatch):
     monkeypatch.setattr(observability, "_appinsights_exporter", broken)
     out = observability.test_appinsights()
     assert out["ok"] is False and "never-show-this" not in out["detail"]
+
+
+def test_tracing_packages_are_pinned_to_exact_versions():
+    """With open ranges pip installed an exporter that cannot import the OpenTelemetry version it chose."""
+    requirements = (Path(__file__).resolve().parents[1] / "requirements.txt").read_text(encoding="utf-8")
+    pinned = {line.split("==")[0] for line in requirements.splitlines() if "==" in line and not line.startswith("#")}
+    assert {"opentelemetry-sdk", "azure-monitor-opentelemetry-exporter"} <= pinned
 
 
 def test_the_real_azure_exporter_accepts_our_settings(monkeypatch):
