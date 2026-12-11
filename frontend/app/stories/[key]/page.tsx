@@ -6,6 +6,7 @@ import { currentUser, fmtDate, send } from "../../lib/api";
 import Assumptions from "./Assumptions";
 import { AutomationBadge } from "../../components/Automation";
 import { Assignee } from "./Assignee";
+import { StoryCodeCard } from "./StoryCodeCard";
 import { StoryPath } from "./StoryPath";
 import { useMay } from "../../lib/auth";
 import { useToast } from "../../lib/toast";
@@ -44,6 +45,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
       </PageHeader>
       <ErrorNote error={error} />
       {data && library && <StoryPath storyKey={key} runs={data.runs} cases={mine} starting={busy} onStart={start} />}
+      <StoryCodeCard storyKey={key} />
       {mine.length > 0 && (
         <Card className="mb-5"><CardHeader><CardTitle>{`Test cases (${mine.length})`}</CardTitle></CardHeader><CardContent>
           <Table><TableHeader><TableRow><TableHead>Case</TableHead><TableHead>Title</TableHead><TableHead>Execution</TableHead><TableHead>Result</TableHead></TableRow></TableHeader><TableBody>

@@ -21,6 +21,7 @@ from app.core.redaction import clean
 from app.db.base import utcnow
 from app.db.models import SyncRun
 from app.db.session import session_scope
+from app.services import story_code
 
 log = logging.getLogger("qaforge.sync")
 ATTEMPTS = 3
@@ -116,6 +117,8 @@ def _sync(key: str, trigger: str, user: str, full: bool) -> dict:
             for bug in stats.get("fixed_bugs", []):      # only seen once: the next sync finds it already closed
                 retest_on_fix(key, bug)
             ci = sync_ci(key)
+            for story in story_code.check_for_updates(key):
+                log.info("sync %s: the code of %s changed; its test cases are flagged", key, story)
             errors = [*code_errors, *stats.get("errors", []), *ci.get("errors", [])]
             counts = {"issues": stats.get("issues", 0), "pages": stats.get("pages", 0), "test_cases": stats.get("test_cases", 0),
                       "code_files": stats.get("code_files", 0), "changed_chunks": stats.get("upserted", 0),

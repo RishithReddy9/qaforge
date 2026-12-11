@@ -39,6 +39,7 @@ def seeded():
     doubles.seed_library("PAY")
     ingest_all("PAY")
     sync_ci("PAY")
+    sample_repo.pick_story_branch()
     yield
     from app.mcp_client.gateway import mcp_gateway
     mcp_gateway.shutdown()

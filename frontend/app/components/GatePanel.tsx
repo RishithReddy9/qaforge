@@ -106,6 +106,7 @@ function Clarify({ a, busy, decide }: GP) {
             {st.demoted ? `, ${st.demoted} assumed` : ""}.</>
         )}
       </div>
+      {p.code_context && <div className="text-muted-foreground">{p.code_context}</div>}
       {p.mismatches?.length > 0 && (
         <div className="rounded-lg bg-amber-soft px-3 py-2">
           <div className="font-semibold text-amber mb-1">Story vs code mismatch</div>

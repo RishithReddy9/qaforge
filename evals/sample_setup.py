@@ -31,12 +31,13 @@ def load_sample_project() -> None:
     from app.db.session import init_db
     from app.rag.ingest import ingest_all
     from app.services.ops import sync_ci
-    from tests.support import doubles, workspace
+    from tests.support import doubles, sample_repo, workspace
     init_db()
     doubles.install()
     workspace.standard()
     doubles.seed_library(SAMPLE_PROJECT)
     ingest_all(SAMPLE_PROJECT)
+    sample_repo.pick_story_branch()
     sync_ci(SAMPLE_PROJECT)
 
 

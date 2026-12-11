@@ -742,6 +742,21 @@ class AppSetting(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class StoryCode(Base):
+    """The pull request or branch the tester says implements a story. kind 'none' = there is no new code."""
+    __tablename__ = "story_code"
+    project: Mapped[str] = mapped_column(String(20), primary_key=True)
+    story_key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    kind: Mapped[str] = mapped_column(String(10))
+    ref: Mapped[str] = mapped_column(String(200), default="")
+    number: Mapped[int] = mapped_column(Integer, default=0)
+    title: Mapped[str] = mapped_column(String(300), default="")
+    commit: Mapped[str] = mapped_column(String(64), default="")          # what was picked
+    latest_commit: Mapped[str] = mapped_column(String(64), default="")   # what the last sync saw
+    chosen_by: Mapped[str] = mapped_column(String(80), default="")
+    chosen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class WorkspaceDataPolicy(Base):
     __tablename__ = "workspace_data_policy"
     workspace_key: Mapped[str] = mapped_column(String(20), primary_key=True)

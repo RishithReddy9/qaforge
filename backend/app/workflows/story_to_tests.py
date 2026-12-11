@@ -82,6 +82,9 @@ def analyse(state: StoryState) -> dict:
     analysis["questions"] = plan["questions"]
     analysis["assumptions"] = plan["assumptions"]
     analysis["question_stats"] = plan["stats"]
+    new = state["ctx"].get("new_code")
+    analysis["code_context"] = f"Compared with {new['label']}." if new else "New code not available, so the story was not compared with code."
+    save_result(state["run_id"], code_context=analysis["code_context"])
     clarification.save_assumptions(state["project"], state["story_key"], state["run_id"], plan["assumptions"])
     with session_scope() as s:
         r = s.scalar(select(Requirement).where(Requirement.external_id == state["story_key"]))
@@ -129,6 +132,7 @@ def clarify_gate(state: StoryState) -> dict:
                             {"story_key": state["story_key"], "questions": a["questions"], "mismatches": a["mismatches"],
                              "assumptions": a.get("assumptions", []), "question_stats": a.get("question_stats", {}),
                              "ambiguity_score": a["ambiguity_score"], "injection_warnings": a.get("injection_warnings", []),
+                             "code_context": a.get("code_context", ""),
                              "jira_comment": comment},
                             tools=["jira.add_comment"],
                             writes=lambda p, d: [_comment(p["story_key"], p["jira_comment"])]

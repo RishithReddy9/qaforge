@@ -11,6 +11,7 @@ from pathlib import Path
 SAMPLE = Path(__file__).resolve().parents[3] / "sample-app"
 BRANCH = "master"            # not "main": some tests push to a bare remote that already has an unrelated main
 CHANGED = ["app/refunds.py", "app/templates.py"]
+STORY_BRANCH = "feature/PAY-412-partial-refunds"
 
 
 def _git(repo: Path, *args: str) -> None:
@@ -32,4 +33,18 @@ def make(dest: Path) -> Path:
         (dest / p).write_bytes(content)
     _git(dest, "add", "-A")
     _git(dest, "commit", "-qm", "Refactor refund form (new button ids, test ids) and rounding helper")
+    # the branch that implements PAY-412, left beside the main one
+    _git(dest, "checkout", "-q", "-b", STORY_BRANCH)
+    refunds = dest / "app" / "refunds.py"
+    refunds.write_bytes(refunds.read_bytes() + b"\n# PAY-412: partial refunds\n")
+    _git(dest, "commit", "-qam", "PAY-412 partial refunds")
+    _git(dest, "checkout", "-q", BRANCH)
     return dest
+
+
+def pick_story_branch(project: str = "PAY", story: str = "PAY-412") -> None:
+    from app.services import story_code
+    found, error = story_code.find(project, story)
+    change = next((c for c in found if c["ref"] == STORY_BRANCH), None)
+    assert change, error or "the sample branch was not found"
+    story_code.choose(project, story, change["commit"], "sample-setup")

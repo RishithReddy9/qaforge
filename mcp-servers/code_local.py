@@ -122,6 +122,93 @@ def code_recent_commits(limit: int = 10) -> dict:
         return {"error": str(e), "commits": []}
 
 
+# ------------------------------------------------------------------------------ the change that implements a story
+MAX_CHANGED_FILES = 30
+MAX_FILE_CHARS = 40_000
+_SHA = re.compile(r"^[0-9a-f]{7,40}$")
+
+
+def _names(story_key: str):
+    """Matches the key as a whole word: PAY-41 is not PAY-412."""
+    return re.compile(rf"(?<![A-Za-z0-9]){re.escape(story_key)}(?![0-9])", re.I)
+
+
+def _github() -> tuple[Api, str, dict] | None:
+    slug = ws_value("github_repo", "GITHUB_REPO")
+    token = os.getenv("GITHUB_ACTIONS_TOKEN", "")
+    if "/" not in slug or not token:
+        return None
+    api = Api(os.getenv("GITHUB_API_URL", "https://api.github.com"), bearer=token)
+    return api, slug, {"Accept": "application/vnd.github+json", "X-GitHub-Api-Version": "2022-11-28"}
+
+
+@app.tool()
+def code_find_story_changes(story_key: str) -> dict:
+    """Open pull requests and branches whose name (or pull request title) contains the story key. Reads only."""
+    if not re.match(r"^[A-Za-z][A-Za-z0-9_]*-\d+$", story_key or ""):
+        return {"changes": [], "error": "not a story key"}
+    wanted = _names(story_key)
+    try:
+        gh = _github()
+        changes: list[dict] = []
+        if gh:
+            api, slug, hdr = gh
+            for pr in api.request("GET", f"/repos/{slug}/pulls", params={"state": "open", "per_page": 100}, headers=hdr) or []:
+                head = pr.get("head") or {}
+                if wanted.search(pr.get("title", "")) or wanted.search(head.get("ref", "")):
+                    changes.append({"kind": "pr", "number": pr["number"], "ref": head.get("ref", ""), "title": pr.get("title", ""),
+                                    "commit": head.get("sha", ""), "url": pr.get("html_url", "")})
+            taken = {c["ref"] for c in changes}
+            for b in api.request("GET", f"/repos/{slug}/branches", params={"per_page": 100}, headers=hdr) or []:
+                name = b.get("name", "")
+                if wanted.search(name) and name not in taken and not name.startswith(BRANCH_PREFIX):
+                    changes.append({"kind": "branch", "number": 0, "ref": name, "title": name, "commit": (b.get("commit") or {}).get("sha", ""), "url": ""})
+            return {"changes": changes[:20]}
+        seen: set[str] = set()
+        for line in _git("for-each-ref", "--format=%(refname)|%(objectname)", "refs/heads", "refs/remotes/origin").splitlines():
+            ref, _, sha = line.partition("|")
+            name = ref.removeprefix("refs/heads/").removeprefix("refs/remotes/origin/")
+            if wanted.search(name) and name not in seen and not name.startswith(BRANCH_PREFIX):
+                seen.add(name)
+                changes.append({"kind": "branch", "number": 0, "ref": name, "title": name, "commit": sha, "url": ""})
+        return {"changes": changes[:20]}
+    except Exception as e:  # noqa: BLE001
+        return {"changes": [], "error": _scrub(explain(e))}
+
+
+@app.tool()
+def code_read_change(commit: str) -> dict:
+    """The files a commit changes compared with the workspace's main branch, with their new content. Reads only: nothing is
+    checked out and nothing is run."""
+    if not _SHA.match(commit or ""):
+        return {"error": "not a commit id", "files": []}
+    try:
+        gh = _github()
+        files: list[dict] = []
+        if gh:
+            api, slug, hdr = gh
+            base = ws_value("github_branch", "GITHUB_BRANCH", "main") or "main"
+            compared = api.request("GET", f"/repos/{slug}/compare/{_ref(base)}...{commit}", headers=hdr)
+            for f in (compared.get("files") or [])[:MAX_CHANGED_FILES]:
+                path, content = f.get("filename", ""), ""
+                if f.get("status") != "removed" and Path(path).suffix in TEXT_EXT:
+                    got = api.request("GET", f"/repos/{slug}/contents/{path}", params={"ref": commit}, headers=hdr)
+                    content = base64.b64decode(got.get("content", "")).decode("utf-8", "replace")[:MAX_FILE_CHARS]
+                files.append({"path": path, "status": f.get("status", ""), "patch": (f.get("patch") or "")[:8000], "content": content})
+            return {"commit": commit, "files": files}
+        base = _git("merge-base", "HEAD", commit).strip()
+        for line in _git("diff", "--name-status", "--no-renames", base, commit, "--").splitlines()[:MAX_CHANGED_FILES]:
+            status, _, path = line.partition("\t")
+            content = ""
+            if status != "D" and Path(path).suffix in TEXT_EXT:
+                content = _git("show", f"{commit}:{path}")[:MAX_FILE_CHARS]
+            files.append({"path": path, "status": {"A": "added", "D": "removed"}.get(status, "modified"),
+                          "patch": _git("diff", base, commit, "--", path)[:8000], "content": content})
+        return {"commit": commit, "files": files}
+    except Exception as e:  # noqa: BLE001
+        return {"error": _scrub(explain(e)), "files": []}
+
+
 @app.tool()
 def code_create_branch_with_patch(branch: str, files: list[dict], message: str) -> dict:
     """Create a local branch with the given file contents committed on top of HEAD, WITHOUT changing the

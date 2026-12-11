@@ -5,6 +5,7 @@ import re
 from typing import Optional
 
 from app.agents.base import BaseAgent, dumps
+from app.services import story_code
 from app.agents import clarification
 from app.agents.nfr_checks import nfr_standard_checks
 from app.core.observability import guardrail_event
@@ -134,6 +135,14 @@ class RequirementsAnalyst(BaseAgent):
             if sc.suspicious:
                 injection_flags.append(f"Comment by {c.get('author')} tries to instruct the AI: '{c['body'][:90]}…'")
         code_hits = [h.as_dict() for h in code.hits]
+        # the story's own pull request or branch, read on top of the main branch for this run only
+        new = story_code.read(self.project, story_key)
+        new_code = None
+        if new:
+            changed = story_code.hits(new, f"{query} {' '.join(a.get('text', '') for a in issue.get('acceptance_criteria', []))}")
+            paths = {f["path"] for f in new["files"]}
+            code_hits = changed + [h for h in code_hits if (h.get("meta") or {}).get("path") not in paths]
+            new_code = {"ref": new["ref"], "commit": new["commit"], "number": new["number"], "label": new["label"], "files": sorted(paths)}
         return {
             "story": {"key": issue["key"], "title": issue["summary"], "description": issue.get("description", ""),
                       "acceptance_criteria": issue.get("acceptance_criteria", []), "module": issue.get("module", ""),
@@ -142,6 +151,7 @@ class RequirementsAnalyst(BaseAgent):
             "related_bugs": [{"key": h.source_id, "title": h.title, "body": h.body} for h in related.hits if h.source_type == "bug"],
             "code": code_hits,
             "code_facts": extract_code_facts(code_hits),
+            "new_code": new_code,
             "injection_flags": injection_flags,
             "retrieval_degraded": related.degraded or code.degraded,
         }
@@ -153,10 +163,14 @@ class RequirementsAnalyst(BaseAgent):
                     f"{wrap_untrusted(dumps({k: story[k] for k in ('description', 'acceptance_criteria', 'comments')}), 'jira')}\n\n"
                     f"PO ANSWERS SO FAR:\n{wrap_untrusted(dumps(answers or []), 'po_answers')}\n\n"
                     f"RELATED STORIES / BUGS / DOCS (RAG):\n{_ctx(ctx['related'])}\n\n"
+                    + (f"NEW CODE FOR THIS STORY: {ctx['new_code']['label']} (the entries marked [new in ...])\n" if ctx.get("new_code")
+                       else "NEW CODE FOR THIS STORY: not available. Do not report story/code mismatches.\n") +
                     f"CODE THAT IMPLEMENTS THIS AREA:\n{_ctx(ctx['code'])}\n\n"
                     f"CONSTANTS FOUND IN CODE: {dumps(ctx['code_facts'])}\n\n"
                     f"KNOWN PROJECT FACTS (already decided — do NOT ask about these):\n{clarification.context_digest() or '(none)'}")
             report = self.ask(AnalysisReport, user, hint={**ctx, "answers": answers or []})
+            if not ctx.get("new_code"):
+                report.mismatches = []        # the main branch does not have the story's code yet: nothing to compare it with
             if ctx.get("injection_flags") and not report.injection_warnings:
                 report.injection_warnings = ctx["injection_flags"]
             acc["output"] = report.model_dump()

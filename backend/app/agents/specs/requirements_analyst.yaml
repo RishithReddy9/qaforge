@@ -18,6 +18,7 @@ mcp_tools:
 - confluence.get_page
 - code.search
 - code.read_file
+- code.read_change
 guardrails:
 - pii_redact
 - injection_wrap

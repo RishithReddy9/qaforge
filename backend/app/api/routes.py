@@ -22,7 +22,7 @@ from app.llm.gateway import gateway, load_config
 from app.llm.providers import get_provider
 from app.mcp_client.gateway import mcp_gateway
 from app.rag.graph import graph_for_requirement
-from app.services import app_settings, assignments, my_work, ops, po_replies
+from app.services import app_settings, assignments, my_work, ops, po_replies, story_code
 from app.workflows import engine
 from app.workspaces import context as wsx
 
@@ -212,6 +212,39 @@ def automate_story(key: str, body: AutomateReq, request: Request) -> dict:
     except LibraryError as e:
         raise HTTPException(e.status, str(e))
     return {"run_id": run_id, "cases": n}
+
+
+def _story_code_view(project: str, key: str) -> dict:
+    changes, error = story_code.find(project, key)
+    pick = story_code.chosen(project, key)
+    using = pick and pick["kind"] != "none"
+    return {"changes": changes, "error": error, "chosen": pick,
+            "status": f"Using {story_code.label(pick)}" if using else story_code.NOT_AVAILABLE}
+
+
+@router.get("/stories/{key}/code")
+def story_changes(key: str) -> dict:
+    """The pull requests and branches that name this story, and which one the tester picked."""
+    with session_scope() as s:
+        project = _requirement(s, key).project
+    return _story_code_view(project, key)
+
+
+class StoryCodeIn(BaseModel):
+    commit: str = Field(default="", max_length=64)          # '' = there is no new code
+
+
+@router.put("/stories/{key}/code")
+def choose_story_code(key: str, body: StoryCodeIn, request: Request) -> dict:
+    from app.governance.roles import resolve_user
+    user = resolve_user(request)
+    with session_scope() as s:
+        project = _requirement(s, key).project
+    try:
+        story_code.choose(project, key, body.commit, user)
+    except story_code.StoryCodeError as e:
+        raise HTTPException(e.status, str(e))
+    return _story_code_view(project, key)
 
 
 @router.get("/stories/{key}/automation")
