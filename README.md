@@ -85,7 +85,7 @@ python scripts/dev.py dev
 
 ## 4. First steps
 
-Follow **[docs/REAL_TOOLS_SETUP.md](docs/REAL_TOOLS_SETUP.md)**, then:
+Follow **[docs/REAL_TOOLS_SETUP.md](docs/REAL_TOOLS_SETUP.md)** (or **[docs/DEMO_SETUP.md](docs/DEMO_SETUP.md)** to set up a demo step by step), then:
 
 1. **Stories** → pick a story → **Generate test cases**. Answer the questions, review the cases, add them to the library.
 2. Press **Automate** on the story to draft Playwright tests; a lead approves the code and the pull request.

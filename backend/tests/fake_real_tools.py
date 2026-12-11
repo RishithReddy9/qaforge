@@ -68,16 +68,28 @@ def createmeta(key: str):
 
 
 def _issue_out(i: dict) -> dict:
+    category = "done" if i["status"] == "Done" else "new"
     return {"key": i["key"], "fields": {**i["fields"], "comment": {"comments": i["comments"]},
-                                        "status": {"name": i["status"]}, "project": {"key": "PAY"}}}
+                                        "status": {"name": i["status"], "statusCategory": {"key": category}},
+                                        "project": {"key": i["key"].split("-")[0]}}}
+
+
+@app.get("/rest/api/3/project/search")
+def project_search():
+    return {"values": J.get("projects", [{"key": "PAY", "name": "ShopPay"}]), "isLast": True}
+
+
+@app.get("/user/repos")
+def user_repos():
+    return GH.get("repos", [])
 
 
 @app.post("/rest/api/2/issue")
 async def create_issue(req: Request):
     body = await req.json()
     J["seq"] += 1
-    key = f"PAY-{J['seq']}"
     f = body["fields"]
+    key = f"{(f.get('project') or {}).get('key') or 'PAY'}-{J['seq']}"
     J["issues"][key] = {"key": key, "status": "To Do", "comments": [],
                         "fields": {"summary": f["summary"], "description": f.get("description", ""),
                                    "issuetype": f["issuetype"], "labels": f.get("labels", []),
@@ -114,6 +126,8 @@ async def search(req: Request):
     b = await req.json()
     jql = b["jql"]
     out = list(J["issues"].values())
+    if m := re.search(r'project = "?([A-Za-z0-9_]+)"?', jql):
+        out = [i for i in out if i["key"].startswith(f"{m.group(1)}-")]
     if "issuetype = Bug" in jql:
         out = [i for i in out if i["fields"]["issuetype"]["name"] == "Bug"]
     elif "issuetype != Bug" in jql:
@@ -134,8 +148,8 @@ async def search(req: Request):
 # ------------------------------------------------------------------------------- Confluence
 @app.get("/wiki/api/v2/spaces")
 def spaces(keys: str = ""):
-    s = C["spaces"].get(keys)
-    return {"results": [s] if s else []}
+    found = [C["spaces"][keys]] if keys in C["spaces"] else ([] if keys else list(C["spaces"].values()))
+    return {"results": [{"name": s["key"], **s} for s in found]}
 
 
 @app.get("/wiki/api/v2/spaces/{sid}/pages")
