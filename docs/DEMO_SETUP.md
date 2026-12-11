@@ -95,7 +95,8 @@ own QR code.
 **As tina (tester)**
 
 1. **Stories** → open a story that is Ready for QA → **Generate test cases**.
-2. Answer the questions, review the cases (approve, edit or reject), then **Add to test library**.
+2. Answer the questions, then review the cases. None is approved until you choose: approve, edit or reject them one by one,
+   or press **Approve all shown**. Then **Add to test library**.
 3. Back on the story, press **Automate**.
 4. Open the approval. Instead of Approve, tina has **Send approval request to lead**. Press it.
 
@@ -107,7 +108,7 @@ own QR code.
 **A failing test**
 
 7. **Triage board** → pick a failed test → triage it. A product bug produces a bug draft; approve it and it appears in
-   Jira. A broken locator produces a fix that lee approves.
+   Jira. A broken locator produces a fix that lee approves. A flaky test asks lee to approve quarantining it.
 8. In Jira, move that bug to **Done**. In QAForge, **Operations → Sync → Sync now**. QAForge re-runs the linked test.
 
 ## If something goes wrong

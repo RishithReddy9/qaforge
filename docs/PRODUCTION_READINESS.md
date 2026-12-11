@@ -5,12 +5,24 @@ This page maps the four mandatory areas to what QAForge does, where it lives, an
 ## 1. Safety
 | Control | Where | Proof |
 |---|---|---|
-| Prompt-injection scan on all untrusted text (tickets, logs, questions) | `app/safety`, `guardrails` | red-team suite |
-| Output policy: system-prompt leak block, PII and secret redaction | `safety/output_policy.py` | `tests/test_redteam.py` |
+| Prompt-injection scan on all untrusted text (tickets, logs, questions): known English and Hindi phrasings, **incomplete** (see below) | `app/safety`, `guardrails` | red-team suite |
+| Output policy on answers, bug drafts and Jira comments: system-prompt leak block, PII and secret redaction | `safety/output_policy.py` | `tests/test_redteam.py` |
+| Generated test code: only listed imports, no file reads, no calls to other hosts. It is not run | `guardrails/output_guards.py` | `tests/test_generated_code.py` |
+| A workspace can be kept on internal model providers (Setup) | `llm/gateway.py` | `tests/test_model_controls.py` |
+| Secrets are removed from tool inputs, results and errors before they are stored | `core/redaction.py` | `tests/test_nothing_secret_is_stored.py` |
 | Optional Azure AI Content Safety on model output | `safety/content_safety.py` (`CONTENT_SAFETY_*`) | readiness check `content_safety` |
 | Provider content-filter errors never fall back to another model | `llm/gateway.py` | `tests/test_safety.py` |
-| Writes need a human approval (Jira create/transition, code patches) | MCP gateway + policy | readiness check `approvals_enforced` |
+| Every write to Jira or GitHub needs a person, comments and quarantine included; the approval covers that exact content, once. Rerunning a CI job is the exception | MCP gateway + policy | `tests/test_approvals_are_exact.py`, readiness check `approvals_enforced` |
 | Red-team suite: 19 guard attacks (always) plus model-layer attacks (live models only) | `python -m app.safety.redteam` (run from `backend/`), Safety page | eval keys `safety.*` |
+
+### What these controls do not do
+* **Prompt-injection detection is pattern matching.** A new wording gets through, in any language. The attacks marked
+  `independent` in `evals/golden/redteam.json` were written without looking at the rules, and the rules do not catch them.
+  What limits the damage is that ticket text is fenced as data and that a person approves every outside write. Azure Prompt
+  Shields (`docs/AZURE_GUARDRAILS.md`) catches more, but not everything.
+* **Names and postal addresses are not redacted** unless Azure AI Language (or Presidio) is configured.
+* **Audio sent for transcription is not redacted.**
+* The generated-code check reads the code; it is not a sandbox. A lead still reviews the code before it reaches a branch.
 
 ## 2. Evals
 `python scripts/dev.py evals` (or `check`) runs golden sets and gates on `evals/thresholds.yaml`.
@@ -21,10 +33,11 @@ A run records `meta.llm_live`, so governance can tell a run on real models from 
 ## 3. Governance
 Policy lives in `backend/app/governance/policy.yaml` (policy-as-code).
 * **Registry and change control**: prompts, agent specs, model config, tool registry, policy, eval gate and golden sets are hashed. Any edit becomes a pending change with a diff (Governance page). In production a change can only be approved after a passing eval run.
-* **Roles**: tester, lead, admin. Heal, automation and publish_pr gates need lead or admin, and the person who started the run cannot approve them (four eyes). Admin actions need admin. Enforced whenever sign-in is on (the default). With `QAFORGE_AUTH=off`, set `GOV_ENFORCE_ROLES=true`; until then violations are only logged as `authorization_would_deny`.
+* **Roles**: tester, lead, admin. Heal, automation, publish_pr and quarantine gates need lead or admin, and the person who started the run cannot approve them (four eyes). Admin actions need admin. Enforced whenever sign-in is on (the default). With `QAFORGE_AUTH=off`, set `GOV_ENFORCE_ROLES=true`; until then violations are only logged as `authorization_would_deny`.
 * **Identity**: built-in sign-in with MFA ([AUTH_AND_ROLES.md](AUTH_AND_ROLES.md)). For company SSO, put an identity-aware proxy in front and set `GOV_TRUST_PROXY_USER=true`; the proxy must be the only way to reach the API and must overwrite any identity header the browser sends.
-* **Audit hash chain**: audit events are chained and sealed hourly (or on demand). Edited or deleted history is detected (Governance page, audit log integrity).
-* **Retention**: `retention_days` in policy; dry run first. The audit log is kept by default.
+* **Audit hash chain**: audit events are chained and sealed hourly (or on demand). Each seal is also written to an anchor file outside the database (`data/audit_anchor.jsonl`, or `AUDIT_ANCHOR_FILE`) and to the application log, so edited history, deleted history and deleted-then-recreated seals are detected (Governance page, audit log integrity).
+  **The limit:** someone who can rewrite both the database and the anchor file, or who deletes the anchor file, is not caught. For a real deployment put `AUDIT_ANCHOR_FILE` on storage the application's operators cannot edit, or compare it with the seal lines in your log system.
+* **Retention**: `retention_days` in policy; dry run first. Nothing is deleted by itself unless `retention_autorun: true`. The audit log is kept by default.
 * **Release readiness**: one verdict from all checks. With `GOV_ENVIRONMENT=production`, live models, enforced roles, no external providers, content safety and fresh live evals become blockers.
 
 ## 4. Reporting

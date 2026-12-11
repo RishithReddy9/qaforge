@@ -47,7 +47,7 @@ flowchart LR
   CR -- revise, max 2 --> DC
   CR -- pass --> SD[save drafts] --> R{{review gate}}
   R -- more cases --> DC
-  R -- decisions --> AR[apply review] --> PUB[add to test library + Jira comment] --> L[learn: team memory + episode]
+  R -- decisions --> AR[apply review] --> PUB[add to test library + Jira comment if ticked] --> L[learn: team memory + episode]
   L -- automate --> AU[automation: generate + sandbox] --> AG{{automation gate}} --> BR[branch + patch]
 ```
 
@@ -64,7 +64,7 @@ flowchart LR
   C --> Q{{low-confidence gate if < 0.7}}
   Q -->|product_bug| B[bug draft + duplicate/regression check] --> BG{{bug gate}} --> J[Jira issue]
   Q -->|script_locator| H[self-heal proposal + diff] --> HG{{heal gate}} --> FB[fix branch]
-  Q -->|flaky| QU[quarantine + notice]
+  Q -->|flaky| QG{{quarantine gate}} --> QU[commit to quarantine.json + notice]
   Q -->|environment / data| N[notice + rerun]
 ```
 
@@ -76,7 +76,9 @@ flowchart LR
 
 - **Agents request tiers, not models.** Models live only in `backend/app/llm/models.yaml`.
 - **Writes are approval-gated in the MCP gateway**, not in agent code: an agent can't write without an
-  `Approval` that names the tool. Comments, quarantine and rerun are allowed without one, and audited.
+  `Approval` that names the tool, and the approval is bound to a hash of the exact content and can be used once.
+  This covers Jira comments and quarantine too. Re-running a CI job is the only write without one; it is audited.
+- **Nothing is approved by default.** An empty decision is refused, and a test case nobody decided on stays a draft.
 - **Gates are idempotent**: approval ids derive from the node's input state, so LangGraph re-execution on
   resume never creates duplicates.
 - **Critic = deterministic checks + LLM review.** Coverage gaps, duplicates against the existing suite and

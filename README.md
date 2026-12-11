@@ -116,7 +116,11 @@ project: replace them with your own.
 
 ## 8. Data policy (important)
 
-- PII and secrets are redacted **before any model call**.
+- Emails, card and ID numbers, phone numbers, keys, tokens and passwords are redacted **before any model call**. Names and
+  addresses are redacted only when Azure AI Language is configured ([docs/AZURE_GUARDRAILS.md](docs/AZURE_GUARDRAILS.md)).
+  Audio sent for transcription is not redacted.
+- A workspace can be set to **internal providers only** in Setup; its data then never goes to an external fallback.
+- Prompt-injection detection catches known phrasings only. A person approving every outside write is the real control.
 - Calls marked `sensitive` only go to approved internal providers: TCS GenAI Lab and Azure AI Foundry
   (Azure counts as internal while `AZURE_FOUNDRY_INTERNAL=true`, the default; set it to `false` to treat it like Groq/Gemini).
 - Groq / Gemini fallback sends (redacted) data outside the approved boundary. It is controlled by
