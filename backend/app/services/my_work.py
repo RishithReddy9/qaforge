@@ -10,7 +10,7 @@ from app.db.models import Approval, CaseReview, Requirement, TestCase, WorkflowR
 from app.db.session import session_scope
 from app.governance.roles import can_decide, enforced, role_of
 from app.services import assignments
-from app.testing import library
+from app.testing import cycles, library
 
 # what an approval asks the person to do, in plain words
 ASKS = {
@@ -92,6 +92,17 @@ def items(project: str, user: str) -> list[dict]:
         elif todo := [c for c in mine if c["result"] == "not_run" and c["automation"] != "automated"]:
             out.append(_item("run_tests", f"Run {len(todo)} test case{'s' if len(todo) > 1 else ''}", name, "Record results",
                              f"/tests?story={key}", a["since"], a["due"]))
+
+    for c in cycles.all_cycles(project):
+        if c["signed_at"]:
+            continue
+        since = datetime.fromisoformat(c["created_at"].rstrip("Z"))
+        label = f"{c['name']}{' · release ' + c['release'] if c['release'] else ''}"
+        if todo := [x for x in c["cases"] if x["assignee"] == user and x["result"] == "not_run"]:
+            out.append(_item("cycle", f"Run {len(todo)} test case{'s' if len(todo) > 1 else ''} for {c['name']}", label, "Record results",
+                             f"/tests?cycle={c['id']}#cycles", since))
+        if lead and c["total"] and not c["counts"]["not_run"]:
+            out.append(_item("sign_off", f"Sign off {c['name']}", label, "Review", f"/tests?cycle={c['id']}#cycles", since))
 
     if lead:
         for key, since in ready.items():

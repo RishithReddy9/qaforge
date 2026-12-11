@@ -442,11 +442,28 @@ def observability(days: int = 30, project: str = "") -> dict:
     return _report("Observability report", stats, area["tables"], note=f"Last {days} days. {area['note']}")
 
 
+# ================================================================================ sign-off summary
+def signoff(project: str) -> dict:
+    from app.testing import cycles
+    found = cycles.all_cycles(project)
+    signed = [c for c in found if c["signed_at"]]
+    rows = [[c["name"], c["release"] or "-", c["total"], c["counts"]["passed"], c["counts"]["failed"], c["counts"]["blocked"], c["counts"]["not_run"],
+             f"{c['signed_by']} on {c['signed_at'][:10]}" if c["signed_at"] else "not signed off", c["sign_note"] or "-"] for c in found]
+    not_passed = [[c["name"], x["id"], x["title"], x["result"].replace("_", " "), x["notes"] or "-"] for c in found for x in c["cases"] if x["result"] != "passed"]
+    return _report("Sign-off summary", [
+        _stat("Test cycles", len(found)), _stat("Signed off", len(signed), "teal" if signed else "navy"),
+        _stat("Waiting for sign-off", len(found) - len(signed), "amber" if len(found) > len(signed) else "teal")], [
+        pdf.section("Test cycles", ["Cycle", "Release", "Cases", "Passed", "Failed", "Blocked", "Not run", "Signed off", "Why"], rows,
+                    [4, 2, 1, 1, 1, 1, 1, 3, 5], empty="No test cycle yet."),
+        pdf.section("Cases that did not pass", ["Cycle", "Case", "Title", "Result", "Note"], not_passed, [3, 2, 5, 2, 5], empty="Every case passed.")])
+
+
 # ================================================================================ catalogue and rendering
 # name -> (label, builder, who: None = any member, else a permission from policy.yaml, scoped to a workspace)
 CATALOGUE: dict[str, tuple[str, Any, str | None, bool]] = {
     "traceability": ("Coverage and traceability", traceability, None, True),
     "triage": ("Failure triage", triage, None, True),
+    "signoff": ("Sign-off summary", signoff, None, True),
     "evals": ("Eval trend", eval_trend, None, False),
     "safety": ("Safety", safety, None, False),
     "security": ("Access and security", security, "admin_actions", False),
@@ -462,6 +479,8 @@ def build(name: str, *, project: str = "", story: str = "", ci_run: str = "", da
             return traceability(project, story)
     if name == "triage":
         return triage(project, ci_run)
+    if name == "signoff":
+        return signoff(project)
     if name == "evals":
         return eval_trend(max(days, 180))
     if name in ("governance", "observability"):

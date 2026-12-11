@@ -707,6 +707,32 @@ class CaseReview(Base):
     flagged_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class TestCycle(Base):
+    """A set of test cases run for a release, closed by a lead's sign-off."""
+    __test__ = False
+    __tablename__ = "test_cycles"
+    id: Mapped[str] = _id("cyc_")
+    project: Mapped[str] = mapped_column(String(20), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    release: Mapped[str] = mapped_column(String(60), default="")
+    created_by: Mapped[str] = mapped_column(String(80), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    signed_by: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    signed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    sign_note: Mapped[str] = mapped_column(Text, default="")
+
+
+class CycleCase(Base):
+    __tablename__ = "test_cycle_cases"
+    cycle_id: Mapped[str] = mapped_column(String(60), primary_key=True)
+    case_id: Mapped[str] = mapped_column(String(60), primary_key=True)
+    assignee: Mapped[str] = mapped_column(String(80), default="")
+    status: Mapped[str] = mapped_column(String(20), default="")          # '' until someone records a result
+    notes: Mapped[str] = mapped_column(Text, default="")
+    by: Mapped[str] = mapped_column(String(80), default="")
+    at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
 class WorkspaceDataPolicy(Base):
     __tablename__ = "workspace_data_policy"
     workspace_key: Mapped[str] = mapped_column(String(20), primary_key=True)

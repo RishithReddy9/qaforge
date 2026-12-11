@@ -380,3 +380,18 @@ def test_cases_of_another_workspace_cannot_be_rechecked_or_reported(people):
         assert people.lead.post(f"/api/tests/{cid}/{action}", headers=in_ws("PAY")).status_code == 404, action
     with session_scope() as s:
         s.execute(delete(TestCase).where(TestCase.id == cid))
+
+
+def test_cycles_stay_inside_the_workspace_and_only_a_lead_signs_off(people):
+    from app.db.models import CycleCase, TestCycle
+    with session_scope() as s:
+        s.add(TestCycle(id="cyc_theirs", project=OTHER, name="Theirs"))
+        s.add(TestCycle(id="cyc_ours", project="PAY", name="Ours"))
+    assert people.tester.get("/api/cycles", headers=in_ws(OTHER)).status_code == 403
+    assert "Theirs" not in people.tester.get("/api/cycles", headers=in_ws("PAY")).text
+    assert people.lead.post("/api/cycles/cyc_theirs/signoff", json={"note": ""}, headers=in_ws("PAY")).status_code == 404
+    assert people.tester.post("/api/cycles/cyc_ours/signoff", json={"note": ""}, headers=in_ws("PAY")).status_code == 403
+    assert people.lead.post("/api/cycles/cyc_ours/signoff", json={"note": ""}, headers=in_ws("PAY")).status_code == 200
+    with session_scope() as s:
+        s.execute(delete(CycleCase))
+        s.execute(delete(TestCycle))

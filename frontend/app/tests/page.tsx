@@ -15,6 +15,8 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Textarea } from "@/components/ui/textarea";
 import { cn } from "@/lib/utils";
 import { AutomateButton, AutomationBadge } from "../components/Automation";
+import { Cycles } from "../components/Cycles";
+import { Tabs } from "../components/Tabs";
 import { Empty, ErrorNote, PageHeader, SkeletonRows, Stat } from "../components/qf";
 import { TypeFilterBar } from "../components/TypeFilterBar";
 import { fmtDate, send } from "../lib/api";
@@ -28,6 +30,18 @@ const NO_STORY = "__none__";
 const PAGE = 50;
 
 export default function TestCases() {
+  return (
+    <div>
+      <PageHeader title="Test cases" kicker="Every approved case, under the story it tests, and the test cycles for your releases." />
+      <Tabs tabs={[
+        { id: "library", label: "Library", render: () => <Library /> },
+        { id: "cycles", label: "Test cycles", render: () => <Cycles /> },
+      ]} />
+    </div>
+  );
+}
+
+function Library() {
   const { toast } = useToast();
   const router = useRouter();
   const { data, error, reload } = usePoll<any>("/api/tests", 10000, () => true);
@@ -52,6 +66,15 @@ export default function TestCases() {
   };
   const stillRight = async (id: string) => {
     try { await send(`/api/tests/${id}/reviewed`); await reload(); } catch (e: any) { toast(e.message, "error"); }
+  };
+
+  const [cycle, setCycle] = useState({ name: "", release: "" });
+  const startCycle = async () => {
+    setBusy(true);
+    try {
+      const r = await send("/api/cycles", { ...cycle, case_ids: picked });
+      window.location.assign(`/tests?cycle=${r.id}#cycles`);
+    } catch (e: any) { toast(e.message, "error"); setBusy(false); }
   };
 
   const record = async (ids: string[], status: string) => {
@@ -97,7 +120,7 @@ export default function TestCases() {
 
   return (
     <div className="space-y-5">
-      <PageHeader eyebrow="Work · Test cases" title="Test cases" kicker="Every approved case, under the story it tests. Automated cases fill in from CI; record the manual ones here." />
+      <p className="text-sm text-muted-foreground">Automated cases fill in from CI; record the manual ones here.</p>
       <ErrorNote error={error} />
       {s && (
         <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
@@ -134,6 +157,11 @@ export default function TestCases() {
           <Input aria-label="Note for the selected cases" className="min-w-44 flex-1 bg-card" placeholder="Note (required for failed or blocked)" value={note} onChange={(e) => setNote(e.target.value)} />
           {buttons(picked)}
           <Button size="sm" variant="ghost" onClick={() => setPicked([])}>Clear</Button>
+          <div className="flex w-full flex-wrap items-center gap-2 border-t pt-2">
+            <Input aria-label="Name of the test cycle" className="min-w-40 flex-1 bg-card" placeholder="Cycle name, e.g. Regression" value={cycle.name} onChange={(e) => setCycle({ ...cycle, name: e.target.value })} />
+            <Input aria-label="Release" className="w-32 bg-card" placeholder="Release" value={cycle.release} onChange={(e) => setCycle({ ...cycle, release: e.target.value })} />
+            <Button size="sm" variant="outline" disabled={busy || !cycle.name.trim()} onClick={startCycle}>Start a test cycle</Button>
+          </div>
         </div>
       )}
 

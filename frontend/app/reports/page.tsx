@@ -14,6 +14,7 @@ export default function ReportsPage() {
         { id: "coverage", label: "Coverage", render: () => <div className="space-y-5"><TestCoverageReport /><CoverageCard /></div> },
         { id: "traceability", label: "Traceability", render: () => <DetailReport name="traceability" /> },
         { id: "triage", label: "Failures", render: () => <DetailReport name="triage" /> },
+        { id: "signoff", label: "Sign-off", render: () => <DetailReport name="signoff" /> },
       ]} />
     </div>
   );

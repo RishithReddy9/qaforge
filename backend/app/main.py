@@ -14,6 +14,7 @@ from app.api.connections_routes import router as conn_router
 from app.api.gate_routes import router as gate_router
 from app.api.auth_routes import router as auth_router, auth_error_handler
 from app.api.case_routes import router as case_router
+from app.api.cycle_routes import router as cycle_router
 from app.auth.middleware import AuthMiddleware
 from app.auth.service import AuthError, bootstrap_from_env
 from app.api.governance_routes import router as gov_router
@@ -102,6 +103,7 @@ app.include_router(onboarding_router)
 app.include_router(report_router)
 app.include_router(workspace_router)
 app.include_router(case_router)
+app.include_router(cycle_router)
 
 
 @app.get("/health")
