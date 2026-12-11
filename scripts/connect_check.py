@@ -19,6 +19,7 @@ if os.name == "nt":
 G, R, Y, E = "\033[32m", "\033[31m", "\033[33m", "\033[0m"
 init_db()
 WORKSPACE = sys.argv[1] if len(sys.argv) > 1 else next(iter(workspaces.all_keys()), "")
+APP_URL = context.mapping(WORKSPACE)["app_url"] if WORKSPACE else ""
 
 
 def check(name: str, enabled: bool, tool: str, args: dict, ok_fn, hint: str) -> bool:
@@ -86,9 +87,9 @@ results = [
     check("GitHub Actions", github_connected(), "ci.list_runs", {},
           lambda r: f"{len(r.get('runs', []))} runs for {WORKSPACE}",
           "check the repository on the workspace and the GitHub token (Actions + Contents read/write)"),
-    check("Browser (Playwright MCP)", settings.playwright_mcp_enabled, "browser.browser_navigate",
-          {"url": settings.app_under_test_url}, lambda r: f"opened {settings.app_under_test_url}",
-          "needs Node.js + Google Chrome; start the sample app (dev.py dev) or set APP_UNDER_TEST_URL"),
+    check("Browser (Playwright MCP)", settings.playwright_mcp_enabled and bool(APP_URL), "browser.browser_navigate",
+          {"url": APP_URL}, lambda r: f"opened {APP_URL}",
+          "needs Node.js + Google Chrome, and an application URL on the workspace"),
 ]
 mcp_gateway.shutdown()
 print("\nAll enabled connections work." if all(results) else "\nFix the failures above, then re-run.")

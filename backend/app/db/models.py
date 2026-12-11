@@ -664,3 +664,11 @@ class Notice(Base):
     body: Mapped[str] = mapped_column(Text, default="")
     run_id: Mapped[str] = mapped_column(String(60), default="")
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class WorkspaceSettings(Base):
+    """Per-workspace settings added after the workspaces table existed (columns are never added to a table)."""
+    __tablename__ = "workspace_settings"
+    workspace_key: Mapped[str] = mapped_column(String(20), primary_key=True)
+    app_url: Mapped[str] = mapped_column(String(500), default="")          # where the application under test runs
+    critical_modules: Mapped[list] = mapped_column(JSON, default=list)     # names or globs from qaforge_map.yaml

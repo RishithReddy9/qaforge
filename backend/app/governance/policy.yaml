@@ -62,7 +62,6 @@ release_gate:
   max_impact_penalty: 12         # impact points allowed: size + blast radius + critical areas + risky files + coupling + hotspots
   require_ci_evidence: true      # a finished CI run for this exact commit is mandatory
   max_open_p1: 0                 # open P1 defects allowed in the project
-  critical_modules: ["payments.refunds"]     # module names or globs from qaforge_map.yaml
   critical_paths: []             # file globs, for example "app/billing/*"
   min_source_lines_for_tests: 30 # a source change this big must include a test change
   allow_override: true           # a lead or admin may override a block with a written reason

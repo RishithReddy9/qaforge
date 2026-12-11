@@ -88,16 +88,20 @@ def mapping(key: Optional[str] = None) -> dict:
     values: nothing is borrowed from .env or from another workspace.
 
     A workspace with a repository and no folder of its own uses the copy QAForge clones (`managed_source`)."""
-    from app.db.models import Workspace
+    from app.db.models import Workspace, WorkspaceSettings
     from app.db.session import session_scope
 
     key = key or active_key()
-    out = {"key": key, "jira_project": key, **{f: "" for f in MAPPING_FIELDS}, "managed_source": False}
+    out = {"key": key, "jira_project": key, **{f: "" for f in MAPPING_FIELDS}, "managed_source": False,
+           "app_url": "", "critical_modules": []}
     try:
         with session_scope() as s:
             w = s.get(Workspace, key)
             if w is not None:
                 out.update({f: getattr(w, f) or "" for f in MAPPING_FIELDS})
+            extra = s.get(WorkspaceSettings, key)
+            if extra is not None:
+                out.update(app_url=extra.app_url or "", critical_modules=list(extra.critical_modules or []))
     except Exception:  # noqa: BLE001  (table not created yet: first start)
         pass
     if out["github_repo"] and not out["source_path"]:

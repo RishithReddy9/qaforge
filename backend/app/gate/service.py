@@ -17,14 +17,17 @@ from app.db.session import session_scope
 from app.gate import analyzer
 from app.governance.policy import policy as gov_policy
 from app.governance.roles import person
+from app.workspaces import context as wsx
 
 
 class GateError(Exception):
     pass
 
 
-def gate_policy() -> dict:
-    return {**analyzer.DEFAULTS, **(gov_policy().get("release_gate") or {})}
+def gate_policy(project: str = "") -> dict:
+    """The thresholds from policy.yaml, plus the critical modules the workspace has named."""
+    return {**analyzer.DEFAULTS, **(gov_policy().get("release_gate") or {}),
+            "critical_modules": wsx.mapping(project)["critical_modules"] if project else []}
 
 
 def _module_map(project: str) -> dict:
@@ -71,7 +74,7 @@ def _override_for(project: str, head_sha: str) -> Optional[GateOverride]:
 def evaluate(project: str, facts: dict, user: str, pr: str = "", base_ref: str = "", head_ref: str = "") -> dict:
     if not isinstance(facts, dict) or "files" not in facts or "head_sha" not in facts:
         raise GateError("these are not the facts of a change (missing files or head_sha)")
-    pol = gate_policy()
+    pol = gate_policy(project)
     a = analyzer.assess(facts, pol, _context(project, facts["head_sha"]))
     ov = _override_for(project, facts["head_sha"]) if a["verdict"] == "BLOCK" and pol["allow_override"] else None
     verdict = "OVERRIDDEN" if ov else a["verdict"]

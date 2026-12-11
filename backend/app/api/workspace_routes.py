@@ -23,6 +23,8 @@ class WorkspaceIn(BaseModel):
     github_workflow: str = ""
     github_branch: str = ""
     source_path: str = Field(default="", max_length=500)
+    app_url: str = Field(default="", max_length=500)
+    critical_modules: list[str] = []
 
 
 class WorkspacePatch(BaseModel):
@@ -32,6 +34,17 @@ class WorkspacePatch(BaseModel):
     github_workflow: Optional[str] = None
     github_branch: Optional[str] = None
     source_path: Optional[str] = Field(default=None, max_length=500)
+    app_url: Optional[str] = Field(default=None, max_length=500)
+    critical_modules: Optional[list[str]] = None
+
+
+REQUIRED = {"github_repo": "a GitHub repository", "app_url": "the application URL"}
+
+
+def _require(values: dict) -> None:
+    missing = [label for field, label in REQUIRED.items() if field in values and not (values[field] or "").strip()]
+    if missing:
+        raise HTTPException(422, f"A workspace needs {' and '.join(missing)}.")
 
 
 class MembersIn(BaseModel):
@@ -81,6 +94,7 @@ def workspace(key: str, request: Request) -> dict:
 def create(body: WorkspaceIn, request: Request) -> dict:
     user = require_role(request, "admin_actions")
     data = body.model_dump()
+    _require(data)
     out = _wrap(service.create, data.pop("jira_project"), data.pop("name"), data, user)
     sync.start(out["key"], "manual", user, full=True)          # fetch its data straight away
     return out
@@ -90,6 +104,7 @@ def create(body: WorkspaceIn, request: Request) -> dict:
 def update(key: str, body: WorkspacePatch, request: Request) -> dict:
     user = require_role(request, "admin_actions")
     data = body.model_dump()
+    _require({k: v for k, v in data.items() if v is not None})          # they can be changed, not removed
     out = _wrap(service.update, key.upper(), data.pop("name"), data, user)
     sync.start(out["key"], "manual", user, full=True)
     return out

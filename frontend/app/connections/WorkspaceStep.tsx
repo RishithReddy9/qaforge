@@ -13,7 +13,7 @@ import { get, send } from "../lib/api";
 import { useToast } from "../lib/toast";
 
 type Opt = { key: string; name: string };
-const BLANK = { jira_project: "", name: "", confluence_space: "", github_repo: "", github_workflow: "", github_branch: "", source_path: "" };
+const BLANK = { jira_project: "", name: "", confluence_space: "", github_repo: "", github_workflow: "", github_branch: "", source_path: "", app_url: "", critical_modules: "" };
 
 export function WorkspaceStep({ workspaces, onSaved }: { workspaces: Opt[]; onSaved: (key: string) => void }) {
   const { toast } = useToast();
@@ -53,14 +53,15 @@ export function WorkspaceStep({ workspaces, onSaved }: { workspaces: Opt[]; onSa
     try {
       const w = await get(`/api/workspaces/${key}`);
       setEditing(key); setSuggested([]);
-      setForm(Object.fromEntries(Object.keys(BLANK).map((k) => [k, w[k] || ""])) as typeof BLANK);
+      setForm(Object.fromEntries(Object.keys(BLANK).map((k) => [k, Array.isArray(w[k]) ? w[k].join(", ") : w[k] || ""])) as typeof BLANK);
     } catch (e: any) { toast(e.message, "error"); }
   };
 
   const save = async () => {
     setBusy(true);
     try {
-      const { jira_project, ...rest } = form;
+      const { jira_project, critical_modules, ...fields } = form;
+      const rest = { ...fields, critical_modules: critical_modules.split(",").map((m) => m.trim()).filter(Boolean) };
       const w = editing ? await send(`/api/workspaces/${editing}`, rest, "PATCH") : await send("/api/workspaces", { jira_project, ...rest });
       toast(`Workspace ${w.key} saved. Its data is being fetched now.`, "success");
       setForm(BLANK); setEditing(""); setSuggested([]);
@@ -116,9 +117,11 @@ export function WorkspaceStep({ workspaces, onSaved }: { workspaces: Opt[]; onSa
             <div className="grid gap-3 md:grid-cols-2">
               <div className="space-y-1.5"><Label htmlFor="name">Workspace name</Label><Input id="name" maxLength={200} value={form.name} onChange={(e) => set("name", e.target.value)} /></div>
               {field("confluence_space", "Confluence space", choices?.confluence_spaces || [])}
-              {field("github_repo", "GitHub repository", choices?.github_repos || [], "owner/name")}
+              {field("github_repo", "GitHub repository (required)", choices?.github_repos || [], "owner/name")}
               {field("github_workflow", "Workflow file", workflows, "ui-tests.yml")}
               {field("github_branch", "Branch", branches, "main")}
+              <div className="space-y-1.5"><Label htmlFor="app_url">Application URL (required)</Label><Input id="app_url" type="url" maxLength={500} placeholder="https://your-app.example.com" value={form.app_url} onChange={(e) => set("app_url", e.target.value)} /></div>
+              <div className="space-y-1.5"><Label htmlFor="critical_modules">Critical modules (optional, comma separated)</Label><Input id="critical_modules" placeholder="billing, accounts.*" value={form.critical_modules} onChange={(e) => set("critical_modules", e.target.value)} /></div>
               <div className="space-y-1.5 md:col-span-2">
                 <p className="text-xs text-muted-foreground">QAForge downloads the repository itself and updates it on every sync. You do not need to clone anything.</p>
                 {ownFolder || form.source_path ? (
@@ -130,7 +133,7 @@ export function WorkspaceStep({ workspaces, onSaved }: { workspaces: Opt[]; onSa
               </div>
             </div>
             <div className="mt-4 flex gap-2">
-              <Button disabled={busy} onClick={save}>{busy ? "Checking and saving…" : editing ? "Save all" : "Create workspace"}</Button>
+              <Button disabled={busy || !form.github_repo.trim() || !form.app_url.trim()} onClick={save}>{busy ? "Checking and saving…" : editing ? "Save all" : "Create workspace"}</Button>
               {editing && <Button variant="outline" onClick={() => { setEditing(""); setForm(BLANK); }}>Cancel</Button>}
             </div>
           </>

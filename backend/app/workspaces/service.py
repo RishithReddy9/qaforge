@@ -6,18 +6,21 @@ import re
 from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Optional
+from urllib.parse import urlsplit
 
 from sqlalchemy import delete, select
+from sqlalchemy.orm import object_session
 
 from app.core.config import ROOT_DIR, settings
 from app.core.observability import audit
-from app.db.models import AppProfile, AuditEvent, SyncRun, User, Workspace, WorkspaceMember
+from app.db.models import AppProfile, AuditEvent, SyncRun, User, Workspace, WorkspaceMember, WorkspaceSettings
 from app.db.session import session_scope
 from app.workspaces.context import MAPPING_FIELDS, mapping
 
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,19}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$")
 REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$")
+MODULE_RE = re.compile(r"^[A-Za-z0-9_.*-]{1,120}$")
 WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]{1,115}\.ya?ml$|^[A-Za-z0-9._/-]{1,120}$")
 
 
@@ -28,8 +31,11 @@ class WorkspaceError(Exception):
 
 
 def to_dict(w: Workspace, members: Optional[list[str]] = None) -> dict:
+    extra = object_session(w).get(WorkspaceSettings, w.key)
     d = {"key": w.key, "name": w.name, "jira_project": w.key,
-         **{f: getattr(w, f) or "" for f in MAPPING_FIELDS}, "created_by": w.created_by, "created_at": w.created_at.isoformat() + "Z"}
+         **{f: getattr(w, f) or "" for f in MAPPING_FIELDS},
+         "app_url": (extra.app_url if extra else "") or "", "critical_modules": list((extra.critical_modules if extra else None) or []),
+         "created_by": w.created_by, "created_at": w.created_at.isoformat() + "Z"}
     if members is not None:
         d["members"] = members
     return d
@@ -102,35 +108,76 @@ def _check_exists(key: str, fields: dict) -> None:
         raise WorkspaceError(f"Could not check the selection against the connected system: {e}", 502)
 
 
+def _is_web_address(url: str) -> bool:
+    """http(s) with a host, and no user name or password in it (they would end up in logs and prompts)."""
+    try:
+        parts = urlsplit(url)
+        return (parts.scheme in ("http", "https") and bool(parts.hostname) and parts.username is None
+                and parts.password is None and not any(c.isspace() for c in url))
+    except ValueError:
+        return False
+
+
+def _validate_settings(data: dict) -> dict:
+    """The settings kept beside the mapping. Only the ones that were sent are returned."""
+    out: dict = {}
+    if data.get("app_url") is not None:
+        url = str(data["app_url"]).strip()
+        if url and (len(url) > 500 or not _is_web_address(url)):
+            raise WorkspaceError("Application URL must start with http:// or https:// and contain no password")
+        out["app_url"] = url
+    if data.get("critical_modules") is not None:
+        modules = [str(m).strip() for m in data["critical_modules"] if str(m).strip()]
+        if len(modules) > 50 or not all(MODULE_RE.match(m) for m in modules):
+            raise WorkspaceError("Critical modules are module names such as billing or billing.*")
+        out["critical_modules"] = modules
+    return out
+
+
+def _save_settings(s, key: str, values: dict) -> None:
+    row = s.get(WorkspaceSettings, key)
+    if row is None:
+        row = WorkspaceSettings(workspace_key=key)
+        s.add(row)
+    for name, value in values.items():
+        setattr(row, name, value)
+
+
 def create(jira_project: str, name: str, data: dict, user: str) -> dict:
     key = (jira_project or "").strip().upper()
     if not KEY_RE.match(key):
         raise WorkspaceError("Pick a Jira project: its key is 2-20 capital letters, digits or underscores")
     fields = _validate(key, data)
+    extra = _validate_settings(data)
     _check_exists(key, fields)
     with session_scope() as s:
         if s.get(Workspace, key):
             raise WorkspaceError(f"A workspace for Jira project {key} already exists", 409)
         w = Workspace(key=key, name=(name or key).strip()[:200], created_by=user, **fields)
         s.add(w)
+        _save_settings(s, key, extra)
         s.flush()
         out = to_dict(w, [])
-    audit(user, "workspace_created", key, fields)
+    audit(user, "workspace_created", key, {**fields, **extra})
     return out
 
 
 def update(key: str, name: Optional[str], data: dict, user: str) -> dict:
     """All mapping fields are saved together; a field that is not sent keeps its value."""
     current = get(key)
-    fields = _validate(key, {**{f: current[f] for f in MAPPING_FIELDS}, **{k: v for k, v in data.items() if v is not None}})
+    fields = _validate(key, {**{f: current[f] for f in MAPPING_FIELDS},
+                             **{k: v for k, v in data.items() if v is not None and k in MAPPING_FIELDS}})
+    extra = _validate_settings(data)
     _check_exists(key, fields)
     changed = {f: fields[f] for f in MAPPING_FIELDS if fields[f] != current[f]}
+    changed.update({k: v for k, v in extra.items() if v != current[k]})
     with session_scope() as s:
         w = s.get(Workspace, key)
         if name:
             w.name = name.strip()[:200]
         for f, v in fields.items():
             setattr(w, f, v)
+        _save_settings(s, key, extra)
     audit(user, "workspace_updated", key, changed)
     return get(key)
 
@@ -258,11 +305,9 @@ def health() -> dict:
     with session_scope() as s:
         for w in spaces:
             k = w["key"]
-            wanted = [("confluence_space", "Confluence space", store.jira_connected()),
-                      ("github_repo", "repository", store.github_connected())]
+            wanted = [("confluence_space", "Confluence space", store.jira_connected()), ("github_repo", "repository", True),
+                      ("app_url", "application URL", True)]
             gaps = [label for f, label, needed in wanted if needed and not w[f]]
-            if not w["github_repo"] and not w["source_path"]:
-                gaps.append("repository (or source folder)")
             add(f"mapping:{k}", f"{k}: mapping is complete", not gaps, "complete" if not gaps else f"not set: {', '.join(gaps)}", 2)
             m = mapping(k)
             if m["managed_source"]:

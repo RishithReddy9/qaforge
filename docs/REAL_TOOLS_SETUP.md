@@ -33,7 +33,9 @@ Sign in as an admin and open **Setup**.
 1. **Connect:** paste the Atlassian site URL, email and API token, and the GitHub token. Test each connection.
    (You can put the same values in `.env` instead: `ATLASSIAN_SITE_URL`, `ATLASSIAN_EMAIL`, `ATLASSIAN_API_TOKEN`,
    `GITHUB_ACTIONS_TOKEN`.)
-2. **Workspace:** choose the Jira project, then its Confluence space, repository, workflow and branch.
+2. **Workspace:** choose the Jira project, then its Confluence space, repository, workflow and branch. The repository
+   and the **application URL** (where the app under test runs) are required. List any **critical modules**: the release
+   check weighs changes to them more heavily.
 3. **Members:** add the testers and leads. Code approvals need a lead or admin who did not start the run.
 4. **Describe the app:** optional, but the AI writes better tests with it.
 
@@ -45,9 +47,8 @@ automatically.
 
 ```ini
 PLAYWRIGHT_MCP_ENABLED=true
-APP_UNDER_TEST_URL=https://your-app.example.com/
 ```
-It uses your installed Google Chrome. For Edge:
+It opens the workspace's application URL with your installed Google Chrome. For Edge:
 `PLAYWRIGHT_MCP_ARGS=-y @playwright/mcp@latest --headless --isolated --browser msedge`.
 
 ## 5. Check the connections

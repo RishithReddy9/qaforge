@@ -10,8 +10,8 @@ from app.agents import clarification
 from app.agents.base import BaseAgent, dumps
 from app.agents.schemas import (BugReport, HealProposal, ImpactResult, InsightsReport, QAAnswer, ScriptBundle,
                                 TriageResult)
-from app.core.config import settings
 from app.core.observability import guardrail_event, span
+from app.workspaces import context as wsx
 from app.guardrails.input_guards import in_scope, scan_injection, wrap_untrusted
 from app.guardrails.output_guards import check_generated_python
 from app.rag.retriever import format_context
@@ -28,9 +28,10 @@ class AutomationEngineer(BaseAgent):
             support = [f for f in files if f.startswith("tests/pages/") or f.endswith("conftest.py")]
             support_code = {f: self.tool("code.read_file", {"path": f}).get("content", "") for f in support[:6]}
             live = ""
-            if self.browser_available():
+            app_url = wsx.mapping()["app_url"]
+            if self.browser_available() and app_url:
                 try:  # ground locators in the real page (Microsoft Playwright MCP)
-                    live = self.browser_open(settings.app_under_test_url)[:6000]
+                    live = self.browser_open(app_url)[:6000]
                 except Exception as e:  # noqa: BLE001
                     live = f"(live page unavailable: {e})"
             user = (f"APPROVED TEST CASES:\n{dumps(cases, 10000)}\n\n"
@@ -104,9 +105,11 @@ class SelfHealing(BaseAgent):
             code = self.tool("code.read_file", {"path": file}).get("content", "")
             dom_after = evidence.get("dom_after") or ""
             live_note = ""
-            if self.browser_available():
+            app_url = wsx.mapping()["app_url"]
+            browser = self.browser_available() and bool(app_url)           # no application URL: nothing to open
+            if browser:
                 try:  # real browser: read the live DOM if CI didn't archive one
-                    self.browser_open(settings.app_under_test_url)
+                    self.browser_open(app_url)
                     if not dom_after:
                         dom_after = self.browser_eval("() => document.body.outerHTML")[:20000]
                         live_note = "current DOM captured from the live app with Playwright MCP"
@@ -114,7 +117,7 @@ class SelfHealing(BaseAgent):
                     live_note = f"live browser unavailable: {e}"
             evidence = {**evidence, "dom_after": dom_after}
             cands = self.candidates(evidence.get("dom_before") or "", dom_after, old)
-            if self.browser_available() and cands:
+            if browser and cands:
                 for c in cands:  # verify each candidate matches exactly one element on the live page
                     if c["strategy"] in ("test_id", "css"):
                         sel = c["locator"].replace('"', '\\"')
@@ -128,7 +131,7 @@ class SelfHealing(BaseAgent):
                     f"LAST PASSING DOM:\n{wrap_untrusted(evidence.get('dom_before') or '', 'dom_before')}\n\n"
                     f"CURRENT DOM:\n{wrap_untrusted(evidence.get('dom_after') or '', 'dom_after')}\n\n"
                     f"PAGE OBJECT {file}:\n{wrap_untrusted(code, 'repository')}\n\nCANDIDATES (heuristic"
-                    f"{', live_matches = elements matched on the real page' if self.browser_available() else ''}): {dumps(cands)}"
+                    f"{', live_matches = elements matched on the real page' if browser else ''}): {dumps(cands)}"
                     + (f"\nNOTE: {live_note}" if live_note else ""))
             prop = self.ask(HealProposal, user, hint={"file": file, "old_locator": old,
                                                       "candidate": cands[0] if cands else None})

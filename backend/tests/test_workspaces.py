@@ -140,13 +140,41 @@ def test_evidence_pack_needs_access_to_every_workspace(people):
 @pytest.mark.parametrize("field,value", [("github_repo", "not-a-repo"), ("github_branch", "../x"), ("github_workflow", "../../x.yml"),
                                          ("source_path", "/definitely/not/allowed"), ("confluence_space", "a b")])
 def test_a_workspace_with_a_bad_mapping_is_refused(people, field, value):
-    r = post(people.admin, "/api/workspaces", jira_project="NEWW", **{field: value})
+    body = {"github_repo": "acme/new", "app_url": "https://new.example.test", field: value}
+    r = post(people.admin, "/api/workspaces", jira_project="NEWW", **body)
     assert r.status_code == 422, r.text
     assert "NEWW" not in workspaces.all_keys()          # nothing half-saved
 
 
+def test_a_workspace_needs_a_repository_and_an_application_url(people, monkeypatch):
+    monkeypatch.setattr(sync, "start", lambda *a, **k: True)
+    r = post(people.admin, "/api/workspaces", jira_project="NEWW")
+    assert r.status_code == 422 and "repository" in r.json()["detail"] and "application URL" in r.json()["detail"]
+    for bad in ("localhost:8100", "javascript:alert(1)", "https://user:secret@host/"):
+        assert post(people.admin, "/api/workspaces", jira_project="NEWW", github_repo="acme/new", app_url=bad).status_code == 422, bad
+    assert "NEWW" not in workspaces.all_keys()
+    r = post(people.admin, "/api/workspaces", jira_project="NEWW", github_repo="acme/new", app_url="https://new.example.test",
+             critical_modules=["billing.*"])
+    assert r.status_code == 200, r.text
+    assert (r.json()["app_url"], r.json()["critical_modules"]) == ("https://new.example.test", ["billing.*"])
+    assert wsx.mapping("NEWW")["app_url"] == "https://new.example.test"
+    assert people.admin.patch("/api/workspaces/NEWW", json={"app_url": ""}, headers=H).status_code == 422       # not removable
+    assert people.admin.patch("/api/workspaces/NEWW", json={"name": "Renamed"}, headers=H).status_code == 200
+    assert workspaces.get("NEWW")["app_url"] == "https://new.example.test"
+
+
+def test_critical_modules_belong_to_the_workspace(people):
+    from app.gate import service as gate
+    workspaces.create(OTHER + "2", "Shop C", {"critical_modules": ["loans"]}, "ada")
+    assert gate.gate_policy(OTHER + "2")["critical_modules"] == ["loans"]
+    assert gate.gate_policy("PAY")["critical_modules"] == ["payments.refunds"]
+    assert gate.gate_policy(OTHER)["critical_modules"] == []
+    assert people.tester.get("/api/gate/policy", headers=in_ws("PAY")).json()["critical_modules"] == ["payments.refunds"]
+
+
 def test_one_workspace_per_jira_project(people):
-    assert post(people.admin, "/api/workspaces", jira_project=OTHER).status_code == 409
+    r = post(people.admin, "/api/workspaces", jira_project=OTHER, github_repo="acme/b", app_url="https://b.example.test")
+    assert r.status_code == 409
 
 
 def test_suggestions_match_by_key_or_name():
@@ -221,7 +249,8 @@ def test_an_approval_from_one_workspace_authorises_nothing_in_another(people):
 def test_setup_health_says_what_is_missing(people):
     h = people.admin.get("/api/setup/health").json()
     items = {i["id"]: i for i in h["items"]}
-    assert not items[f"mapping:{OTHER}"]["ok"] and "source folder" in items[f"mapping:{OTHER}"]["detail"]
+    detail = items[f"mapping:{OTHER}"]["detail"]
+    assert not items[f"mapping:{OTHER}"]["ok"] and "repository" in detail and "application URL" in detail
     assert not items[f"members:{OTHER}"]["ok"] and items["members:PAY"]["ok"]
     assert h["ready"] is False and h["missing"] >= 2
 

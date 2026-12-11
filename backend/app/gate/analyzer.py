@@ -11,8 +11,8 @@ DEFAULTS: dict[str, Any] = {
     "max_impact_penalty": 12,            # impact (size + blast radius + critical + risky + coupling + hotspots) must stay under this
     "require_ci_evidence": True,         # a finished CI run for this exact commit is mandatory
     "max_open_p1": 0,
-    "critical_modules": [],              # module names or globs, for example "payments.*"
-    "critical_paths": [],                # file globs, for example "app/refunds.py"
+    "critical_modules": [],              # set per workspace: module names or globs, for example "billing.*"
+    "critical_paths": [],                # file globs, for example "app/billing/*"
     "min_source_lines_for_tests": 30,    # a source change this big must come with a test change
     "min_changed_coverage": 80,          # target line coverage (%) of changed files, when CI measured it
     "require_p1_tests_passed": True,     # every P1 test case in the library must have a recent pass (manual or CI)

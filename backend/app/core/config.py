@@ -114,7 +114,6 @@ class Settings:
     playwright_mcp_enabled: bool = field(default_factory=lambda: _bool("PLAYWRIGHT_MCP_ENABLED", False))
     project_context_file: str = field(default_factory=lambda: os.getenv("PROJECT_CONTEXT_FILE", ""))
     max_blocking_questions: int = field(default_factory=lambda: int(os.getenv("MAX_BLOCKING_QUESTIONS", "3")))
-    app_under_test_url: str = field(default_factory=lambda: os.getenv("APP_UNDER_TEST_URL", "http://localhost:8100/"))
 
     # --- governance ----------------------------------------------------------------------
     gov_environment: str = field(default_factory=lambda: os.getenv("GOV_ENVIRONMENT", "demo").lower())   # demo | production

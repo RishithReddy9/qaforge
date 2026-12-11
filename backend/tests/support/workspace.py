@@ -17,9 +17,17 @@ def ensure(key: str = "PAY", **fields: str) -> None:
             setattr(w, name, value)
 
 
+def settings(key: str, app_url: str = "", critical_modules: tuple = ()) -> None:
+    from app.db.models import WorkspaceSettings
+    from app.db.session import session_scope
+    with session_scope() as s:
+        s.merge(WorkspaceSettings(workspace_key=key, app_url=app_url, critical_modules=list(critical_modules)))
+
+
 def standard() -> None:
-    """PAY as it should be at the start of a test: the sample repository and the sample Confluence space."""
+    """PAY as it should be at the start of a test: the sample repository, Confluence space and settings."""
     ensure("PAY", source_path=os.environ["CODE_REPO_PATH"], confluence_space="QA", github_repo="", github_workflow="", github_branch="")
+    settings("PAY", app_url="https://pay.example.test", critical_modules=("payments.refunds",))
 
 
 def remove(key: str) -> None:

@@ -31,7 +31,7 @@ def _wrap(fn, *a, **k):
 
 @router.get("/policy")
 def policy() -> dict:
-    return service.gate_policy()
+    return service.gate_policy(wsx.current())
 
 
 @router.post("/evaluate-local")

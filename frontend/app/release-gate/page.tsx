@@ -48,6 +48,7 @@ export default function ReleaseGate() {
             <Stat label="Max impact points" value={pol.max_impact_penalty} />
             <Stat label="CI evidence required" value={pol.require_ci_evidence ? "yes" : "no"} />
             <Stat label="Open P1 allowed" value={pol.max_open_p1} />
+            <Stat label="Critical modules" value={pol.critical_modules?.length || "none"} hint={pol.critical_modules?.join(", ") || "set on the Setup page"} />
             <Stat label="Override" value={pol.allow_override ? "lead/admin + reason" : "off"} />
           </div>
         </CardContent></Card>
