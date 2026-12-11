@@ -27,4 +27,3 @@ def test_the_cost_report_does_not_claim_records_are_deleted_by_themselves(monkey
 def test_agent_descriptions_do_not_claim_what_does_not_happen():
     does = {a["agent"]: a["does"] for a in reports.system_card_data()["agents"]}
     assert "sandbox" not in does["automation_engineer"] and "without running it" in does["automation_engineer"]
-    assert "test cases" not in does["test_data"]               # it is not given any yet

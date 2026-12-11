@@ -88,6 +88,36 @@ def similarity(a: str, b: str) -> float:
     return len(ta & tb) / (len(ta | tb) or 1)
 
 
+_FILLER = {"that", "this", "with", "from", "when", "then", "than", "have", "has", "will", "shall", "should", "must", "their",
+           "they", "them", "into", "only", "also", "each", "does", "user", "system", "shown", "show"}
+
+
+def _stems(text: str) -> set[str]:
+    """The words that carry meaning, cut to five letters so "rejected" matches "rejects"."""
+    return {t[:5] for t in re.findall(r"[a-z]{4,}", text.lower()) if t not in _FILLER}
+
+
+def case_text(c: dict) -> str:
+    return " ".join([c.get("title", ""), *(c.get("preconditions") or []), *(c.get("steps") or []), c.get("expected", "")])
+
+
+def checks_criterion(criterion: str, case: dict) -> bool:
+    """Whether the case talks about what the acceptance criterion requires, whatever its tags say."""
+    wanted = _stems(criterion)
+    shared = wanted & _stems(case_text(case))
+    return not wanted or len(shared) >= 2 or len(shared) / len(wanted) >= 0.25
+
+
+def same_test(a: dict, b: dict) -> bool:
+    """The same steps and expected result with the same values, whatever the titles say. Different numbers are a
+    different test (a boundary case differs from its neighbour only by the number)."""
+    ta, tb = (" ".join([*(c.get("steps") or []), c.get("expected", "")]) for c in (a, b))
+    if not (a.get("steps") and b.get("steps")):
+        return False
+    numbers = [set(re.findall(r"\d+(?:\.\d+)?", t)) for t in (ta, tb)]
+    return numbers[0] == numbers[1] and similarity(ta, tb) >= 0.75 and similarity(case_text(a), case_text(b)) >= 0.7
+
+
 class RequirementsAnalyst(BaseAgent):
     name = "requirements_analyst"
 
@@ -278,8 +308,11 @@ class Critic(BaseAgent):
         covered = {c2 for c in cases for c2 in c.get("covers", [])}
         gaps, by_existing = [], []
         for ac in story.get("acceptance_criteria", []):
+            tagged = [c for c in cases if ac["id"] in c.get("covers", [])]
             if ac["id"] not in covered:
                 gaps.append(ac["id"])
+            elif tagged and not any(checks_criterion(ac.get("text", ""), c) for c in tagged):
+                gaps.append(f"{ac['id']} (the cases tagged with it do not check what it says)")
         for cond in conditions:
             mine = [c for c in cases if cond["id"] in c.get("covers", [])]
             if not mine:
@@ -293,12 +326,12 @@ class Critic(BaseAgent):
         dups = []
         for c in cases:
             for e in existing:
-                if similarity(c["title"], e["title"]) >= 0.5:
+                if similarity(c["title"], e["title"]) >= 0.5 or same_test(c, e):
                     dups.append(f"{c['id']} duplicates {e.get('id') or e.get('case_key')} ('{e['title']}')")
                     break
         for i, a in enumerate(cases):
             for b in cases[i + 1:]:
-                if similarity(a["title"], b["title"]) >= 0.8:
+                if similarity(a["title"], b["title"]) >= 0.8 or same_test(a, b):
                     dups.append(f"{b['id']} duplicates {a['id']}")
         ungrounded = check_grounding(cases, known_sources)
         azure_bad = azure_guardrails.ungrounded_cases(cases, dumps({"story": story, "conditions": conditions}, 40000))

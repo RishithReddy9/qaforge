@@ -22,7 +22,7 @@ from app.safety.output_policy import check_text, sanitize_model
 class AutomationEngineer(BaseAgent):
     name = "automation_engineer"
 
-    def generate(self, story_key: str, cases: list[dict]) -> tuple[ScriptBundle, list[dict]]:
+    def generate(self, story_key: str, cases: list[dict], datasets: Optional[list[dict]] = None) -> tuple[ScriptBundle, list[dict]]:
         with self.agent_run() as acc:
             files = self.tool("code.list_files", {}).get("files", [])
             support = [f for f in files if f.startswith("tests/pages/") or f.endswith("conftest.py")]
@@ -35,6 +35,7 @@ class AutomationEngineer(BaseAgent):
                 except Exception as e:  # noqa: BLE001
                     live = f"(live page unavailable: {e})"
             user = (f"APPROVED TEST CASES:\n{dumps(cases, 10000)}\n\n"
+                    f"TEST DATA (a case's data_ref names the set it uses; use these values):\n{dumps(datasets or [], 6000)}\n\n"
                     f"EXISTING PAGE OBJECTS AND FIXTURES:\n{wrap_untrusted(dumps(support_code, 8000), 'repository')}"
                     + (f"\n\nLIVE ACCESSIBILITY SNAPSHOT OF THE APP (real browser):\n{wrap_untrusted(live, 'browser')}" if live else ""))
             bundle = self.ask(ScriptBundle, user, hint={"story": {"key": story_key}, "cases": cases})

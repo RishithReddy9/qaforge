@@ -4,14 +4,14 @@ have been reviewed and published: write scripts → review them (second person) 
 Once the scripts are approved, their cases show as automated in the library, and CI results fill in by themselves."""
 from __future__ import annotations
 
-from typing import Any, TypedDict
+from typing import Any, Optional, TypedDict
 
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import select
 
 from app.agents.ops_agents import AutomationEngineer
 from app.core.observability import audit
-from app.db.models import Script, WorkflowRun
+from app.db.models import Script, TestCase, TestDataSet, WorkflowRun
 from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
 from app.testing import library
@@ -47,16 +47,39 @@ def active_run(project: str, story_key: str) -> str:
                                                      WorkflowRun.status.in_(["running", "waiting_approval"])).limit(1)) or ""
 
 
-def begin(project: str, story_key: str, user: str, wait: bool = False) -> tuple[str, int]:
-    """Start automating the next batch. Raises LibraryError when there is nothing to do or a run is already open."""
+def begin(project: str, story_key: str, user: str, wait: bool = False, case_ids: Optional[list[str]] = None) -> tuple[str, int]:
+    """Start automating the chosen cases (or the next batch). Raises LibraryError when there is nothing to do or a run is
+    already open."""
     running = active_run(project, story_key)
     if running:
         raise library.LibraryError(f"automation for {story_key} is already in progress (run {running})", 409)
     todo = candidates(project, story_key)
     if not todo:
         raise library.LibraryError("there is no manual test case to automate: publish test cases for this story first", 409)
-    ids = [c["id"] for c in todo[:BATCH]]
+    if case_ids is None:
+        ids = [c["id"] for c in todo[:BATCH]]
+    else:
+        ids = list(dict.fromkeys(case_ids))
+        if not ids or len(ids) > BATCH:
+            raise library.LibraryError(f"choose between 1 and {BATCH} test cases")
+        if unknown := set(ids) - {c["id"] for c in todo}:
+            raise library.LibraryError(f"not a manual case of {story_key}: {', '.join(sorted(unknown))}", 404)
     return start(WORKFLOW, project, story_key, {"story_key": story_key, "case_ids": ids}, user=user, wait=wait), len(ids)
+
+
+def _data_for(project: str, cases: list[dict]) -> list[dict]:
+    """The data sets designed with these cases; each case gets the ref it uses."""
+    found: dict[tuple[str, str], dict] = {}
+    with session_scope() as s:
+        for c in cases:
+            row = s.scalar(select(TestCase).where(TestCase.project == project, TestCase.external_id == c["id"]))
+            c["data_ref"] = (row.data_ref or "") if row else ""
+            if not c["data_ref"]:
+                continue
+            d = s.scalar(select(TestDataSet).where(TestDataSet.run_id == row.run_id, TestDataSet.ref == row.data_ref))
+            if d:
+                found[(row.run_id, d.ref)] = {"ref": d.ref, "description": d.description, "records": d.records}
+    return list(found.values())
 
 
 # --------------------------------------------------------------------------------- nodes
@@ -65,7 +88,8 @@ def write_scripts(state: AutomationState) -> dict:
     wanted = set(state["case_ids"])
     cases = [{k: c[k] for k in ("id", "title", "preconditions", "steps", "expected", "priority", "module", "technique")}
              for c in library.cases(state["project"]) if c["id"] in wanted]
-    bundle, validations = AutomationEngineer(state["project"]).generate(state["story_key"], cases)
+    datasets = _data_for(state["project"], cases)               # adds each case's data_ref
+    bundle, validations = AutomationEngineer(state["project"]).generate(state["story_key"], cases, datasets)
     files = [f.model_dump() for f in bundle.files]
     covers = [x for x in bundle.covers_cases if x in wanted]          # an id the model made up covers nothing
     with session_scope() as s:

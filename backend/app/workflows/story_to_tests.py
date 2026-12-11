@@ -200,8 +200,15 @@ def design_cases(state: StoryState) -> dict:
 
 def make_data(state: StoryState) -> dict:
     set_step(state["run_id"], "test_data")
-    res = TestDataAgent(state["project"]).build(state["ctx"], [])
-    return {"datasets": [d.model_dump() for d in res.datasets]}
+    cases = [dict(c) for c in state["cases"]]
+    res = TestDataAgent(state["project"]).build(state["ctx"], cases)
+    datasets = [d.model_dump() for d in res.datasets]
+    refs = {d["ref"] for d in datasets}
+    for d in datasets:                     # link both ways: a case names its data, and the data names its cases
+        for c in cases:
+            if c["id"] in d["for_cases"] and c.get("data_ref") not in refs:
+                c["data_ref"] = d["ref"]
+    return {"datasets": datasets, "cases": cases}
 
 
 def critic(state: StoryState) -> dict:
@@ -220,7 +227,7 @@ def critic(state: StoryState) -> dict:
 
 
 def after_critic(state: StoryState) -> str:
-    return "design_cases" if state["critique"]["verdict"] == "revise" else "save_drafts"
+    return "design_cases" if state["critique"]["verdict"] == "revise" else "make_data"
 
 
 def save_drafts(state: StoryState) -> dict:
@@ -256,9 +263,9 @@ def save_drafts(state: StoryState) -> dict:
                 start, _, end = span_.partition("-")
                 s.add(CaseCodeRef(workspace_key=state["project"], run_id=state["run_id"], case_key=c["id"], path=path,
                                   start_line=int(start), end_line=int(end or start), symbol=symbols.get(f"{path}:{start}", "")))
-        for d in state.get("datasets") or []:
-            if not s.scalar(select(TestDataSet.id).where(TestDataSet.run_id == state["run_id"], TestDataSet.ref == d["ref"])):
-                s.add(TestDataSet(run_id=state["run_id"], ref=d["ref"], description=d["description"], records=d["records"]))
+        s.execute(delete(TestDataSet).where(TestDataSet.run_id == state["run_id"]))       # "more cases" designs it again
+        for d in ds_by_ref.values():
+            s.add(TestDataSet(run_id=state["run_id"], ref=d["ref"], description=d["description"], records=d["records"]))
     return {"datasets": list(ds_by_ref.values())}
 
 
@@ -383,11 +390,10 @@ def build() -> StateGraph:
     g.add_edge("gather", "analyse")
     g.add_edge("analyse", "clarify_gate")
     g.add_edge("clarify_gate", "conditions")
-    g.add_edge("conditions", "design_cases")     # parallel fan-out:
-    g.add_edge("conditions", "make_data")        #   cases and data run in the same step
+    g.add_edge("conditions", "design_cases")
     g.add_edge("design_cases", "critic")
-    g.add_edge("make_data", "critic")            # join
-    g.add_conditional_edges("critic", after_critic, {"design_cases": "design_cases", "save_drafts": "save_drafts"})
+    g.add_conditional_edges("critic", after_critic, {"design_cases": "design_cases", "make_data": "make_data"})
+    g.add_edge("make_data", "save_drafts")       # test data is designed once the cases are settled
     g.add_edge("save_drafts", "review_gate")
     g.add_conditional_edges("review_gate", after_review, {"design_cases": "design_cases", "apply_review": "apply_review"})
     g.add_edge("apply_review", "publish")
