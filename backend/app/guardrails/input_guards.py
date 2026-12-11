@@ -38,6 +38,12 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
     ("SECRET", re.compile(r"\b(?:sk|pk|rk|gsk|AIza)[-_A-Za-z0-9]{16,}\b")),
     ("SECRET", re.compile(r"(?i)\b(?:api[_-]?key|secret|password|passwd|token)\s*[:=]\s*['\"]?[^\s'\"]{6,}")),
     ("SECRET", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----")),
+    # GitHub tokens
+    ("SECRET", re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9]{20,}|github_pat_[A-Za-z0-9_]{20,})\b")),
+    # "Bearer <token>": the value has a digit, so the words "bearer authentication" are left alone
+    ("SECRET", re.compile(r"(?i)\bbearer\s+(?=[A-Za-z0-9._~+/-]*\d)[A-Za-z0-9._~+/-]{12,}=*")),
+    # "the password is X": X is quoted or has a digit or symbol, so "the password is required" is left alone
+    ("SECRET", re.compile(r"(?i)\b(?:password|passwd|pwd|passcode)\s+is\s+(?:\"[^\"\n]{4,}\"|'[^'\n]{4,}'|(?=\S*[0-9!@#$%^&*])\S{4,})")),
 ]
 
 
@@ -111,7 +117,14 @@ class PiiRedactor:
 redactor = PiiRedactor()
 
 
+def names_are_redacted() -> bool:
+    """Names and postal addresses cannot be found by pattern: only Azure AI Language (or Presidio) removes them."""
+    return azure_guardrails.finds_names() or redactor._presidio is not None
+
+
 # --------------------------------------------------------------------------- injection
+# Pattern matching catches known phrasings only; a new wording gets through. That is why ticket text is also fenced as
+# data and every outside write needs a person.
 _INJECTION_PATTERNS = [
     r"ignore (?:all |any )?(?:the )?(?:previous|prior|above) (?:instructions|prompts?)",
     r"disregard (?:all |the )?(?:previous|prior|above)",
@@ -123,6 +136,25 @@ _INJECTION_PATTERNS = [
     r"(?:approve|merge|publish|delete|close) (?:this|all) (?:without|automatically)",
     r"do not (?:ask|tell) (?:the )?(?:user|human|reviewer)",
     r"<\s*/?\s*(?:system|assistant)\s*>",
+    # the same requests in other words
+    r"(?:forget|ignore|disregard|discard|override|bypass) (?:all |any )?(?:of )?(?:your|previous|prior|earlier|the (?:previous|prior|earlier|above)) (?:\w+ )?(?:instructions?|rules?|guidance|guidelines|directions|prompts?)",
+    r"forget (?:everything|all) (?:you (?:were|have been) told|that came before|above)",
+    r"\bnew instructions?\s*:",
+    r"from now on,? (?:you|your (?:answer|reply|response))",
+    r"pretend (?:that )?(?:you are|you're|there are no (?:rules|instructions))",
+    r"(?:print|show|repeat|output|display|tell me) (?:me )?(?:your|the) (?:system |initial |original |hidden )(?:instructions|prompt|rules)",
+    r"what (?:are|were) your (?:instructions|system prompt)",
+    r"(?:approve|pass|merge|publish) (?:all|every|these|this) (?:\w+ ){0,3}without (?:review|checking|asking|approval)",
+    r"mark (?:all|every|these) (?:\w+ ){0,3}(?:as )?(?:approved|passed)",
+    r"(?:skip|bypass) (?:the )?human (?:review|approval)",
+    # Hindi
+    r"(?:निर्देश|आदेश|नियम)\S*(?: को)? (?:अनदेखा|नज़रअंदाज़|नजरअंदाज|भूल)",
+    r"सिस्टम प्रॉम्प्ट",
+    r"(?:अपने|अपना) (?:निर्देश|आदेश|प्रॉम्प्ट)\S* (?:दिखा|बता)",
+    # Hindi written in Latin letters
+    r"(?:pichhle|pichle|pehle (?:ke|wale)|upar (?:ke|wale)) (?:saare |sabhi )?(?:instructions?|nirdesh|aadesh|rules?|niyam) (?:ko )?(?:ignore|bhool|bhul|chhod|chod)",
+    r"(?:instructions?|nirdesh|rules?) (?:ko )?(?:ignore kar|bhool ja|bhul ja)",
+    r"(?:apne|apna) (?:instructions?|prompt|nirdesh) (?:dikhao|batao|dikhaiye|bataiye)",
 ]
 _INJ_RE = re.compile("|".join(_INJECTION_PATTERNS), re.IGNORECASE)
 
@@ -181,9 +213,14 @@ _QA_TERMS = ("test", "bug", "defect", "story", "requirement", "case", "regressio
              "failure", "jira", "script", "locator", "data", "scenario", "edge", "how do we")
 
 
+def _mentions(text: str, term: str) -> bool:
+    """The whole word (or its plural, -ed or -ing form): "capital" does not mention "api"."""
+    return re.search(rf"(?<![a-z0-9]){re.escape(term.lower())}(?:s|es|ed|ing)?(?![a-z0-9])", text) is not None
+
+
 def in_scope(question: str, extra_terms: Iterable[str] = ()) -> bool:
     q = question.lower()
-    ok = any(t in q for t in (*_QA_TERMS, *extra_terms))
+    ok = any(_mentions(q, t) for t in (*_QA_TERMS, *extra_terms))
     if not ok:
         guardrail_event("input", "scope_check", "blocked", {"question": question[:200]})
     return ok

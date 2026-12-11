@@ -65,10 +65,11 @@ def _row(o: Any, exclude: tuple = ()) -> dict:
 @router.get("/config")
 def config() -> dict:
     from app.connections import store as connections
+    from app.guardrails.input_guards import names_are_redacted
     cfg = load_config()
     acc = wsx.access()
     return {"project": (acc.active if acc else "") or "",
-            "allow_external_fallback": settings.allow_external_fallback,
+            "allow_external_fallback": settings.allow_external_fallback, "names_redacted": names_are_redacted(),
             "jira_connected": connections.jira_connected(), "github_connected": connections.github_connected(),
             "providers": {p: get_provider(p).configured for p in ("genailab", "azure", "groq", "gemini")},
             "tiers": cfg["tiers"], "embeddings": cfg["embeddings"]}

@@ -328,6 +328,11 @@ def protected_material(code: str, filename: str) -> Optional[ProtectedResult]:
 
 
 # ----------------------------------------------------------------------------------------- PII
+def finds_names() -> bool:
+    """Whether Azure AI Language is in use, which is what removes names and addresses."""
+    return _enabled("language")
+
+
 def pii_redact(text: str, source: str = "") -> Optional[tuple[str, dict[str, int]]]:
     """Call AFTER the local regex pass. Returns (text, counts) or None when Azure is not used / unreachable."""
     if not (text or "").strip() or not _enabled("language"):
