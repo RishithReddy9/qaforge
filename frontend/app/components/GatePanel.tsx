@@ -34,7 +34,7 @@ export default function GatePanel({ approvalId, onDone }: Props) {
   };
 
   const readOnly = a.can_decide === false && a.status === "pending";
-  const title = <span className="flex items-center gap-2"><Badge variant="amber">Human gate · {a.gate}</Badge>{a.title}</span>;
+  const title = <span className="flex flex-wrap items-center gap-2"><Badge variant="amber">Human gate · {a.gate}</Badge><span className="min-w-0 wrap-anywhere">{a.title}</span></span>;
   return (
     <Card className="border-amber/50 ring-2 ring-amber/20 mb-5"><CardHeader><CardTitle>{title}</CardTitle></CardHeader><CardContent>
       {a.request && !readOnly && (
@@ -177,7 +177,7 @@ function Review({ a, busy, decide }: GP) {
           const d = dec[c.case_key]?.decision || "";
           return (
             <div key={c.case_key} className={`px-3 py-2.5 ${d === "reject" ? "bg-rose-soft/40" : d === "edit" ? "bg-primary-soft/40" : ""}`}>
-              <div className="flex items-start gap-3">
+              <div className="flex flex-col gap-3 sm:flex-row sm:items-start">
                 <div className="flex-1 min-w-0">
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-mono text-[11px] text-muted-foreground">{c.case_key}</span>

@@ -138,7 +138,7 @@ export function PageHeader({ title, kicker, eyebrow, children, tour }: { title: 
     <div data-tour={tour} className="mb-6 flex flex-wrap items-end justify-between gap-x-6 gap-y-4 sm:mb-8">
       <div className="min-w-0 max-w-3xl">
         {label && <div className="font-mono text-[11px] font-medium uppercase tracking-[0.2em] text-ember-ink">{label}</div>}
-        <h1 className="mt-1 font-display text-4xl font-extralight leading-[1.02] tracking-tight sm:text-6xl">{title}</h1>
+        <h1 className="mt-1 wrap-anywhere font-display text-4xl font-extralight leading-[1.02] tracking-tight sm:text-6xl">{title}</h1>
         {lede && <p className="mt-3 max-w-2xl text-sm text-muted-foreground sm:text-[15px]">{lede}</p>}
       </div>
       {children && <div className="flex flex-wrap gap-2">{children}</div>}
