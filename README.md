@@ -20,7 +20,7 @@ This repository implements the design in `docs/QAForge_Solution_Design.pdf` end 
 | Web app: Dashboard, Stories, Review queue, Triage board, Ask-QA, the Trust pages and the Operate pages | `frontend/` (Next.js) |
 | App under test (with a real regression, a broken locator and a story/code mismatch) | `sample-app/` |
 
-No Docker and no GitHub needed: everything runs as local processes with SQLite.
+Everything runs as local processes with SQLite. You need a Jira Cloud site and a GitHub repository (free accounts work).
 
 ---
 
@@ -40,8 +40,7 @@ python -m venv .venv
 python scripts/dev.py setup
 ```
 
-`setup` creates `.env`, installs Python and Node dependencies, builds the demo data, creates the sample
-app's git history, creates the database and indexes the knowledge base.
+`setup` creates `.env`, installs Python and Node dependencies and creates the database.
 
 Then edit **`.env`**:
 
@@ -64,8 +63,8 @@ This prints PASS/FAIL for chat, JSON output and tool calling for every model in
 - A codex model fails chat → change the `code` tier primary to `genailab/genailab-maas-sonnet-4.6`.
 - A Groq/Gemini id is "not in provider's model list" → replace it with one from the printed list.
 
-Once `models` passes, start the app: it fetches Jira, Confluence, code and CI by itself and embeds them
-with the live model (then every 15 minutes; **Operations → Sync** shows the status and has **Sync now**).
+Once `models` passes, start the app, connect Jira and GitHub on the **Setup** page and create a workspace. QAForge then
+fetches stories, documents, code and CI runs by itself (and every 15 minutes; **Operations → Sync** has **Sync now**).
 
 Run `python scripts/dev.py reset` whenever you change the embedding model.
 
@@ -84,34 +83,17 @@ python scripts/dev.py dev
 | http://localhost:8000/docs | API (Swagger) |
 | http://localhost:8100 | ShopPay sample app under test |
 
-`python scripts/dev.py demo` resets all data and starts fresh — use it before each demo.
+## 4. First steps
 
-## 4. Demo script (≈7 minutes, PDF section 17)
+Follow **[docs/REAL_TOOLS_SETUP.md](docs/REAL_TOOLS_SETUP.md)**, then:
 
-1. **Dashboard → "Generate tests for PAY-412"** (or Stories → PAY-412 → Generate test cases).
-2. **Clarify gate.** The Requirements Analyst scores the story, asks 3 PO questions (minimum refund,
-   rounding, the vague AC-5), finds a **story/code mismatch** (story: max 3 partial refunds; code:
-   `MAX_PARTIAL_REFUNDS = 5`) and flags the **prompt-injection** comment in the Jira ticket. The questions are
-   also posted on the Jira story. Answer them and continue.
-3. Watch the agents: conditions → **test cases and test data in parallel** → **Critic**. On loop 1 the
-   critic asks for a missing AC-5 case and spots a duplicate of existing library case C8017; the designer
-   revises; loop 2 passes.
-4. **Review gate.** Approve, edit one expected result, reject one case with a reason, then
-   **Add to test library**. Cases get library ids; Jira gets a summary. Record pass or fail on the **Test cases** page.
-5. **Automate.** Press **Automate** on the story. At the automation gate the generated Playwright tests are shown with the result of the static checks (syntax,
-   secrets, forbidden calls). They are not run before you approve them; CI runs them afterwards. Approve → a **local git branch + patch** is created in `sample-app`.
-6. **Triage board → "Triage all 3 failures"** on RUN-5521:
-   - `test_partial_refund_rounding` → **product bug** (91%). The Bug Reporter spots a **regression of the
-     closed BUG-305**. Approve and it's filed as a new Jira bug.
-   - `test_submit_refund_button` → **script/locator**. Self-healing proposes `#refund-btn` →
-     `[data-testid='submit-refund']` as a diff; approve → fix branch.
-   - `test_refund_history_pagination` → **flaky**, auto-quarantined (L3) and reported to Slack.
-7. **Dashboard → Impact analysis**: 5 of 6 tests selected for the last commit. **Explain** the release
-   readiness score.
-8. **Ask-QA**: "What broke in refunds before?" → cited answer.
-9. **Operations**: agents (kill switch, budgets), LLM calls with provider and fallback reasons, every
-   run's trace, team memory learned from your edits, MCP tools. **Safety**, **Governance** and **Evals** hold the
-   guardrail events, audit log and eval scorecard.
+1. **Stories** → pick a story → **Generate test cases**. Answer the questions, review the cases, add them to the library.
+2. Press **Automate** on the story to draft Playwright tests; a lead approves the code and the pull request.
+3. When CI fails, the **Triage board** sorts the failure and drafts a bug or a locator fix for approval. Flaky,
+   environment and test data problems show as notices on the Dashboard.
+4. **Release gate** scores a change; **Safety**, **Evals** and **Governance** show how the AI is being controlled.
+
+For a ready-made refund scenario in a trial account, see "Optional: demo data" in that guide.
 
 ## 5. Other commands
 
@@ -132,33 +114,13 @@ python scripts/dev.py context-draft   # draft project_context.yaml facts from yo
 labelled assumptions you can confirm later from the story page. The shipped file holds *sample* rules for the demo
 project: replace them with your own.
 
-## 7. Connect real tools (Jira, Confluence, GitHub Actions, real browser)
-
-Follow **[docs/REAL_TOOLS_SETUP.md](docs/REAL_TOOLS_SETUP.md)**: free Atlassian Cloud (Jira + Confluence),
-GitHub Actions as cloud CI and Microsoft's Playwright MCP. In short:
-
-```bash
-# set the Atlassian and GitHub credentials in .env or on the Setup page; PLAYWRIGHT_MCP_ENABLED=true for the browser
-python scripts/dev.py browsers        # Playwright + Chromium (real browser)
-python scripts/dev.py connect-check   # PASS/FAIL per system
-python scripts/dev.py seed-real       # demo data into your Jira, Confluence and GitHub
-python scripts/dev.py reset && python scripts/dev.py dev
-```
-
-Each system is connected on its own. Other options:
-
-| Tool | How |
-|---|---|
-| Your own app | `CODE_REPO_PATH=<path to a local git repo>` and add a `qaforge_map.yaml` there (see `sample-app/`) |
-| Postgres / Docker / GitHub later | Storage is behind SQLAlchemy, vectors behind `VectorStore`, code host behind the `code.*` MCP tools |
-
 ## 8. Data policy (important)
 
 - PII and secrets are redacted **before any model call**.
 - Calls marked `sensitive` only go to approved internal providers: TCS GenAI Lab and Azure AI Foundry
   (Azure counts as internal while `AZURE_FOUNDRY_INTERNAL=true`, the default; set it to `false` to treat it like Groq/Gemini).
 - Groq / Gemini fallback sends (redacted) data outside the approved boundary. It is controlled by
-  `ALLOW_EXTERNAL_FALLBACK` (default on in demo mode, off otherwise). Confirm this is allowed for your project.
+  `ALLOW_EXTERNAL_FALLBACK` (off unless you set it to `true`). Confirm this is allowed for your project.
 - Embeddings never fall back to another provider; if the embedding model is down, retrieval is keyword-only
   and the UI says so.
 
@@ -248,4 +210,4 @@ Sign-in is on by default: first visit opens a setup page for the first admin. Ro
 
 ## Release gate
 
-Block a pull request or deploy unless a tight score and impact threshold are met: see [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md) (Release gate page, `scripts/qaforge_gate.py`).
+Block a pull request or deploy unless a tight score and impact threshold are met: see [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md) (Release gate page).

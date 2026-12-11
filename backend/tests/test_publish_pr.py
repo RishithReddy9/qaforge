@@ -133,7 +133,7 @@ def test_wrong_remote_and_missing_config_are_refused(env, monkeypatch):
     b = branch(env)
     monkeypatch.setenv("GITHUB_REPO", "someone/else")
     r = code_local.code_publish_branch_pr(b, "t", "", "main")
-    assert not r["ok"] and "not GITHUB_REPO" in r["error"] and b not in remote_branches(env)
+    assert not r["ok"] and "not the workspace's repository" in r["error"] and b not in remote_branches(env)
     monkeypatch.setenv("GITHUB_REPO", SLUG)
     monkeypatch.delenv("GITHUB_ACTIONS_TOKEN")
     assert "GITHUB_ACTIONS_TOKEN" in code_local.code_publish_branch_pr(b, "t", "", "main")["error"]

@@ -42,7 +42,7 @@ def repo_slug() -> str:
         raise ApiError("GitHub is not connected: an admin adds a token in Setup")
     repo = ws_value("github_repo", "GITHUB_REPO")
     if not repo or "/" not in repo:
-        raise ApiError("GITHUB_REPO must look like owner/name (set the repository on the workspace)")
+        raise ApiError("this workspace has no GitHub repository: set it on the Setup page")
     return repo
 
 

@@ -7,7 +7,7 @@ Work in this order. Each item is a separate commit/PR. Keep human approvals on, 
 - Backend tests: pass (offline, test-only fake model). Frontend: builds; pages render (Dashboard, Security, Safety, Evals, Governance, Reports, Operations).
 - **Not verified:** anything against real models, real Jira/GitHub, the Azure VM deployment after these changes, dark mode on the new pages, mobile layout of the new pages.
 - Removed: mock LLM mode, Test drive, AI app testing (page, API, tables' models, demo ShopBot, runner), Notifications tab.
-- Kept on purpose: built-in Jira/CI simulators (demo data), onboarding, AI-feature standard checks in the Test Designer.
+- Kept on purpose: onboarding, AI-feature standard checks in the Test Designer.
 
 ## 1. UI redesign (see "Frontend aesthetics" in CLAUDE.md)
 1. `cd frontend && npx shadcn@latest init` (Tailwind 4, Next 16), then add Button, Card, Dialog, Form, Tabs, Table, Badge, Tooltip, Sheet, Command, Sonner as needed.
@@ -24,7 +24,6 @@ deploy to staging → smoke test → manual approval (GitHub Environment) → pr
 - Eval gate: `python evals/run_evals.py` needs real model keys; run it on PRs that touch `backend/app/agents/**`, `backend/app/llm/**`,
   `evals/**`, prompts or `policy.yaml`, plus nightly. Fail the build below `evals/thresholds.yaml`. Post the scorecard as a PR comment; compare with the main-branch baseline.
 - Deterministic checks (guardrails, red-team *guard* layer, schema, governance readiness) run on every PR without model keys.
-- The release gate (`scripts/qaforge_gate.py`) is QAForge's own CI step for application repos; use it on this repo too.
 - Current deployment: one VM + Docker Compose (Caddy, api, web, SQLite volume). Keep it; change how updates arrive (pipeline pulls images).
 
 ## 3. Azure guardrails (second layer behind the existing regex guards)

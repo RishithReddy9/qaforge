@@ -39,11 +39,6 @@ Server-side sessions in an httpOnly cookie, rotated after MFA; CSRF header on ev
 ## Locked out?
 `cd backend && python -m app.auth.cli list` / `reset-password USER` / `reset-mfa USER` / `unlock USER` (run on the server).
 
-## Machine callers
-`QAFORGE_GATE_TOKEN` (release gate in CI), `QAFORGE_API_TOKEN` (services, IDE plugin as Bearer token), `QAFORGE_WEBHOOK_TOKEN` (webhooks; without a token set, only loopback is allowed).
-
-A token never acts as a person: the `X-QAForge-User` name is recorded as `service:<name>` or `ci:<name>`, gets the default role, and still counts as that person for four-eyes. The service token cannot decide approvals.
-
 ## Same-site note
 The browser and API must share a site: use `localhost` for both, not `localhost` and `127.0.0.1`. Behind HTTPS set `QAFORGE_COOKIE_SECURE=true`.
 

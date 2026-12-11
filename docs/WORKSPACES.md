@@ -25,11 +25,9 @@ answers 403 otherwise. Reading or changing any object by id (story, run, approva
 answers 404. Every MCP tool call carries the active workspace's mapping, set by the gateway, never by the caller. An
 approval given in one workspace authorises nothing in another.
 
-**The default workspace** (`QAFORGE_DEFAULT_PROJECT`) is created on first start, and everyone who already had an account is
-added to it. Its blank fields fall back to `.env`; other workspaces never fall back.
-
-**Machine callers.** The release-gate token and CI webhooks may name any workspace. The service (IDE) token sees only the
-default workspace.
+**There is no default workspace.** A new installation has none until an admin creates one, and every workspace holds
+its own settings: nothing is borrowed from `.env`. (Upgrading an older installation copies the old default
+workspace's settings from `.env` onto it once.)
 
 **Shared by all workspaces:** `project_context.yaml`, the governance policy, agent settings, quarantined test names, and the
 evidence pack and release sign-off (those need access to every workspace).
@@ -68,7 +66,7 @@ code the designer was not shown is dropped.
 
 ## Code coverage
 QAForge reads coverage from CI; it does not compute it. Publish `coverage.xml` (Cobertura) or `lcov.info` in the `reports` (or
-`coverage`) artifact on GitHub Actions, or archive `reports/coverage.xml` / `reports/lcov.info` on Jenkins. The sample
+`coverage`) artifact on GitHub Actions. The sample
 workflow (`sample-app/.github/workflows/ui-tests.yml`) shows how.
 
 The Dashboard shows overall and per-module coverage and the changed files that are not fully covered. The release gate uses

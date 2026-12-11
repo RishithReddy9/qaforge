@@ -23,7 +23,6 @@ Policy lives in `backend/app/governance/policy.yaml` (policy-as-code).
 * **Registry and change control**: prompts, agent specs, model config, tool registry, policy, eval gate and golden sets are hashed. Any edit becomes a pending change with a diff (Governance page). In production a change can only be approved after a passing eval run.
 * **Roles**: tester, lead, admin. Heal, automation and publish_pr gates need lead or admin, and the person who started the run cannot approve them (four eyes). Admin actions need admin. Enforced whenever sign-in is on (the default). With `QAFORGE_AUTH=off`, set `GOV_ENFORCE_ROLES=true`; until then violations are only logged as `authorization_would_deny`.
 * **Identity**: built-in sign-in with MFA ([AUTH_AND_ROLES.md](AUTH_AND_ROLES.md)). For company SSO, put an identity-aware proxy in front and set `GOV_TRUST_PROXY_USER=true`; the proxy must be the only way to reach the API and must overwrite any identity header the browser sends.
-* **Autonomy cap**: policy sets the maximum level per agent; the admin API refuses higher.
 * **Audit hash chain**: audit events are chained and sealed hourly (or on demand). Edited or deleted history is detected (Governance page, audit log integrity).
 * **Retention**: `retention_days` in policy; dry run first. The audit log is kept by default.
 * **Release readiness**: one verdict from all checks. With `GOV_ENVIRONMENT=production`, live models, enforced roles, no external providers, content safety and fresh live evals become blockers.
@@ -31,7 +30,7 @@ Policy lives in `backend/app/governance/policy.yaml` (policy-as-code).
 ## 4. Reporting
 Reports page, or directly:
 * `/api/reports/readiness.html` (and `/readiness` JSON): release readiness plus scorecard
-* `/api/reports/system-card.html`: AI system card (agents, autonomy, oversight, data handling, limitations)
+* `/api/reports/system-card.html`: AI system card (agents, oversight, data handling, limitations)
 * `/api/reports/run/<run_id>.html`: per-run decisions, audit trail and model calls
 * `/api/reports/audit.csv`: audit export
 

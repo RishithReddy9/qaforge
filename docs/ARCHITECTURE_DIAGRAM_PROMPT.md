@@ -1,3 +1,6 @@
+> **Out of date:** this prompt still describes features that have since been removed (Jenkins, Slack, the IDE server,
+> webhooks, demo mode and more). Check it against `ARCHITECTURE.md` before using it.
+
 # Prompt: generate the QAForge architecture diagram
 
 Copy everything below the line into your diagram tool (Claude, ChatGPT, Eraser.io, Napkin, Lucid AI, draw.io AI,

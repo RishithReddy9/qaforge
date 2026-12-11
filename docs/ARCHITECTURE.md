@@ -5,7 +5,7 @@
 ```mermaid
 flowchart TB
   subgraph L1[1 Experience]
-    WEB[Next.js web app] --- IDE[IDE assistants via QAForge MCP server] --- CI[CI / Jira webhooks]
+    WEB[Next.js web app]
   end
   subgraph L2[2 API]
     API[FastAPI /api/*]
@@ -24,12 +24,12 @@ flowchart TB
     EV[Evals]
   end
   subgraph L5[5 MCP tool layer - MCP gateway: allowlist, approvals, audit]
-    JIRA[Jira+Confluence: mock or Atlassian Cloud] & CIM[CI: mock or Jenkins] & DB[Test DB] & CODE[Local git code host] & DES[Figma+OpenAPI] & SL[Slack mock] & PW[Playwright MCP]
+    JIRA[Jira + Confluence Cloud] & CIM[GitHub Actions] & CODE[Local git code host] & PW[Playwright MCP]
   end
   subgraph L6[6 Data]
-    SQL[(SQLite: domain, runs, spans, audit)] & VEC[(Vectors in SQLite + FTS5)] & CK[(LangGraph checkpoints)] & FS[(mock_state, patches, evidence)]
+    SQL[(SQLite: domain, runs, spans, audit)] & VEC[(Vectors in SQLite + FTS5)] & CK[(LangGraph checkpoints)] & FS[(repository clones, patches, evidence)]
   end
-  OBS[[Observability & audit: spans, LLM calls, guardrail events, cost, OTLP export]]
+  OBS[[Observability & audit: spans, LLM calls, guardrail events, cost, Application Insights export]]
   L1 --> L2 --> L3 --> L4 --> L5 --> L6
   L3 -.-> OBS
 ```
@@ -64,8 +64,8 @@ flowchart LR
   C --> Q{{low-confidence gate if < 0.7}}
   Q -->|product_bug| B[bug draft + duplicate/regression check] --> BG{{bug gate}} --> J[Jira issue]
   Q -->|script_locator| H[self-heal proposal + diff] --> HG{{heal gate}} --> FB[fix branch]
-  Q -->|flaky| QU[quarantine L3 + Slack]
-  Q -->|environment / data| N[notify DevOps + rerun L3]
+  Q -->|flaky| QU[quarantine + notice]
+  Q -->|environment / data| N[notice + rerun]
 ```
 
 ## Key design decisions
@@ -76,7 +76,7 @@ flowchart LR
 
 - **Agents request tiers, not models.** Models live only in `backend/app/llm/models.yaml`.
 - **Writes are approval-gated in the MCP gateway**, not in agent code: an agent can't write without an
-  `Approval` that names the tool. L3 tools (comments, quarantine, rerun, Slack) are allowed but audited.
+  `Approval` that names the tool. Comments, quarantine and rerun are allowed without one, and audited.
 - **Gates are idempotent**: approval ids derive from the node's input state, so LangGraph re-execution on
   resume never creates duplicates.
 - **Critic = deterministic checks + LLM review.** Coverage gaps, duplicates against the existing suite and

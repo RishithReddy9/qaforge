@@ -107,7 +107,7 @@ You should see: an `azure-cli` version line.
 Staging is a second, smaller copy, so a bad release is caught before production. Repeat sections 2 to 6 of [AZURE_DEPLOYMENT.md](AZURE_DEPLOYMENT.md) with these changes:
 - VM name `vm-qaforge-staging`, size `Standard_B2s`, DNS name `qaforge-yourname-staging`.
 - In its `.env`, a **different** `DOMAIN`, and its own new `QAFORGE_SECRET_KEY`, tokens and bootstrap token (never reuse production secrets).
-- Use demo mode for Jira/GitHub on staging. Staging should not write to real systems.
+- Connect staging to a trial Jira site and a test repository, or leave it unconnected. It should never write to your real ones.
 - You do not need to copy the zip or run `docker compose up --build`: the pipeline delivers the files and the images. Just make sure the folder `~/qaforge/deploy` exists with your `.env` in it (`mkdir -p ~/qaforge/deploy`, then create `.env`, mode 600).
 
 Then repeat step 4 for it:
@@ -215,8 +215,6 @@ This is the approval step: the pipeline stops before production until a reviewer
 
 If your VM's compose folder is not `/home/azureuser/qaforge/deploy`, also add a repository variable `VM_DEPLOY_DIR` with the real path (the last folder must be named `deploy`, so Docker keeps using the same data volume).
 
-### Step 11. (Optional) Run QAForge's own release gate on this repository
-Add repository variable `QAFORGE_URL` (your production URL) and a repository **secret** `QAFORGE_GATE_TOKEN` (the same value as in the server's `.env`). Pull requests then also get the QAForge release-gate verdict. Without `QAFORGE_URL` that job is skipped.
 
 ---
 

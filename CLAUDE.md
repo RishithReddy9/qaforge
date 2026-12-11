@@ -28,8 +28,11 @@ numpy + FTS5 for RAG / Next.js 16 + React 19 + Tailwind 4 frontend. Deployed on 
 The application always calls real models. The old `QAFORGE_LLM_MODE`, `llm/mock.py` and `settings.is_mock_llm` are gone.
 Tests install a fake provider from `backend/tests/support/fake_llm.py` (`fake_llm.install()` in `conftest.py`); it lives
 in `tests/` only. Agents pass the structured data behind a prompt as `inputs=` to `gateway.complete()`; real providers ignore it,
-the fake uses it. Never add a code path in `app/` that returns canned model output. The built-in Jira/CI
-*simulators* (`mcp-servers/*_mock.py`, `ATLASSIAN_MODE=mock` etc.) are demo data for tools, not a model mode; keep them.
+the fake uses it. Never add a code path in `app/` that returns canned model output.
+
+There is no demo mode for tools either: the product talks only to real Jira/Confluence Cloud and GitHub, and says "not
+connected" when it cannot. The Jira and CI stand-ins live in `backend/tests/doubles/` and are for tests and evals only.
+`sample-app/` and `scripts/seed_real.py` are optional demo material that the product never reads by default.
 
 ## Rules
 1. Agents ask for a **tier**; models only in `backend/app/llm/models.yaml`.
@@ -53,7 +56,8 @@ the fake uses it. Never add a code path in `app/` that returns canned model outp
     in a request use `workspaces.context.current()`, and call `context.check(obj.project)` before returning or changing any
     object found by id. New endpoints that touch project data need a membership test in `tests/test_workspaces.py`.
 15. MCP servers must not read project/repo settings from env at import. Use `ws_value()` in `mcp-servers/_common.py`; the
-    gateway sends the mapping with every call. Only the default workspace may fall back to `.env`.
+    gateway sends the mapping with every call. There is no default workspace and nothing falls back to `.env`: a new
+    installation has no workspace until an admin creates one.
 16. Background work for a workspace runs inside `context.use(key)` or a `RunContext(project=key)`.
 18. Coverage is measured by CI, never computed here. Label anything estimated.
 20. QAForge is the system of record for test cases and results (`app/testing/library.py`). TestRail was removed on purpose:
@@ -65,8 +69,13 @@ the fake uses it. Never add a code path in `app/` that returns canned model outp
 Work: Dashboard, Stories, Test cases (grouped by story), Review queue, Triage board, Ask-QA · Trust: Release gate, Metrics, Safety, Evals,
 Governance & security, Reports · Operate: Setup (connect, workspace, members, describe the app), Operations (incl. Observability, Sync),
 Developer tools (download every report), Users. Header: workspace switcher.
-Removed on purpose: Test drive, AI app testing, Notifications, mock mode, manual re-ingest, code scanning / security findings / AI code
-review, a separate Security page, Langfuse and generic OTLP export (traces go to Azure Application Insights only).
+Removed on purpose: Test drive, AI app testing, mock mode, manual re-ingest, code scanning / security findings / AI code
+review, a separate Security page, Langfuse and generic OTLP export (traces go to Azure Application Insights only), Jenkins,
+Slack, QAForge's own MCP server for IDEs, access tokens, inbound webhooks, the CI release-gate client, agent autonomy
+levels (the approval lists are the control), demo mode, the test database and Figma/API-spec tools, the default workspace.
+In-app notices are wanted (`app/services/notices.py`; no email or chat). They show on the Dashboard until "My work" exists.
+Planned sidebar (not built yet): testers get My work, Stories, Test cases, Failures, Test evidence, Ask, Reports; Safety,
+Evals, Governance, Metrics and Operations move to one admin area, "AI oversight"; Setup and Users are admin pages.
 Automation is never part of test generation: a person starts it for a story after its cases are published (`workflows/automation.py`).
 AI-specific checks run automatically for stories about AI features (`agents/ai_checks.py`).
 Metrics page = `app/reporting/metrics.py` (one shape per area, one view). Cost = token counts × list prices in `models.yaml`

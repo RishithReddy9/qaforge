@@ -197,7 +197,7 @@ def code_publish_branch_pr(branch: str, title: str, body: str = "", base: str = 
     try:
         repo_slug = ws_value("github_repo", "GITHUB_REPO")
         if "/" not in repo_slug:
-            return _fail("GITHUB_REPO must look like owner/name (check .env)")
+            return _fail("this workspace has no GitHub repository: set it on the Setup page")
         if not os.getenv("GITHUB_ACTIONS_TOKEN"):
             return _fail("GITHUB_ACTIONS_TOKEN is not set (fine-grained token: Contents and Pull requests read+write)")
         if not BRANCH_OK.match(branch or "") or ".." in branch or branch.endswith(("/", ".lock")):
@@ -219,11 +219,11 @@ def code_publish_branch_pr(branch: str, title: str, body: str = "", base: str = 
         try:
             remote = _git("remote", "get-url", "origin").strip()
         except RuntimeError:
-            return _fail("the repository has no 'origin' remote. Clone it from GitHub (CODE_REPO_PATH) or add the remote.")
+            return _fail("the source folder has no 'origin' remote. Use a clone of the repository, or leave the folder empty on the workspace.")
         # the whole owner/name must match (not a substring such as owner/name-copy); local Windows remotes use backslashes
         where = remote.replace("\\", "/").rstrip("/").lower().removesuffix(".git")
         if not where.endswith((f"/{repo_slug.lower()}", f":{repo_slug.lower()}")):
-            return _fail(f"refused: origin ({_scrub(remote)}) is not GITHUB_REPO ({repo_slug}). Nothing was pushed.")
+            return _fail(f"refused: origin ({_scrub(remote)}) is not the workspace's repository ({repo_slug}). Nothing was pushed.")
         base_ref = next((r for r in (f"origin/{base}", base)
                          if subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{r}^{{commit}}"], cwd=repo_dir(),
                                            capture_output=True).returncode == 0), "")
