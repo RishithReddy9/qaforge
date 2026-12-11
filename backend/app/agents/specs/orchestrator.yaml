@@ -13,10 +13,6 @@ mcp_tools:
 - ci.quarantine_test
 - jira.create_issue
 - code.create_branch_with_patch
-limits:
-  max_steps: 60
-  max_tokens: 400000
-  timeout_s: 900
 guardrails:
 - budget
 - approval_for_writes

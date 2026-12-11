@@ -3,6 +3,7 @@
 import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -25,6 +26,7 @@ export function WorkspaceStep({ workspaces, onSaved }: { workspaces: Opt[]; onSa
   const [branches, setBranches] = useState<Opt[]>([]);
   const [busy, setBusy] = useState(false);
   const [ownFolder, setOwnFolder] = useState(false);
+  const [internal, setInternal] = useState(false);
   const [check, setCheck] = useState<{ key: string; items: { title: string; ok: boolean; detail: string }[] | null } | null>(null);
 
   const checkGitHub = async (key: string) => {
@@ -47,6 +49,7 @@ export function WorkspaceStep({ workspaces, onSaved }: { workspaces: Opt[]; onSa
   const pickProject = async (key: string) => {
     setForm({ ...BLANK, jira_project: key });
     setSuggested([]);
+    setInternal(false);
     if (!key) return;
     try {
       const r = await get(`/api/workspaces/suggest?jira_project=${encodeURIComponent(key)}`);
@@ -59,7 +62,7 @@ export function WorkspaceStep({ workspaces, onSaved }: { workspaces: Opt[]; onSa
   const edit = async (key: string) => {
     try {
       const w = await get(`/api/workspaces/${key}`);
-      setEditing(key); setSuggested([]);
+      setEditing(key); setSuggested([]); setInternal(!!w.internal_only);
       setForm(Object.fromEntries(Object.keys(BLANK).map((k) => [k, Array.isArray(w[k]) ? w[k].join(", ") : w[k] || ""])) as typeof BLANK);
     } catch (e: any) { toast(e.message, "error"); }
   };
@@ -68,7 +71,7 @@ export function WorkspaceStep({ workspaces, onSaved }: { workspaces: Opt[]; onSa
     setBusy(true);
     try {
       const { jira_project, critical_modules, ...fields } = form;
-      const rest = { ...fields, critical_modules: critical_modules.split(",").map((m) => m.trim()).filter(Boolean) };
+      const rest = { ...fields, internal_only: internal, critical_modules: critical_modules.split(",").map((m) => m.trim()).filter(Boolean) };
       const w = editing ? await send(`/api/workspaces/${editing}`, rest, "PATCH") : await send("/api/workspaces", { jira_project, ...rest });
       toast(`Workspace ${w.key} saved. Its data is being fetched now.`, "success");
       setForm(BLANK); setEditing(""); setSuggested([]);
@@ -149,6 +152,10 @@ export function WorkspaceStep({ workspaces, onSaved }: { workspaces: Opt[]; onSa
               {field("github_branch", "Branch", branches, "main")}
               <div className="space-y-1.5"><Label htmlFor="app_url">Application URL (required)</Label><Input id="app_url" type="url" maxLength={500} placeholder="https://your-app.example.com" value={form.app_url} onChange={(e) => set("app_url", e.target.value)} /></div>
               <div className="space-y-1.5"><Label htmlFor="critical_modules">Critical modules (optional, comma separated)</Label><Input id="critical_modules" placeholder="billing, accounts.*" value={form.critical_modules} onChange={(e) => set("critical_modules", e.target.value)} /></div>
+              <label className="flex items-start gap-2 text-sm md:col-span-2">
+                <Checkbox className="mt-0.5" checked={internal} onCheckedChange={(v) => setInternal(v === true)} />
+                <span>Keep this workspace&apos;s data on internal model providers<span className="block text-xs text-muted-foreground">Nothing from it is ever sent to Groq or Gemini, even when external fallback is on.</span></span>
+              </label>
               <div className="space-y-1.5 md:col-span-2">
                 <p className="text-xs text-muted-foreground">QAForge downloads the repository itself and updates it on every sync. You do not need to clone anything.</p>
                 {ownFolder || form.source_path ? (

@@ -7,10 +7,6 @@ input_schema: ScanFacts
 output_schema: AppProfileDraft
 rag_scopes: []
 mcp_tools: []
-limits:
-  max_steps: 2
-  max_tokens: 12000
-  timeout_s: 90
 guardrails:
 - pii_redact
 - schema_check

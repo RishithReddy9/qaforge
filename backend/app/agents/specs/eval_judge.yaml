@@ -1,0 +1,12 @@
+agent: eval_judge
+version: 1.0.0
+description: >-
+  Scores the other agents' output during evals.
+model_tier: judge
+input_schema: Output
+output_schema: JudgeScore
+rag_scopes: []
+mcp_tools: []
+guardrails:
+- pii_redact
+evals: []

@@ -10,7 +10,8 @@ from app.agents.nfr_checks import nfr_standard_checks
 from app.core.observability import guardrail_event
 from app.agents.schemas import (AnalysisReport, Condition, ConditionSet, CritiqueReport, ResolutionBatch, TestCaseSet,
                                 TestDataBundle)
-from app.llm.gateway import gateway
+from app.llm.gateway import AgentBudgetExceeded, gateway
+from app.safety.agent_limits import AgentDisabled
 from app.guardrails.input_guards import scan_injection, wrap_untrusted
 from app.guardrails.output_guards import check_grounding
 from app.safety import azure_guardrails
@@ -144,15 +145,18 @@ class RequirementsAnalyst(BaseAgent):
                 return [h.as_dict() for h in self.retrieve(query, scopes=["doc", "api", "story", "bug"], k=4).hits]
 
             def ask_batch(user: str, hint: dict) -> dict:
-                res = gateway.complete(
-                    tier="fast", agent="question_resolver", schema=ResolutionBatch, inputs=hint, max_tokens=4000,
-                    messages=[{"role": "system", "content":
-                               "You decide whether project evidence ALREADY answers questions about a user story. "
-                               "For each question id return answered=true only if one evidence item states the answer "
-                               "explicitly; put that item's id (the text in [brackets]) in `source` and the answer in "
-                               "`answer`, in one sentence. If the evidence is silent, vague or contradictory return "
-                               "answered=false. Never guess and never use outside knowledge."},
-                              {"role": "user", "content": wrap_untrusted(user, "knowledge_base")}])
+                try:
+                    res = gateway.complete(
+                        tier="fast", agent="question_resolver", schema=ResolutionBatch, inputs=hint, max_tokens=4000,
+                        messages=[{"role": "system", "content":
+                                   "You decide whether project evidence ALREADY answers questions about a user story. "
+                                   "For each question id return answered=true only if one evidence item states the answer "
+                                   "explicitly; put that item's id (the text in [brackets]) in `source` and the answer in "
+                                   "`answer`, in one sentence. If the evidence is silent, vague or contradictory return "
+                                   "answered=false. Never guess and never use outside knowledge."},
+                                  {"role": "user", "content": wrap_untrusted(user, "knowledge_base")}])
+                except (AgentDisabled, AgentBudgetExceeded):
+                    return {}               # switched off or out of budget: the questions go to the PO
                 return res.data.model_dump() if res.data else {}
 
             lookup = clarification.make_kb_lookup(self.project, retrieve, ask_batch)

@@ -18,10 +18,6 @@ mcp_tools:
 - confluence.get_page
 - code.search
 - code.read_file
-limits:
-  max_steps: 6
-  max_tokens: 60000
-  timeout_s: 180
 guardrails:
 - pii_redact
 - injection_wrap

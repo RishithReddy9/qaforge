@@ -681,3 +681,9 @@ class ApprovalContent(Base):
     tool: Mapped[str] = mapped_column(String(80), primary_key=True)
     content_hash: Mapped[str] = mapped_column(String(64))
     used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
+class WorkspaceDataPolicy(Base):
+    __tablename__ = "workspace_data_policy"
+    workspace_key: Mapped[str] = mapped_column(String(20), primary_key=True)
+    internal_only: Mapped[bool] = mapped_column(Boolean, default=False)     # never send this workspace's text outside

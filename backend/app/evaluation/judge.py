@@ -30,7 +30,7 @@ class QAForgeJudge(DeepEvalBaseLLM):
         return self
 
     def generate(self, prompt: Any, schema: Optional[type] = None, **kwargs: Any) -> Any:
-        res = gateway.complete(tier=self.tier, agent="deepeval_judge", schema=schema, sensitive=self.sensitive,
+        res = gateway.complete(tier=self.tier, agent="eval_judge", schema=schema, sensitive=self.sensitive,
                                temperature=0.0, max_tokens=4000,
                                messages=[{"role": "system", "content": SYSTEM},
                                          {"role": "user", "content": str(prompt)}])

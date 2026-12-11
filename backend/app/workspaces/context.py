@@ -110,6 +110,19 @@ def mapping(key: Optional[str] = None) -> dict:
     return out
 
 
+def internal_only(key: Optional[str] = None) -> bool:
+    """Whether the workspace's text must stay with the internal model providers."""
+    from app.db.models import WorkspaceDataPolicy
+    from app.db.session import session_scope
+
+    key = key or active_key()
+    if not key:
+        return False
+    with session_scope() as s:
+        row = s.get(WorkspaceDataPolicy, key)
+        return bool(row and row.internal_only)
+
+
 def source_dir(key: Optional[str] = None):
     """The folder holding the workspace's source code, or None when it has none."""
     from pathlib import Path

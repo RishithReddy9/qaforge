@@ -1,0 +1,12 @@
+agent: question_resolver
+version: 1.0.0
+description: >-
+  Checks whether the project's documents already answer a question. When it is off, the question goes to the PO.
+model_tier: fast
+input_schema: Questions
+output_schema: ResolutionBatch
+rag_scopes: []
+mcp_tools: []
+guardrails:
+- pii_redact
+evals: []

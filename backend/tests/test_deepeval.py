@@ -65,7 +65,7 @@ def test_judge_routes_through_the_gateway_with_the_judge_tier(scripted):
     j = judge_mod.QAForgeJudge()
     out = j.generate("is this fine?")
     assert out == "8" and scripted.calls[0]["tier"] == "judge" and scripted.calls[0]["temperature"] == 0.0
-    assert scripted.calls[0]["agent"] == "deepeval_judge"
+    assert scripted.calls[0]["agent"] == "eval_judge"
 
 
 def test_answer_relevancy_runs_and_scores_high_when_all_verdicts_are_yes(scripted):

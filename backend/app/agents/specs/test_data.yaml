@@ -6,10 +6,6 @@ input_schema: Cases
 output_schema: TestDataBundle
 rag_scopes: []
 mcp_tools: []
-limits:
-  max_steps: 4
-  max_tokens: 30000
-  timeout_s: 120
 guardrails:
 - pii_redact
 - schema_check

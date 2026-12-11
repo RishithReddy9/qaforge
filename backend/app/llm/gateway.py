@@ -31,6 +31,7 @@ from app.core.config import settings
 from app.core.observability import current_run, guardrail_event, span
 from app.core.redaction import clean
 from app.safety import agent_limits
+from app.workspaces.context import internal_only
 from app.guardrails.input_guards import redactor
 from app.guardrails.output_guards import SchemaError, validate_schema
 from app.llm import pricing
@@ -153,6 +154,7 @@ class LLMGateway:
         ignore it; evaluation harnesses and test doubles can use it). It is never stored or sent to a model."""
         if agent:
             agent_limits.check(agent)              # admin kill switch and per-agent daily token budget
+        sensitive = sensitive or internal_only()   # the workspace's own rule: internal providers only
         ctx = current_run.get()
         if ctx and ctx.tokens_used > ctx.token_budget:
             guardrail_event("action", "token_budget", "blocked", {"used": ctx.tokens_used, "budget": ctx.token_budget})

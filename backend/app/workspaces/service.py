@@ -13,7 +13,8 @@ from sqlalchemy.orm import object_session
 
 from app.core.config import ROOT_DIR, settings
 from app.core.observability import audit
-from app.db.models import AppProfile, AuditEvent, SyncRun, User, Workspace, WorkspaceMember, WorkspaceSettings
+from app.db.models import (AppProfile, AuditEvent, SyncRun, User, Workspace, WorkspaceDataPolicy, WorkspaceMember,
+                           WorkspaceSettings)
 from app.db.session import session_scope
 from app.workspaces.context import MAPPING_FIELDS, mapping
 
@@ -35,6 +36,7 @@ def to_dict(w: Workspace, members: Optional[list[str]] = None) -> dict:
     d = {"key": w.key, "name": w.name, "jira_project": w.key,
          **{f: getattr(w, f) or "" for f in MAPPING_FIELDS},
          "app_url": (extra.app_url if extra else "") or "", "critical_modules": list((extra.critical_modules if extra else None) or []),
+         "internal_only": bool((policy := object_session(w).get(WorkspaceDataPolicy, w.key)) and policy.internal_only),
          "created_by": w.created_by, "created_at": w.created_at.isoformat() + "Z"}
     if members is not None:
         d["members"] = members
@@ -131,10 +133,19 @@ def _validate_settings(data: dict) -> dict:
         if len(modules) > 50 or not all(MODULE_RE.match(m) for m in modules):
             raise WorkspaceError("Critical modules are module names such as billing or billing.*")
         out["critical_modules"] = modules
+    if data.get("internal_only") is not None:
+        out["internal_only"] = bool(data["internal_only"])
     return out
 
 
 def _save_settings(s, key: str, values: dict) -> None:
+    values = dict(values)
+    if "internal_only" in values:
+        policy = s.get(WorkspaceDataPolicy, key)
+        if policy is None:
+            policy = WorkspaceDataPolicy(workspace_key=key)
+            s.add(policy)
+        policy.internal_only = values.pop("internal_only")
     row = s.get(WorkspaceSettings, key)
     if row is None:
         row = WorkspaceSettings(workspace_key=key)

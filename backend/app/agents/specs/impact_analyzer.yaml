@@ -12,10 +12,6 @@ rag_scopes:
 mcp_tools:
 - code.get_diff
 - code.recent_commits
-limits:
-  max_steps: 4
-  max_tokens: 40000
-  timeout_s: 120
 guardrails:
 - schema_check
 evals:

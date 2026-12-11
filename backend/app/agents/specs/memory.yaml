@@ -1,0 +1,12 @@
+agent: memory
+version: 1.0.0
+description: >-
+  Turns a tester's edits and rejections into short writing conventions. Nothing is learned when it is off.
+model_tier: fast
+input_schema: Feedback
+output_schema: MemoryLessons
+rag_scopes: []
+mcp_tools: []
+guardrails:
+- pii_redact
+evals: []

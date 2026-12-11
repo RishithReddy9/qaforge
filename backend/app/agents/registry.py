@@ -22,7 +22,6 @@ class AgentSpec:
     output_schema: str
     rag_scopes: list[str] = field(default_factory=list)
     mcp_tools: list[str] = field(default_factory=list)
-    limits: dict = field(default_factory=dict)
     guardrails: list[str] = field(default_factory=list)
     evals: list[str] = field(default_factory=list)
 

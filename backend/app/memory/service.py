@@ -12,7 +12,8 @@ from app.agents.schemas import MemoryLessons
 from app.core.observability import audit
 from app.db.models import Episode, Feedback, TeamMemory
 from app.db.session import session_scope
-from app.llm.gateway import gateway
+from app.llm.gateway import AgentBudgetExceeded, gateway
+from app.safety.agent_limits import AgentDisabled
 
 
 def team_memory(project: str, limit: int = 25) -> list[str]:
@@ -45,12 +46,15 @@ def learn_from_feedback(project: str, run_id: str) -> list[str]:
     useful = [f for f in fbs if f["decision"] in ("edited", "rejected")]
     if not useful:
         return []
-    res = gateway.complete(tier="fast", agent="memory", schema=MemoryLessons, inputs={"feedback": useful},
-                           messages=[{"role": "system", "content":
-                                      "You turn a tester's edits and rejections of AI-written test cases into short, "
-                                      "reusable writing conventions for future test cases. Only generalisable lessons; "
-                                      "max 5; one sentence each."},
-                                     {"role": "user", "content": str(useful)[:8000]}])
+    try:
+        res = gateway.complete(tier="fast", agent="memory", schema=MemoryLessons, inputs={"feedback": useful},
+                               messages=[{"role": "system", "content":
+                                          "You turn a tester's edits and rejections of AI-written test cases into short, "
+                                          "reusable writing conventions for future test cases. Only generalisable lessons; "
+                                          "max 5; one sentence each."},
+                                         {"role": "user", "content": str(useful)[:8000]}])
+    except (AgentDisabled, AgentBudgetExceeded):
+        return []                          # switched off or out of budget: the tester's review still stands
     lessons = res.data.lessons if res.data else []  # type: ignore[union-attr]
     added = []
     with session_scope() as s:

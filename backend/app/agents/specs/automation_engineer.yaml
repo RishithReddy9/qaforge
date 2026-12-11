@@ -14,10 +14,6 @@ mcp_tools:
 - code.create_branch_with_patch
 - code.publish_branch_pr
 - browser.*
-limits:
-  max_steps: 6
-  max_tokens: 80000
-  timeout_s: 300
 guardrails:
 - schema_check
 - code_checks

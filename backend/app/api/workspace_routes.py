@@ -26,6 +26,7 @@ class WorkspaceIn(BaseModel):
     source_path: str = Field(default="", max_length=500)
     app_url: str = Field(default="", max_length=500)
     critical_modules: list[str] = []
+    internal_only: bool = False
 
 
 class WorkspacePatch(BaseModel):
@@ -37,13 +38,14 @@ class WorkspacePatch(BaseModel):
     source_path: Optional[str] = Field(default=None, max_length=500)
     app_url: Optional[str] = Field(default=None, max_length=500)
     critical_modules: Optional[list[str]] = None
+    internal_only: Optional[bool] = None
 
 
 REQUIRED = {"github_repo": "a GitHub repository", "app_url": "the application URL"}
 
 
 def _require(values: dict) -> None:
-    missing = [label for field, label in REQUIRED.items() if field in values and not (values[field] or "").strip()]
+    missing = [label for field, label in REQUIRED.items() if field in values and not str(values[field] or "").strip()]
     if missing:
         raise HTTPException(422, f"A workspace needs {' and '.join(missing)}.")
 

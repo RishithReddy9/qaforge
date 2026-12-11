@@ -16,10 +16,6 @@ mcp_tools:
 - code.recent_commits
 - ci.rerun_job
 - ci.quarantine_test
-limits:
-  max_steps: 6
-  max_tokens: 40000
-  timeout_s: 180
 guardrails:
 - pii_redact
 - injection_wrap
