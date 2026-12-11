@@ -202,6 +202,18 @@ def check_repo(repo: str, workflow: str = "", branch: str = "") -> list[dict]:
             f"There is no file {where}. Check the workflow file and branch on this workspace." if str(e).startswith("HTTP 404")
             else f"Could not read {where}: {str(e)[:160]}")
 
+    reads = "Your tests read the quarantine list"
+    try:
+        tree = get(f"/git/trees/{branch}", params={"recursive": "1"}).get("tree", [])
+        conftests = [t["path"] for t in tree if t.get("type") == "blob" and t["path"].split("/")[-1] == "conftest.py"][:10]
+        found = next((c for c in conftests if "quarantine.json" in base64.b64decode(
+            get(f"/contents/{c}", params={"ref": branch})["content"]).decode("utf-8", "replace")), "")
+        add(reads, bool(found), f"{found} reads quarantine.json." if found else
+            "No conftest.py mentions quarantine.json, so quarantining a test would not skip it. "
+            "sample-app/tests/conftest.py shows how.")
+    except (DiscoverError, KeyError, ValueError) as e:
+        add(reads, False, f"Could not check: {str(e)[:160]}")
+
     results = "A run uploads the test results"
     try:
         runs = get(f"/actions/workflows/{workflow}/runs", params={"status": "completed", "branch": branch, "per_page": 5}).get("workflow_runs", [])

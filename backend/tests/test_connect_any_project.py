@@ -38,7 +38,8 @@ def systems():
         "LIB-1": issue("LIB-1", "Story", "Renew a loan", "A member can renew a loan once.\n\nh3. Acceptance criteria\n* AC-1: A renewed loan lasts 21 days."),
         "LIB-2": issue("LIB-2", "Bug", "Renewal ignores holds", "A held book can still be renewed.")})
     fake.C.update(spaces={"LIB": {"id": "200", "key": "LIB"}}, pages={})
-    fake.GH.update(files={".github/workflows/ui-tests.yml": base64.b64encode(WORKFLOW.encode()).decode()}, dispatched=0,
+    fake.GH.update(files={".github/workflows/ui-tests.yml": base64.b64encode(WORKFLOW.encode()).decode(),
+                          "tests/conftest.py": base64.b64encode(b"QUARANTINE = 'quarantine.json'").decode()}, dispatched=0,
                    repos=[{"full_name": "acme/library", "private": True, "default_branch": "main", "permissions": {"push": True}}])
     fake.BUILDS.clear()
     fake.BUILDS.update({1: [fake.case("test_renew_loan", "PASSED")],

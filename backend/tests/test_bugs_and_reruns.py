@@ -96,8 +96,9 @@ def workflow(github, monkeypatch):
         monkeypatch.setenv(name, value)
     monkeypatch.setattr(github_actions_ci, "_api", None)
 
-    def put(text: str) -> None:
-        fake_real_tools.GH["files"] = {".github/workflows/ui-tests.yml": base64.b64encode(text.encode()).decode()}
+    def put(text: str, conftest: str = "QUARANTINE = 'quarantine.json'") -> None:
+        fake_real_tools.GH["files"] = {path: base64.b64encode(body.encode()).decode() for path, body in
+                                       ((".github/workflows/ui-tests.yml", text), ("tests/conftest.py", conftest))}
     yield put
     fake_real_tools.GH.update(files={}, dispatched=0)
     github_actions_ci._api = None
@@ -164,3 +165,10 @@ def test_without_a_token_or_repository_it_says_so(monkeypatch):
     assert "token" in check()["GitHub is connected"]["detail"]
     monkeypatch.setenv("GITHUB_ACTIONS_TOKEN", "t")
     assert not check(repo="")["A repository is chosen"]["ok"]
+
+
+
+def test_setup_says_when_quarantine_would_do_nothing(workflow):
+    workflow(WITH_INPUT, conftest="import pytest\n")
+    reads = check()["Your tests read the quarantine list"]
+    assert not reads["ok"] and "would not skip it" in reads["detail"]

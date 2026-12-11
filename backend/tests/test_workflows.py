@@ -44,7 +44,7 @@ def test_story_to_tests_end_to_end():
 def test_triage_routes_each_failure():
     expected = {"test_partial_refund_rounding": ("product_bug", "bug"),
                 "test_submit_refund_button": ("script_locator", "heal"),
-                "test_refund_history_pagination": ("flaky", None)}
+                "test_refund_history_pagination": ("flaky", "quarantine")}
     for test, (cat, gate) in expected.items():
         rid = engine.start("failure_triage", "PAY", test, {"ci_run_id": "RUN-5521", "test": test}, wait=True)
         with session_scope() as s:

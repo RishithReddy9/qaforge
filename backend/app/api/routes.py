@@ -331,6 +331,7 @@ class Decision(BaseModel):
     proceed_with_assumptions: bool = False
     decisions: list[dict] = []          # review gate: [{case_key, decision: approve|edit|reject, edits, reason}]
     more: list[str] = []
+    post_comment: bool = False          # clarify / review gate: also post the comment shown on the Jira story
     category: Optional[str] = None      # low-confidence triage gate
     edits: dict = {}                    # bug gate edits
     title: Optional[str] = None         # publish_pr gate: the reviewer's edited pull request title and description

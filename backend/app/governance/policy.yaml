@@ -18,6 +18,8 @@ approvals:
     - jira.transition
     - code.create_branch_with_patch
     - code.publish_branch_pr
+    - jira.add_comment
+    - ci.quarantine_test
 
 roles:
   default_role: tester     # anyone not listed below. Order: tester < lead < admin
@@ -30,11 +32,12 @@ roles:
     heal: [lead, admin]
     automation: [lead, admin]
     publish_pr: [lead, admin]            # push the branch to GitHub and open the pull request
+    quarantine: [lead, admin]            # commits to the repository: skips a flaky test
   admin_actions: [admin]                 # agent kill switch, team-memory edits, retention, sealing
   governance_approvers: [lead, admin]    # approve or reject registry changes
   onboarding_approvers: [lead, admin]    # confirm an application profile (one-time onboarding)
   release_approvers: [lead, admin]       # override a blocked release gate (needs a written reason)
-  four_eyes_gates: [heal, automation, publish_pr]    # the decider must not be the person who started the run
+  four_eyes_gates: [heal, automation, publish_pr, quarantine]    # the decider must not be the person who started the run
 
 # Sign-in (app/auth, QAFORGE_AUTH=on). Roles themselves are in the roles section above.
 auth:

@@ -38,7 +38,8 @@ GUIDE: dict[str, tuple[str, str, str]] = {
 }
 GATES = {"clarify": "Answer questions about a story", "review": "Add test cases to the library", "bug": "File a bug in Jira",
          "low_confidence": "Decide an uncertain failure", "heal": "Change test code (self-healing)",
-         "automation": "Commit generated automation", "publish_pr": "Push a branch and open a pull request"}
+         "automation": "Commit generated automation", "publish_pr": "Push a branch and open a pull request",
+         "quarantine": "Quarantine a flaky test (commits to the repository)"}
 
 
 def readiness() -> dict:

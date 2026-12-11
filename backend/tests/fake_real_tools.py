@@ -192,7 +192,9 @@ def gh_repo(owner: str, repo: str):
 
 @app.get("/repos/{owner}/{repo}/git/trees/{branch}")
 def gh_tree(owner: str, repo: str, branch: str):
-    return JSONResponse({"message": "Git Repository is empty."}, 409)
+    if not GH["files"]:
+        return JSONResponse({"message": "Git Repository is empty."}, 409)
+    return {"tree": [{"path": path, "type": "blob", "sha": f"sha-{path}"} for path in GH["files"]]}
 
 
 @app.put("/repos/{owner}/{repo}/contents/{path:path}")

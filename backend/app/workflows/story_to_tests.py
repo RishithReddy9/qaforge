@@ -16,9 +16,10 @@ from app.agents.schemas import RunPlan
 from app.db.models import CaseCodeRef, Feedback, Requirement, TestCase, TestCondition, TestDataSet
 from app.db.session import session_scope
 from app.llm.gateway import gateway
-from app.mcp_client.gateway import mcp_gateway
 from app.memory.service import add_episode, learn_from_feedback
 from app.rag.graph import link
+from app.safety.output_policy import check_text
+from app.services import actions, notices
 from app.testing import library
 from app.workflows.engine import bump, gate, register, save_result, set_step
 
@@ -43,6 +44,7 @@ class StoryState(TypedDict, total=False):
     more_requests: list
     review: dict
     review_approval: str
+    comment: str
     published: list
     summary: dict
     outcome: str
@@ -100,18 +102,39 @@ def analyse(state: StoryState) -> dict:
             lines.append("Assumptions QAForge will test against unless you correct them (reply with the id):")
             lines += [f"{a['id']}. {a['statement']}" for a in open_assumptions]
         lines += [f"Mismatch: {m.description} — story: {m.story_says}; code: {m.code_says} ({m.code_ref})" for m in report.mismatches]
-        mcp_gateway.call("orchestrator", "jira.add_comment", {"key": state["story_key"], "body": "\n".join(lines)})
+        # offered to the person at the clarify gate; nothing is posted without their yes
+        analysis["jira_comment"] = check_text("\n".join(lines), "jira_comment").text
     return {"analysis": analysis}
+
+
+def _comment(story_key: str, body: str) -> tuple[str, dict]:
+    return "jira.add_comment", {"key": story_key, "body": body}
+
+
+def _post_comment(state: StoryState, body: str, approval_id: str) -> None:
+    """Post a comment a person approved. A refusal is recorded and shown; their other decisions still stand."""
+    tool, args = _comment(state["story_key"], body)
+    _, error = actions.attempt("orchestrator", tool, args, approval_id=approval_id)
+    save_result(state["run_id"], jira_comment={"status": "failed", "error": error} if error else {"status": "posted"})
+    if error:
+        notices.add(state["project"], "jira", f"The comment on {state['story_key']} was not posted", error, state["run_id"])
 
 
 def clarify_gate(state: StoryState) -> dict:
     a = state["analysis"]
     if not a.get("questions") and not a.get("mismatches"):
         return {"answers": state.get("answers") or []}
+    comment = a.get("jira_comment", "")
     decision, apr_id = gate(state, "clarify", f"Clarify {state['story_key']}: {len(a['questions'])} question(s)",
                             {"story_key": state["story_key"], "questions": a["questions"], "mismatches": a["mismatches"],
                              "assumptions": a.get("assumptions", []), "question_stats": a.get("question_stats", {}),
-                             "ambiguity_score": a["ambiguity_score"], "injection_warnings": a.get("injection_warnings", [])})
+                             "ambiguity_score": a["ambiguity_score"], "injection_warnings": a.get("injection_warnings", []),
+                             "jira_comment": comment},
+                            tools=["jira.add_comment"],
+                            writes=lambda p, d: [_comment(p["story_key"], p["jira_comment"])]
+                            if d.get("post_comment") and p.get("jira_comment") else [])
+    if comment and decision.get("post_comment") and decision.get("status") != "rejected":
+        _post_comment(state, comment, apr_id)
     given = decision.get("answers", [])
     qmap = {q["id"]: q for q in a["questions"]}
     assumptions = [dict(x) for x in a.get("assumptions", [])]
@@ -239,13 +262,27 @@ def save_drafts(state: StoryState) -> dict:
     return {"datasets": list(ds_by_ref.values())}
 
 
+def _summary(payload: dict, decision: dict) -> str:
+    """The comment offered at review: how many cases were accepted and which acceptance criteria they cover."""
+    accepted = {d.get("case_key") for d in decision.get("decisions", []) if d.get("decision") in ("approve", "edit")}
+    if decision.get("status") != "approved" or decision.get("more") or not accepted:
+        return ""
+    covered = sorted({x for c in payload.get("cases", []) if c["key"] in accepted for x in c["covers"] if x.startswith("AC-")})
+    return (f"QAForge: {len(accepted)} reviewed test case{'' if len(accepted) == 1 else 's'} added to the test library. "
+            f"Acceptance criteria covered: {', '.join(covered) or 'none'}.")
+
+
 def review_gate(state: StoryState) -> dict:
     crit = state["critique"]
-    decision, apr_id = gate(state, "review", f"Review {len(state['cases'])} test cases for {state['story_key']}",
-                            {"story_key": state["story_key"], "case_keys": [c["id"] for c in state["cases"]],
-                             "critique": crit, "conditions": state["conditions"]},
-                            tools=["jira.add_comment"])
+    payload = {"story_key": state["story_key"], "case_keys": [c["id"] for c in state["cases"]],
+               "cases": [{"key": c["id"], "covers": c["covers"]} for c in state["cases"]],
+               "critique": crit, "conditions": state["conditions"]}
+    decision, apr_id = gate(state, "review", f"Review {len(state['cases'])} test cases for {state['story_key']}", payload,
+                            tools=["jira.add_comment"],
+                            writes=lambda p, d: [_comment(p["story_key"], _summary(p, d))]
+                            if d.get("post_comment") and _summary(p, d) else [])
     return {"review": decision, "review_approval": apr_id, "more_requests": decision.get("more", []),
+            "comment": _summary(payload, decision) if decision.get("post_comment") else "",
             "gate_counts": bump(state, "review")}
 
 
@@ -304,10 +341,8 @@ def publish(state: StoryState) -> dict:
             link(state["project"], "requirement", state["story_key"], "tested_by", "test_case", c["case_key"])
             if c.get("module"):
                 link(state["project"], "test_case", c["case_key"], "in_module", "module", c["module"])
-        covered = sorted({x for c in approved for x in c.get("covers", []) if x.startswith("AC-")})
-        mcp_gateway.call("orchestrator", "jira.add_comment", {"key": state["story_key"], "body":
-                         f"QAForge: {len(created)} reviewed test cases added to the test library "
-                         f"({', '.join(x['id'] for x in created[:20])}). Acceptance criteria covered: {', '.join(covered)}."})
+        if created and state.get("comment"):
+            _post_comment(state, state["comment"], state["review_approval"])
     return {"published": approved}
 
 

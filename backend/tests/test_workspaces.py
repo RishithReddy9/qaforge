@@ -330,8 +330,14 @@ def test_sync_panel_and_button_are_for_leads_and_admins(people, monkeypatch):
 
 
 def test_incremental_fetch_returns_only_recent_changes():
+    from app.governance import approvals
+    comment = {"key": "PAY-460", "body": "changed just now"}
+    with session_scope() as s:
+        s.add(Approval(id="apr_incremental", run_id="none", gate="clarify", title="t", status="answered",
+                       payload={"tools": ["jira.add_comment"]}))
+    approvals.bind("apr_incremental", "jira.add_comment", comment)
     with wsx.use("PAY"):
-        mcp_gateway.call("orchestrator", "jira.add_comment", {"key": "PAY-460", "body": "changed just now"})
+        mcp_gateway.call("orchestrator", "jira.add_comment", comment, approval_id="apr_incremental")
         recent = mcp_gateway.call("ingestion", "jira.list_all", {"project": "PAY", "updated_since_minutes": 5})["issues"]
         every = mcp_gateway.call("ingestion", "jira.list_all", {"project": "PAY"})["issues"]
     assert "PAY-460" in {i["key"] for i in recent} and len(recent) < len(every)

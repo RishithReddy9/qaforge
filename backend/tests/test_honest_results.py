@@ -9,6 +9,7 @@ from app.mcp_client.gateway import mcp_gateway
 from app.rag.ingest import module_of_test
 from app.services import notices, ops
 from app.workflows import engine, failure_triage  # noqa: F401  (registers the workflow)
+from tests.support.decide import approve_quarantine
 
 REFUSED = "403 Resource not accessible by personal access token"
 
@@ -45,6 +46,7 @@ def test_a_refused_quarantine_is_shown_as_failed(monkeypatch):
             s.delete(q)
     refuse(monkeypatch, "ci.quarantine_test")
     rid = triage("test_refund_history_pagination")
+    approve_quarantine(rid)
     status, error, failure_status, action = state_of(rid)
     assert status == "failed" and "403" in error
     assert failure_status == "failed" and action.startswith("Quarantine failed")

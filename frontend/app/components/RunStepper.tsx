@@ -18,7 +18,7 @@ const FLOWS: Record<string, Stage[]> = {
     { label: "Collect", match: /^(collect|gather|fetch)/ },
     { label: "Classify", match: /^(classify|triage|analy)/ },
     { label: "Your decision", match: /^(low_confidence|confirm)/, gate: "low_confidence" },
-    { label: "Defect or fix", match: /^(bug|defect|heal|file)/, gate: "bug" },
+    { label: "Defect or fix", match: /^(bug|defect|heal|file|quarantine)/, gate: "bug|heal|quarantine" },
   ],
 };
 
@@ -26,7 +26,7 @@ const FLOWS: Record<string, Stage[]> = {
 export default function RunStepper({ workflow, status, currentStep, approvals, result }: { workflow: string; status: string; currentStep: string; approvals: any[]; result?: any }) {
   const stages = FLOWS[workflow];
   if (!stages) return null;
-  const gateState = (g?: string) => { const a = g ? approvals.filter((x) => x.gate === g) : []; return a.some((x) => x.status === "pending") ? "pending" : a.length ? "done" : ""; };
+  const gateState = (g?: string) => { const a = g ? approvals.filter((x) => g.split("|").includes(x.gate)) : []; return a.some((x) => x.status === "pending") ? "pending" : a.length ? "done" : ""; };
   let cur = stages.findIndex((s) => s.match.test(currentStep || ""));
   const pendingIdx = stages.findIndex((s) => gateState(s.gate) === "pending");
   if (pendingIdx >= 0) cur = pendingIdx;

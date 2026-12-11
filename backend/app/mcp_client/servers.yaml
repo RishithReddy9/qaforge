@@ -41,8 +41,8 @@ approval_required:
   - jira.transition
   - code.create_branch_with_patch
   - code.publish_branch_pr        # pushes a qaforge/* branch and opens a PR: its own approval, never auto-allowed
+  - jira.add_comment
+  - ci.quarantine_test            # commits to the repository
 
 auto_allowed_writes:
-  - jira.add_comment
-  - ci.rerun_job
-  - ci.quarantine_test
+  - ci.rerun_job                  # the only write that needs no approval

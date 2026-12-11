@@ -1,7 +1,7 @@
 """Workflow 2 (PDF 8.2): CI failure → evidence → classification → action.
 
 product_bug → duplicate check + bug draft → human gate → filed in Jira
-flaky       → quarantine + a notice in the web app
+flaky       → human gate → quarantine (a commit) + a notice in the web app
 script_locator → Self-Healing proposal → human gate → branch + patch
 environment / test_data → a notice in the web app + re-run
 Low confidence (< TRIAGE_CONFIDENCE_THRESHOLD) → human chooses the category first."""
@@ -25,6 +25,7 @@ from app.rag.ingest import module_of_test
 from app.services import actions, notices
 from app.workflows.publish import publish_pr
 from app.workflows.engine import approved, bump, gate, register, save_result, set_step
+from app.workspaces.context import repo_setting
 
 
 class TriageState(TypedDict, total=False):
@@ -153,12 +154,27 @@ def bug_gate(state: TriageState) -> dict:
     return out
 
 
+def _quarantine_args(payload: dict) -> dict:
+    return {"test": payload["test"], "reason": payload["reason"]}
+
+
 def quarantine(state: TriageState) -> dict:
     set_step(state["run_id"], "quarantine")
     hist = state["evidence"].get("history", [])
     flips = sum(1 for a, b in zip(hist, hist[1:]) if a != b)
     score = round(flips / max(1, len(hist) - 1), 2)
-    _, error = actions.attempt("failure_triage", "ci.quarantine_test", {"test": state["test"], "reason": state["triage"]["explanation"]})
+    payload = {"test": state["test"], "reason": state["triage"]["explanation"], "history": hist, "flakiness": score,
+               "file": "quarantine.json", "branch": repo_setting("github_branch", "main", key=state["project"]),
+               "repo": repo_setting("github_repo", key=state["project"])}
+    decision, apr_id = gate(state, "quarantine", f"Quarantine flaky test {state['test']}", payload, tools=["ci.quarantine_test"],
+                            writes=lambda p, d: [("ci.quarantine_test", _quarantine_args(p))])
+    counts = {"gate_counts": bump(state, "quarantine")}
+    if not approved(decision):
+        with session_scope() as s:
+            f = s.get(Failure, state["failure_id"])
+            f.status, f.action = "actioned", "Quarantine rejected by reviewer"
+        return {**counts, "outcome": "Quarantine rejected: the test keeps running"}
+    _, error = actions.attempt("failure_triage", "ci.quarantine_test", _quarantine_args(payload), approval_id=apr_id)
     if error:
         notices.add(state["project"], "flaky test", f"Could not quarantine flaky test {state['test']}", error, state["run_id"])
         _failed(state, f"Quarantine failed: {error}")
@@ -170,7 +186,7 @@ def quarantine(state: TriageState) -> dict:
         f.status, f.action = "actioned", f"Quarantined (flakiness {score})"
     notices.add(state["project"], "flaky test", f"Quarantined flaky test {state['test']}",
                 f"Flakiness {score}. Recent results: {', '.join(map(str, hist))}.\n{state['triage']['explanation']}", state["run_id"])
-    return {"outcome": f"Quarantined {state['test']}"}
+    return {**counts, "outcome": f"Quarantined {state['test']}"}
 
 
 def heal(state: TriageState) -> dict:

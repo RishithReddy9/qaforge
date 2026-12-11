@@ -10,6 +10,7 @@ import { useToast } from "../lib/toast";
 import DiffView from "./DiffView";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Json } from "./qf";
 import { useAuth } from "../lib/auth";
@@ -50,6 +51,7 @@ export default function GatePanel({ approvalId, onDone }: Props) {
       {a.gate === "heal" && <Heal a={a} busy={busy} decide={decide} />}
       {a.gate === "publish_pr" && <PublishPr a={a} busy={busy} decide={decide} />}
       {a.gate === "low_confidence" && <LowConfidence a={a} busy={busy} decide={decide} />}
+      {a.gate === "quarantine" && <Quarantine a={a} busy={busy} decide={decide} />}
       </fieldset>
     </CardContent></Card>
   );
@@ -59,6 +61,7 @@ type GP = { a: any; busy: boolean; decide: (b: any) => void };
 
 function Clarify({ a, busy, decide }: GP) {
   const p = a.payload;
+  const [post, setPost] = useState(false);
   const [ans, setAns] = useState<Record<string, string>>({});
   const st = p.question_stats || {};
   const assumptions: any[] = p.assumptions || [];
@@ -78,7 +81,7 @@ function Clarify({ a, busy, decide }: GP) {
         {st.raised != null && (
           <> QAForge considered <b className="text-heading">{st.raised}</b> questions and only needs you for <b className="text-heading">{st.asked}</b>:{" "}
             {st.from_context + st.from_decisions + st.from_knowledge_base} were answered from the project context, earlier decisions or documents
-            {st.demoted ? `, ${st.demoted} assumed` : ""}. Also posted on the Jira story.</>
+            {st.demoted ? `, ${st.demoted} assumed` : ""}.</>
         )}
       </div>
       {p.mismatches?.length > 0 && (
@@ -127,9 +130,17 @@ function Clarify({ a, busy, decide }: GP) {
           </ul>
         </details>
       )}
-      <div className="flex gap-2">
-        <Button disabled={busy} onClick={() => decide({ status: "answered", answers: answers() })}>Submit & continue</Button>
-        <Button variant="outline" disabled={busy} onClick={() => decide({ status: "answered", proceed_with_assumptions: true, answers: answers() })}>Skip unanswered — proceed with labelled assumptions</Button>
+      {p.jira_comment && (
+        <div className="rounded-lg border border-border px-3 py-2">
+          <label className="flex items-center gap-2 font-medium text-heading">
+            <Checkbox checked={post} onCheckedChange={(v) => setPost(v === true)} />Also post this comment on the Jira story
+          </label>
+          <pre className="mt-2 max-h-48 overflow-auto font-mono text-xs whitespace-pre-wrap text-muted-foreground">{p.jira_comment}</pre>
+        </div>
+      )}
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} onClick={() => decide({ status: "answered", answers: answers(), post_comment: post })}>Submit & continue</Button>
+        <Button variant="outline" disabled={busy} onClick={() => decide({ status: "answered", proceed_with_assumptions: true, answers: answers(), post_comment: post })}>Skip unanswered — proceed with labelled assumptions</Button>
       </div>
     </div>
   );
@@ -140,6 +151,7 @@ function Review({ a, busy, decide }: GP) {
   const [dec, setDec] = useState<Record<string, any>>({});
   const [editing, setEditing] = useState<string | null>(null);
   const [more, setMore] = useState("");
+  const [post, setPost] = useState(false);
   const [type, setType] = useState<TypeFilter>("all");          // only changes what is shown; every case keeps its decision
   const set = (k: string, v: any) => setDec({ ...dec, [k]: { ...(dec[k] || {}), ...v } });
   const cases: any[] = a.cases || [];
@@ -213,11 +225,17 @@ function Review({ a, busy, decide }: GP) {
         <Input className="flex-1 min-w-[260px] border border-border rounded-lg px-3 py-1.5" placeholder="Ask for more cases, e.g. what happens when the network drops (comma-separated)"
           value={more} onChange={(e) => setMore(e.target.value)} />
       </div>
-      <div className="flex items-center gap-3">
+      {!more.trim() && (
+        <label className="flex items-center gap-2">
+          <Checkbox checked={post} onCheckedChange={(v) => setPost(v === true)} />
+          Also comment on the Jira story: how many cases were added and which acceptance criteria they cover
+        </label>
+      )}
+      <div className="flex flex-wrap items-center gap-3">
         {more.trim() ? (
           <Button disabled={busy} onClick={() => decide({ status: "approved", more: more.split(",").map((x) => x.trim()).filter(Boolean) })}>Send back for more cases</Button>
         ) : (
-          <Button disabled={busy || !decided} onClick={() => decide({ status: "approved", decisions: Object.entries(dec).map(([case_key, v]) => ({ case_key, ...v })) })}>
+          <Button disabled={busy || !decided} onClick={() => decide({ status: "approved", post_comment: post, decisions: Object.entries(dec).map(([case_key, v]) => ({ case_key, ...v })) })}>
             Add to test library ({accepted} approved, {counts.reject || 0} rejected, {cases.length - decided} not decided)
           </Button>
         )}
@@ -339,6 +357,24 @@ function LowConfidence({ a, busy, decide }: GP) {
   );
 }
 
+function Quarantine({ a, busy, decide }: GP) {
+  const p = a.payload;
+  return (
+    <div className="space-y-3 text-sm">
+      <div><code className="text-xs break-all">{p.test}</code> looks flaky (flakiness {p.flakiness}). Recent results: {p.history?.join(", ")}.</div>
+      <div className="text-muted-foreground">{p.reason}</div>
+      <div className="rounded-lg bg-amber-soft px-3 py-2 text-amber">
+        Approving commits a change to <code className="text-xs">{p.file}</code> on branch <code className="text-xs">{p.branch}</code>
+        {p.repo ? <> of <code className="text-xs break-all">{p.repo}</code></> : null}, so the test is skipped from the next run. To undo it, delete its entry from that file.
+      </div>
+      <div className="flex gap-2 qf-decide">
+        <Button disabled={busy} onClick={() => decide({ status: "approved" })}>Quarantine the test</Button>
+        <Button variant="danger" disabled={busy} onClick={() => decide({ status: "rejected", approve: false })}>Keep it running</Button>
+      </div>
+    </div>
+  );
+}
+
 /** Shown instead of the approve buttons when your role may not decide this gate. */
 function RequestBar({ a, onSent }: { a: any; onSent: () => void }) {
   const { toast } = useToast();
@@ -354,7 +390,7 @@ function RequestBar({ a, onSent }: { a: any; onSent: () => void }) {
   return (
     <div className="mb-4 rounded-xl border border-primary/30 bg-primary-soft p-4 text-sm">
       <div className="font-medium text-heading">You can review this, but only a lead or admin can approve it.</div>
-      <p className="text-muted-foreground mt-1">{a.cannot_decide_reason}. This step {a.gate === "heal" ? "creates a fix branch" : a.gate === "publish_pr" ? "pushes to GitHub and opens a pull request" : "creates a branch with code"}, so nothing happens until someone with the right role approves.</p>
+      <p className="text-muted-foreground mt-1">{a.cannot_decide_reason}. This step {a.gate === "heal" ? "creates a fix branch" : a.gate === "publish_pr" ? "pushes to GitHub and opens a pull request" : a.gate === "quarantine" ? "commits to the repository" : "creates a branch with code"}, so nothing happens until someone with the right role approves.</p>
       {a.request ? (
         <div className="mt-3 text-heading">✓ {mine ? "You asked" : `${a.request.by} asked`} for approval{a.request.note ? <>: “{a.request.note}”</> : ""}. Waiting for a lead.</div>
       ) : (

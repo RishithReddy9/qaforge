@@ -162,8 +162,11 @@ GH_FLOW = textwrap.dedent('''
         claimed = [f.workflow_run_id for f in s.scalars(select(Failure).where(Failure.workflow_run_id.is_not(None)))]
     assert len(claimed) >= 5
 
-    q = mcp_gateway.call("failure_triage", "ci.quarantine_test", {"test": "test_refund_history_pagination", "reason": "flaky"})
-    assert q.get("ok"), q
+    from app.workflows import engine, failure_triage
+    from tests.support.decide import approve_quarantine
+    flaky = engine.start("failure_triage", "PAY", "test_refund_history_pagination",
+                         {"ci_run_id": "ui-tests#4", "test": "test_refund_history_pagination"}, wait=True)
+    approve_quarantine(flaky)
     mcp_gateway.call("failure_triage", "ci.rerun_job", {"run_id": "ui-tests#4"})
     state = json.load(urllib.request.urlopen(BASE + "/_gh_state"))
     assert "test_refund_history_pagination" in state["quarantine"] and state["dispatched"] == 3, state

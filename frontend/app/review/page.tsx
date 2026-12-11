@@ -18,6 +18,7 @@ const GATE_HELP: Record<string, string> = {
   heal: "Approve self-healing fix",
   publish_pr: "Approve pushing the branch and opening the pull request",
   low_confidence: "Confirm triage category",
+  quarantine: "Approve skipping a flaky test",
 };
 
 export default function ReviewQueue() {
