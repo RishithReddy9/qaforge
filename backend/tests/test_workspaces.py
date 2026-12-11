@@ -125,6 +125,8 @@ def test_only_an_admin_manages_workspaces_and_members(people):
         assert c.put("/api/workspaces/PAY/members", json={"members": []}, headers=H).status_code == 403
         assert c.patch("/api/workspaces/PAY", json={"github_repo": "evil/repo"}, headers=H).status_code == 403
         assert c.get("/api/setup/health").status_code == 403
+        assert c.get("/api/admin/settings").status_code == 403
+        assert c.put("/api/admin/settings", json={"values": {}}, headers=H).status_code == 403
         assert c.get("/api/workspaces/PAY/github-check").status_code == 403
         assert c.get("/api/workspaces/suggest", params={"jira_project": "PAY"}).status_code == 403
     r = people.admin.put(f"/api/workspaces/{OTHER}/members", json={"members": ["tess"]}, headers=H)

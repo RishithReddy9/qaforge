@@ -9,6 +9,7 @@ import { Empty, PageHeader, SkeletonRows } from "../components/qf";
 import { get } from "../lib/api";
 import { useAuth, useMay } from "../lib/auth";
 import { ConnectStep } from "./ConnectStep";
+import { SettingsCard } from "./SettingsCard";
 import { DescribeStep } from "./DescribeStep";
 import { MembersStep } from "./MembersStep";
 import { WorkspaceStep } from "./WorkspaceStep";
@@ -99,6 +100,8 @@ export default function Setup() {
         <Button variant="outline" disabled={step === 1} onClick={() => setStep(step - 1)}>Back</Button>
         <Button variant="outline" disabled={step === STEPS.length} onClick={() => setStep(step + 1)}>Next step</Button>
       </div>
+
+      <SettingsCard />
     </div>
   );
 }

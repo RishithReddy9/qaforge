@@ -733,6 +733,15 @@ class CycleCase(Base):
     at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
+class AppSetting(Base):
+    """A day-to-day setting an admin changed on the web. It wins over .env."""
+    __tablename__ = "app_settings"
+    key: Mapped[str] = mapped_column(String(60), primary_key=True)
+    value: Mapped[str] = mapped_column(String(200))
+    updated_by: Mapped[str] = mapped_column(String(80), default="")
+    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class WorkspaceDataPolicy(Base):
     __tablename__ = "workspace_data_policy"
     workspace_key: Mapped[str] = mapped_column(String(20), primary_key=True)

@@ -28,6 +28,7 @@ from app.db.session import init_db
 from app.llm import pricing
 from app.sync import service as sync
 from app.workspaces import service as workspaces
+from app.services import app_settings
 from app.workflows import automation, failure_triage, manual_bug, story_to_tests  # noqa: F401  (register workflows)
 
 log = logging.getLogger("qaforge")
@@ -73,6 +74,7 @@ def _housekeeping() -> None:
 async def lifespan(_: FastAPI):
     setup_logging()
     init_db()
+    app_settings.apply_saved()
     bootstrap_from_env()
     workspaces.adopt_env_settings()
     pricing.backfill()

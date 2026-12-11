@@ -22,7 +22,7 @@ from app.llm.gateway import gateway, load_config
 from app.llm.providers import get_provider
 from app.mcp_client.gateway import mcp_gateway
 from app.rag.graph import graph_for_requirement
-from app.services import assignments, my_work, ops, po_replies
+from app.services import app_settings, assignments, my_work, ops, po_replies
 from app.workflows import engine
 from app.workspaces import context as wsx
 
@@ -546,6 +546,27 @@ def defect_fixed(key: str, request: Request) -> dict:
 
 
 # ------------------------------------------------------------------------------- admin
+@router.get("/admin/settings")
+def read_settings(request: Request) -> list[dict]:
+    from app.governance.roles import require_role
+    require_role(request, "admin_actions")
+    return app_settings.listing()
+
+
+class SettingsIn(BaseModel):
+    values: dict[str, Any]
+
+
+@router.put("/admin/settings")
+def save_settings(body: SettingsIn, request: Request) -> list[dict]:
+    from app.governance.roles import require_role
+    user = require_role(request, "admin_actions")
+    try:
+        return app_settings.save(body.values, user)
+    except app_settings.SettingsError as e:
+        raise HTTPException(422, str(e))
+
+
 @router.get("/admin/agents")
 def admin_agents() -> list[dict]:
     with session_scope() as s:
