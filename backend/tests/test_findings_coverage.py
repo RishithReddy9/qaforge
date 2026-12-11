@@ -173,16 +173,14 @@ def test_coverage_is_stored_per_run_module_and_file():
     assert coverage.for_commit(WS, "ffff999") is None              # never borrow another commit's numbers
 
 
-def test_gate_uses_measured_coverage_and_labels_estimates():
+def test_evidence_uses_coverage_only_when_ci_measured_it():
     facts = {"files": [{"path": "app/a.py", "added": 3, "deleted": 0, "kind": ["source"], "status": "modified"}],
              "head_sha": "abc1234", "totals": {"added": 3}, "graph": {}}
-    factor = lambda ctx: next(f for f in analyzer.assess(facts, {}, ctx)["factors"] if f["id"] == "coverage")  # noqa: E731
-    estimated = factor({})
-    assert estimated["measured"] is False and "Estimated" in estimated["detail"]
-    measured = factor({"coverage": {"run_id": "r1", "files": {"app/a.py": (2, 4)}}})
-    assert measured["measured"] is True and "50%" in measured["detail"] and measured["penalty"] == 7.5
-    full = factor({"coverage": {"run_id": "r1", "files": {"app/a.py": (4, 4)}}})
-    assert full["penalty"] == 0
+    found = lambda ctx: next((e for e in analyzer.assess(facts, {}, ctx)["evidence"] if e["id"] == "coverage"), None)  # noqa: E731
+    assert found({}) is None                                                  # nothing is estimated
+    half = found({"coverage": {"run_id": "r1", "files": {"app/a.py": (2, 4)}}})
+    assert not half["ok"] and "50%" in half["detail"]
+    assert found({"coverage": {"run_id": "r1", "files": {"app/a.py": (4, 4)}}})["ok"]
 
 
 def test_ci_sync_downloads_the_coverage_artifact():

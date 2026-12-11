@@ -15,10 +15,9 @@ export const TOURS: Record<string, { label: string; steps: Step[] }> = {
     { target: "user-menu", title: "Your account", body: "Your role decides which approvals you can give. Set up MFA, change your password and replay this tour from here. Press Ctrl+K anywhere to search." },
   ] },
   gate: { label: "Test evidence tour", steps: [
-    { target: "gate-form", route: "/release-gate", title: "Pick a change", body: "Choose the repository and the commit or branch you want to ship." },
-    { target: "gate-score", title: "The score", body: "Higher is safer. The ring shows your score and the pass mark. The score is computed by rules, not guessed." },
-    { target: "gate-factors", title: "Why that score", body: "Each bar is one factor: what changed, how risky those areas are, test coverage and history." },
-    { target: "gate-blockers", title: "Blockers and override", body: "Blockers stop a release. An override needs a role, a reason and a second approver." },
+    { target: "gate-form", route: "/release-gate", title: "Check a change", body: "New pull requests are checked by themselves. A lead can also check the latest commit." },
+    { target: "gate-score", title: "What has been tested", body: "CI on this commit, the tests and test cases the change affects, and open P1 bugs. Anything missing is a warning." },
+    { target: "gate-factors", title: "Advice about the code", body: "Things worth a closer look. It is separate from the evidence, and nothing here blocks a release." },
   ] },
   triage: { label: "Triage tour", steps: [
     { target: "triage-board", route: "/triage", title: "Failures, classified", body: "Each failed test is labelled as a product bug, a test problem or an environment issue." },

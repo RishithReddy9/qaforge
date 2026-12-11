@@ -22,7 +22,7 @@ export default function GovernancePage() {
         <Tabs tabs={[
           { id: "overview", label: "Overview", render: () => <Overview data={data} /> },
           { id: "changes", label: `Changes${data.stats.pending_changes ? ` (${data.stats.pending_changes})` : ""}`, render: () => <Changes onChanged={load} /> },
-          { id: "signoff", label: "Release sign-off", render: () => <ReleaseSignoff ready={data.readiness.ready} onSigned={load} /> },
+          { id: "signoff", label: "Sign-off", render: () => <ReleaseSignoff ready={data.readiness.ready} onSigned={load} /> },
           { id: "controls", label: "Controls", render: () => <Controls c={data.controls} /> },
           { id: "access", label: "Access", render: () => <SignIns /> },
           { id: "audit", label: "Audit trail", render: () => <AuditTrail /> },

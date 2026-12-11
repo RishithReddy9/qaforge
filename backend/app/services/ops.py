@@ -1,4 +1,4 @@
-"""Synchronous services: CI sync, impact-based regression, retest-on-fix, metrics, insights / release readiness."""
+"""Synchronous services: CI sync, impact-based regression, retest-on-fix, metrics and insights."""
 from __future__ import annotations
 
 import threading
@@ -209,19 +209,16 @@ def compute_metrics(project: str) -> dict:
     traceability = round(100 * len(traced) / len(active)) if active else 0
     pass_rate = round(100 * (total_tests - failing) / total_tests) if total_tests else 100
     tests = library.summary(project)
-    unrun = tests["not_run"] / tests["total"] if tests["total"] else 0
-    untested = 10 * len(tests["p1_failed"]) + 20 * unrun             # failed P1 cases, and cases nobody has run
-    readiness = max(0, min(100, round(100 - 25 * open_p1 - 6 * failing - 0.3 * (100 - traceability) - 2 * quarantined - min(untested, 40))))
     return {"ai_cases_generated": len(ai_cases), "ai_cases_reviewed": len(reviewed), "approved_cases": len(accepted),
             "edited_cases": len(edited), "acceptance_rate": acceptance, "traceability": traceability,
             "open_p1": open_p1, "open_defects": open_defects, "last_run": last_run.external_id if last_run else None,
             "failing_tests": failing, "pass_rate": pass_rate, "failures_total": len(failures),
-            "failures_triaged": len(triaged), "quarantined_tests": quarantined, "readiness": readiness, "tests": tests,
+            "failures_triaged": len(triaged), "quarantined_tests": quarantined, "tests": tests,
             "workflow_runs": len(runs), "total_cost_usd": round(total_cost, 4), "total_tokens": total_tokens}
 
 
 def insights_report(project: str) -> dict:
-    run_id = _simple_run("insights", project, "release_readiness")
+    run_id = _simple_run("insights", project, "summary")
     ctx = RunContext(run_id=run_id, project=project, workflow="insights")
     with run_context(ctx), span("workflow:insights", "workflow"):
         m = compute_metrics(project)
@@ -239,6 +236,6 @@ def insights_report(project: str) -> dict:
             reasons.append(f"{m['tests']['not_run']} of {m['tests']['total']} test cases not run")
         if m["quarantined_tests"]:
             reasons.append(f"{m['quarantined_tests']} quarantined flaky test(s)")
-        out = {"metrics": m, "report": rep.model_dump(), "readiness": m["readiness"], "reasons": reasons}
+        out = {"metrics": m, "report": rep.model_dump(), "reasons": reasons}
         _finish_run(run_id, out, ctx)
         return {"run_id": run_id, **out}

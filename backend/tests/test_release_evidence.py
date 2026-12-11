@@ -127,7 +127,7 @@ def test_pack_has_every_part_as_html_and_pdf():
     c.post("/api/safety/redteam")
     html = c.get("/api/reports/evidence.html", params={"release": "3.0"})
     assert html.status_code == 200 and "attachment; filename=qaforge-evidence-3.0.html" in html.headers["content-disposition"]
-    for part in ("Release readiness", "Evaluation scorecard", "Red-team", "Approvals: human decisions", "Audit export", "Not signed off",
+    for part in ("System checks", "Evaluation scorecard", "Red-team", "Approvals: human decisions", "Audit export", "Not signed off",
                  "story.coverage", "redteam_run"):
         assert part in html.text, part
     pdf = c.get("/api/reports/evidence.pdf", params={"release": "3.0"})

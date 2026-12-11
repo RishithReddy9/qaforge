@@ -88,7 +88,7 @@ def readiness_html() -> str:
         ["LLM calls", q["llm_calls_30d"]], ["Tokens", q["tokens_30d"]], ["Cost (USD)", q["cost_usd_30d"]],
         ["Guardrail events", q["guardrail_events_30d"]], ["Approval decisions", q["approval_events_30d"]]])
     body += "<h2>Pending changes</h2>" + (_table(["Kind", "Name", "Since"], [[c["kind"], c["name"], c["ts"]] for c in d["pending_changes"]]) if d["pending_changes"] else "<p>None.</p>")
-    return _page("QAForge release readiness report", body)
+    return _page("QAForge system checks report", body)
 
 
 def run_report_data(run_id: str) -> dict:

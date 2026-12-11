@@ -14,7 +14,6 @@ from app.db.models import (Approval, AuditEvent, CaseAutomation, TestCase, TestE
 from app.db.session import session_scope
 from app.gate import analyzer
 from app.main import app
-from app.services import ops
 from app.testing import library
 from app.workspaces import service as workspaces
 from tests.test_auth import H, _client_for, no_mfa, on, setup_admin  # noqa: F401  (`on` switches sign-in on)
@@ -123,30 +122,23 @@ def test_the_newest_result_wins_and_an_old_one_counts_as_not_run(monkeypatch):
     assert one("C1")["result"] == "not_run" and one("C1")["stale"] is True
 
 
-# ------------------------------------------------------------------------------------------------ readiness and gate
-def blockers() -> set[str]:
-    return {b["id"] for b in analyzer.assess(FACTS, {}, {"tests": library.summary(WS)})["blockers"]}
+# ------------------------------------------------------------------------------------------------ test evidence
+def evidence() -> dict:
+    facts = {"files": [{"path": "app/a.py", "added": 1, "deleted": 0, "kind": ["source"], "status": "modified"}], "head_sha": "abc1234", "graph": {}}
+    mm = {"modules": {"shop": {"paths": ["app/"], "tests": []}}}
+    return {e["id"]: e for e in analyzer.assess(facts, {}, {"module_map": mm, "cases": library.cases(WS)})["evidence"]}
 
 
-def test_an_unrun_or_failed_p1_blocks_the_release_but_lower_priorities_only_cost_points():
-    p1, p2 = add_case("C1", "P1"), add_case("C2", "P2")
-    assert "p1_not_run" in blockers()
+def test_an_unrun_or_failed_affected_case_is_a_warning():
+    p1 = add_case("C1", "P1")
+    from app.db.models import TestCase
+    with session_scope() as s:
+        s.get(TestCase, p1).module = "shop"
+    assert evidence()["cases"]["items"] == ["C1"]
     library.record(WS, [p1], "failed", "wrong amount refunded", "tess")
-    assert "p1_failed" in blockers()
+    assert not evidence()["cases"]["ok"]
     library.record(WS, [p1], "passed", "", "tess")
-    assert not blockers() & {"p1_not_run", "p1_failed"}                        # C2 is still not run
-    factor = next(f for f in analyzer.assess(FACTS, {}, {"tests": library.summary(WS)})["factors"] if f["id"] == "cases")
-    assert factor["penalty"] > 0 and "1 not run" in factor["detail"]
-    library.record(WS, [p2], "passed", "", "tess")
-    assert next(f for f in analyzer.assess(FACTS, {}, {"tests": library.summary(WS)})["factors"] if f["id"] == "cases")["penalty"] == 0
-
-
-def test_readiness_drops_while_tests_are_pending():
-    a, b = add_case("C1"), add_case("C2", "P2")
-    before = ops.compute_metrics(WS)["readiness"]
-    library.record(WS, [a, b], "passed", "", "tess")
-    after = ops.compute_metrics(WS)
-    assert after["readiness"] > before and after["tests"]["passed"] == 2
+    assert evidence()["cases"]["ok"]
 
 
 # ------------------------------------------------------------------------------------------------ API

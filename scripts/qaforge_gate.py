@@ -231,9 +231,10 @@ def collect(repo: str, base: str, head: str) -> dict:
     langs_unsupported = sorted({PurePosixPath(f["path"]).suffix for f in files if "source" in f["kind"] and PurePosixPath(f["path"]).suffix not in GRAPH_EXT})
     commits = git(repo, "log", "--no-merges", "--pretty=format:%an", f"{mb}..{head}", check=False).splitlines()
     dep_tests = sorted(f for f in br["dependents"] if "test" in kind_of(f))
+    messages = git(repo, "log", "--no-merges", "--pretty=format:%s %b", f"{mb}..{head}", check=False).splitlines()
     return {
         "version": 1, "repo": os.path.basename(os.path.abspath(repo)), "base": base, "head": head, "base_sha": mb, "head_sha": head_sha,
-        "commits": len(commits), "authors": sorted(set(commits))[:20],
+        "commits": len(commits), "authors": sorted(set(commits))[:20], "messages": [m[:300] for m in messages if m.strip()][:100],
         "files": files, "totals": {"files": len(files), "added": sum(f["added"] for f in files), "deleted": sum(f["deleted"] for f in files)},
         "graph": {"supported": bool(graph), "source_files": src_total, "analysed_files": len(graph), "per_file": br["per_file"],
                   "dependents": [f for f in br["dependents"] if "test" not in kind_of(f)][:400], "dependent_tests": dep_tests[:200],

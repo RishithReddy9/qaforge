@@ -1,4 +1,4 @@
-"""The release evidence pack: readiness, evals, red-team, approvals and the audit export in one downloadable file.
+"""The AI system evidence pack: system checks, evals, red-team, approvals and the audit export in one downloadable file.
 
 collect() gathers plain data (it is what a release sign-off freezes); to_html() and to_pdf() render the same sections."""
 from __future__ import annotations
@@ -66,7 +66,7 @@ def sections(p: dict) -> list[dict]:
         [2, 7], empty="Not signed off. This is a preview built from the data as it is now.")
 
     rd = p["readiness"]
-    add("Release readiness", ["Check", "Result", "Severity", "Detail"],
+    add("System checks", ["Check", "Result", "Severity", "Detail"],
         [[c["title"], _result(c["passed"]), c["severity"], c["detail"]] for c in rd["checks"]], [4, 1, 1, 5],
         note=f"Verdict: {'READY' if rd['ready'] else 'NOT READY'} ({len(rd['blockers'])} blocker(s), {len(rd['warnings'])} warning(s)).")
 
@@ -92,7 +92,7 @@ def sections(p: dict) -> list[dict]:
     add("Approvals: changes to prompts, models, tools and policy", ["Artifact", "Status", "Decided by", "Eval evidence", "Note"],
         [[f"{c['kind']}: {c['name']}", c["status"], c["decided_by"] or "-", _evals_text(c), c["note"] or "-"] for c in a["changes"]],
         [4, 1, 2, 3, 3], empty="No changes in this period.")
-    add("Approvals: release gate overrides", ["When", "Project", "Commit", "By", "Reason"],
+    add("Approvals: overrides of the earlier release gate", ["When", "Project", "Commit", "By", "Reason"],
         [[o["ts"], o["project"], o["commit"], o["user"], o["reason"]] for o in a["overrides"]], [3, 1, 2, 2, 5], empty="No overrides.")
 
     au = p["audit"]

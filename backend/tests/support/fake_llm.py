@@ -417,7 +417,7 @@ def _impact(h: dict) -> dict:
 
 def _insights(h: dict) -> dict:
     m = h.get("metrics", {})
-    return {"headline": f"Release readiness {m.get('readiness', 0)}/100",
+    return {"headline": f"{m.get('failing_tests', 0)} failing test(s)",
             "highlights": [f"{m.get('approved_cases', 0)} AI test cases approved ({m.get('acceptance_rate', 0)}% acceptance)",
                            f"Traceability: {m.get('traceability', 0)}% of stories have executed tests"],
             "risks": [f"{m.get('open_p1', 0)} open P1 defects", f"{m.get('failing_tests', 0)} failing tests in last run"],

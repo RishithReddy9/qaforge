@@ -285,7 +285,6 @@ def test_gate_decisions_use_the_signed_in_role_and_name(monkeypatch):
     assert r.status_code == 200
     with session_scope() as s:
         assert s.get(WorkflowRun, r.json()["run_id"]).created_by == "bob"          # the body name is ignored
-    assert post(c, "/api/gate/runs/none/override", reason="x" * 30).status_code in (403, 422)
     assert c.get("/api/governance/whoami", params={"user": "ada"}).json() == {"user": "bob", "role": "tester", "roles_enforced": True}
 
 

@@ -1,4 +1,4 @@
-"""Release gate API: evaluate a change, list runs, override a block."""
+"""Test evidence API: check a change, list past checks."""
 from __future__ import annotations
 
 
@@ -16,10 +16,6 @@ class LocalIn(BaseModel):
     repo: str = ""
     base: str = "HEAD~1"
     head: str = "HEAD"
-
-
-class OverrideIn(BaseModel):
-    reason: str
 
 
 def _wrap(fn, *a, **k):
@@ -59,10 +55,3 @@ def run(run_id: str) -> dict:
     d = _wrap(service.get, run_id)
     wsx.check(d["project"], "run not found")
     return d
-
-
-@router.post("/runs/{run_id}/override")
-def override(run_id: str, body: OverrideIn, request: Request) -> dict:
-    user = require_role(request, "release_approvers")
-    run(run_id)                                               # membership check
-    return _wrap(service.override, run_id, user, body.reason)

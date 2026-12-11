@@ -59,14 +59,8 @@ retention_days:            # null = keep forever. The audit log is never purged 
   audit_events: null
 retention_autorun: false   # true = purge once a day in the background; otherwise run it from Admin -> Governance
 
-# Release gate (Release gate page). A change may go to production only when ALL of these hold.
-# Editing this section is a governed change like any other policy edit: it is diffed and needs an approval.
+# Test evidence (Test evidence page). It warns and never blocks: a person decides what to release.
 release_gate:
-  min_score: 90                  # release confidence (0-100) must be at least this
-  max_impact_penalty: 12         # impact points allowed: size + blast radius + critical areas + risky files + coupling + hotspots
-  require_ci_evidence: true      # a finished CI run for this exact commit is mandatory
-  max_open_p1: 0                 # open P1 defects allowed in the project
   critical_paths: []             # file globs, for example "app/billing/*"
-  min_source_lines_for_tests: 30 # a source change this big must include a test change
-  allow_override: true           # a lead or admin may override a block with a written reason
-  override_four_eyes: true       # the person who overrides must not be the one who started the run
+  min_source_lines_for_tests: 30 # a source change this big usually includes a test change
+  min_changed_coverage: 80       # target line coverage (%) of changed files, when CI measured it

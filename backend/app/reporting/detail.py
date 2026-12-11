@@ -410,7 +410,7 @@ def governance(days: int = 30, project: str = "") -> dict:
     passed = sum(c["passed"] for c in ready["checks"])
     return _report(
         f"Governance report: {project}",
-        [_stat("Release readiness", "Ready" if ready["ready"] else f"{len(ready['blockers'])} blocker(s)", "teal" if ready["ready"] else "rose",
+        [_stat("System checks", "Ready" if ready["ready"] else f"{len(ready['blockers'])} blocker(s)", "teal" if ready["ready"] else "rose",
                ready["environment"]),
          _stat("Checks passing", f"{passed}/{len(ready['checks'])}", "teal" if passed == len(ready["checks"]) else "amber"),
          _stat("Changes awaiting approval", len(pending), "amber" if pending else "teal"),

@@ -1,4 +1,4 @@
-"""Compliance checks and the release-readiness verdict.
+"""Compliance checks of the AI system, and whether they all pass.
 
 A check is a BLOCKER (fails the release) or a WARNING (shown, does not block). Checks that only matter in production
 (real models configured, enforced roles, no external providers, content safety, fresh evals) are blockers when

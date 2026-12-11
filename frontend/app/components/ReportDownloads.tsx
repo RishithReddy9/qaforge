@@ -20,7 +20,7 @@ const GROUPS: { title: string; blocks: Block[] }[] = [
   { title: "Trust", blocks: [
     { title: "Safety", icon: ShieldCheck, about: "Red-team results, injections caught, personal data redacted, kill-switch use.", files: standard("safety") },
     { title: "Evals", icon: Gauge, about: "Every quality metric against its threshold, and how it has moved over time.", files: standard("evals") },
-    { title: "Governance", icon: Scale, about: "Release readiness, change decisions with their reasons, human approvals, retention.", files: standard("governance"), scoped: true },
+    { title: "Governance", icon: Scale, about: "System checks, change decisions with their reasons, human approvals, retention.", files: standard("governance"), scoped: true },
     { title: "Access and security", icon: Lock, about: "Sign-ins, lockouts, active sessions and refused actions.", files: standard("security"), needs: "admin_actions" },
     { title: "Audit log", icon: ScrollText, about: "The tamper-evident record of who did what.", files: [{ label: "PDF", path: "/api/reports/audit.pdf" }, { label: "CSV", path: "/api/reports/audit.csv" }] },
   ] },
@@ -29,7 +29,7 @@ const GROUPS: { title: string; blocks: Block[] }[] = [
     { title: "Cost and model usage", icon: Coins, about: "Spend by agent, tier and provider, and what was sent outside.", files: standard("cost"), needs: "admin_actions" },
   ] },
   { title: "Release evidence", blocks: [
-    { title: "Release readiness", icon: BadgeCheck, about: "The checklist as it stands now.", files: [{ label: "PDF", path: "/api/reports/readiness.pdf" }, { label: "View", path: "/api/reports/readiness.html", view: true }] },
+    { title: "System checks", icon: BadgeCheck, about: "The checklist as it stands now.", files: [{ label: "PDF", path: "/api/reports/readiness.pdf" }, { label: "View", path: "/api/reports/readiness.html", view: true }] },
     { title: "System card", icon: FileBadge, about: "What the AI system does, which models it uses and its limits.", files: [{ label: "PDF", path: "/api/reports/system-card.pdf" }, { label: "View", path: "/api/reports/system-card.html", view: true }] },
     { title: "Evidence pack", icon: FileBadge, about: "Everything an approver needs for one release, in one document.", needs: "release_approvers",
       files: [{ label: "PDF", path: "/api/reports/evidence.pdf" }, { label: "View", path: "/api/reports/evidence.html", view: true }] },

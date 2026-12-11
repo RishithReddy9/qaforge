@@ -1,6 +1,6 @@
 agent: insights
 version: 1.0.0
-description: Sprint reports, coverage map, flaky trends and a release readiness score with its reasons.
+description: Sprint reports, coverage map, flaky trends, with the reasons behind them.
 model_tier: fast
 input_schema: Metrics
 output_schema: InsightsReport

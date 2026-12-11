@@ -16,7 +16,7 @@ def _result(ok: bool) -> str:
 def readiness() -> bytes:
     d = reports.readiness_report()
     rd, q = d["readiness"], d["quality"]
-    return pdf.render("QAForge release readiness report", _meta(), [
+    return pdf.render("QAForge system checks report", _meta(), [
         pdf.section("Compliance checks", ["Check", "Result", "Severity", "Detail"],
                     [[c["title"], _result(c["passed"]), c["severity"], c["detail"]] for c in rd["checks"]], [4, 1, 1, 5],
                     note=f"Verdict: {'READY' if rd['ready'] else 'NOT READY'}"),
