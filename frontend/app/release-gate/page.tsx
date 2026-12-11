@@ -43,7 +43,7 @@ export default function ReleaseGate() {
 
       {pol && (
         <Card><CardHeader><CardTitle>Threshold (change-controlled in policy.yaml)</CardTitle></CardHeader><CardContent>
-          <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
+          <div className="grid grid-cols-2 gap-3 md:grid-cols-3">
             <Stat label="Minimum score" value={pol.min_score} />
             <Stat label="Max impact points" value={pol.max_impact_penalty} />
             <Stat label="CI evidence required" value={pol.require_ci_evidence ? "yes" : "no"} />
@@ -55,7 +55,7 @@ export default function ReleaseGate() {
       )}
 
       <Card><CardHeader><CardTitle>Recent runs</CardTitle></CardHeader><CardContent>
-        {!pol && !err ? <SkeletonRows /> : runs.length === 0 ? <Empty>No runs yet. Add the release-gate job to your pipeline, or evaluate the latest commit above.</Empty> : (
+        {!pol && !err ? <SkeletonRows /> : runs.length === 0 ? <Empty>No runs yet. Use &quot;Evaluate the latest commit&quot; above.</Empty> : (
           <Table><TableHeader><TableRow><TableHead>When</TableHead><TableHead>Commit</TableHead><TableHead>PR</TableHead><TableHead>Score</TableHead><TableHead>Impact</TableHead><TableHead>Verdict</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
             {runs.map((r) => (
               <TableRow key={r.id}>
