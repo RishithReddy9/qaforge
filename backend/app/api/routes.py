@@ -22,7 +22,7 @@ from app.llm.gateway import gateway, load_config
 from app.llm.providers import get_provider
 from app.mcp_client.gateway import mcp_gateway
 from app.rag.graph import graph_for_requirement
-from app.services import ops
+from app.services import assignments, my_work, ops
 from app.workflows import engine
 from app.workspaces import context as wsx
 
@@ -86,11 +86,39 @@ def stories() -> list[dict]:
         latest = {}
         for r in runs:
             latest.setdefault(r.subject, r)
+        assigned = assignments.for_project(project)
         out = []
         for r in reqs:
             lr = latest.get(r.external_id)
-            out.append({**_row(r, ("description",)), "latest_run": _row(lr) if lr else None})
+            out.append({**_row(r, ("description",)), "latest_run": _row(lr) if lr else None,
+                        "assignment": assignments.public(assigned.get(r.external_id))})
         return out
+
+
+@router.get("/my-work")
+def my_work_list(request: Request) -> list[dict]:
+    from app.governance.roles import resolve_user
+    return my_work.items(wsx.current(), resolve_user(request))
+
+
+@router.get("/people")
+def people() -> list[dict]:
+    return assignments.people(wsx.current())
+
+
+class AssignmentIn(BaseModel):
+    assignee: Optional[str] = Field(default=None, max_length=80)      # null: follow Jira
+    due: Optional[str] = Field(default=None, max_length=10)
+
+
+@router.put("/stories/{key}/assignment")
+def assign_story(key: str, body: AssignmentIn, request: Request) -> dict:
+    from app.governance.roles import require_role
+    user = require_role(request, "assigners")
+    try:
+        return assignments.change(wsx.current(), key, body.assignee, body.due, user)
+    except assignments.AssignmentError as e:
+        raise HTTPException(e.status, str(e))
 
 
 @router.get("/stories/{key}")
@@ -104,7 +132,8 @@ def story(key: str) -> dict:
         asm = s.scalars(select(Assumption).where(Assumption.story_key == key, Assumption.project == r.project)
                         .order_by(Assumption.created_at, Assumption.key)).all()
         return {"requirement": _row(r), "issue": issue, "runs": [_row(x) for x in runs],
-                "assumptions": [_row(a) for a in asm]}
+                "assumptions": [_row(a) for a in asm],
+                "assignment": assignments.public(assignments.for_project(r.project).get(key))}
 
 
 class AssumptionReview(BaseModel):

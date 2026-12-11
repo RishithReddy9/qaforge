@@ -22,7 +22,7 @@ app = MCPServer("atlassian-cloud")
 safe_tools(app)
 workspace_tools(app)
 SITE = os.getenv("ATLASSIAN_SITE_URL", "").rstrip("/")
-FIELDS = ["summary", "description", "issuetype", "status", "priority", "labels", "components", "project", "comment"]
+FIELDS = ["summary", "description", "issuetype", "status", "priority", "labels", "components", "project", "comment", "assignee", "duedate"]
 PRIO_TO_P = {"highest": "P1", "high": "P2", "medium": "P3", "low": "P4", "lowest": "P4"}
 P_TO_PRIO = {"P1": "Highest", "P2": "High", "P3": "Medium", "P4": "Low"}
 _api: Api | None = None
@@ -85,13 +85,17 @@ def normalize(issue: dict, with_comments: bool = True) -> dict:
            "acceptance_criteria": parse_acceptance_criteria(desc), "status": status,
            "priority": PRIO_TO_P.get(((f.get("priority") or {}).get("name") or "").lower(), "P3"),
            "module": _module(f), "labels": labels, "project": (f.get("project") or {}).get("key", ""),
+           # Jira Cloud leaves the email out when the person's privacy settings hide it
+           "assignee": {"name": (f.get("assignee") or {}).get("displayName", ""), "email": (f.get("assignee") or {}).get("emailAddress", "")},
+           "due": f.get("duedate") or "",
            "links": {}, "comments": []}
     if with_comments:
         for c in ((f.get("comment") or {}).get("comments") or []):
             body = c.get("body") or ""
             if isinstance(body, dict):
                 body = " ".join(re.findall(r'"text":\s*"([^"]*)"', str(body).replace("'", '"')))
-            out["comments"].append({"author": (c.get("author") or {}).get("displayName", "user"), "body": body})
+            out["comments"].append({"author": (c.get("author") or {}).get("displayName", "user"), "body": body,
+                                    "created": c.get("created", "")})
     return out
 
 

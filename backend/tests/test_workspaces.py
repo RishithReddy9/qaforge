@@ -349,3 +349,20 @@ def test_notices_are_only_those_of_a_workspace_the_person_belongs_to(people):
     assert people.tester.get("/api/notices", headers=in_ws(OTHER)).status_code == 403
     assert "private outage" not in people.tester.get("/api/notices", headers=in_ws("PAY")).text
     assert "private outage" in people.admin.get("/api/notices", headers=in_ws(OTHER)).text
+
+
+def test_my_work_and_assignments_stay_inside_the_workspace(people):
+    assert people.tester.get("/api/my-work", headers=in_ws(OTHER)).status_code == 403
+    assert people.tester.get("/api/people", headers=in_ws(OTHER)).status_code == 403
+    assert "SHOPB" not in people.tester.get("/api/my-work", headers=in_ws("PAY")).text
+    assert people.lead.put("/api/stories/SHOPB-1/assignment", json={"assignee": ""}, headers=in_ws("PAY")).status_code == 404
+
+
+def test_only_a_lead_or_admin_reassigns_a_story(people):
+    with session_scope() as s:
+        s.add(Requirement(project="PAY", external_id="PAY-9002", title="Assign me"))
+    body = {"assignee": "tess"}
+    assert people.tester.put("/api/stories/PAY-9002/assignment", json=body, headers=in_ws("PAY")).status_code == 403
+    assert people.lead.put("/api/stories/PAY-9002/assignment", json=body, headers=in_ws("PAY")).status_code == 200
+    with session_scope() as s:
+        s.execute(delete(Requirement).where(Requirement.external_id == "PAY-9002"))

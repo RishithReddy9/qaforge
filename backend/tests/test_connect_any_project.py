@@ -37,6 +37,7 @@ def systems():
     fake.J.update(seq=2, projects=[{"key": "LIB", "name": "City Library"}], issues={
         "LIB-1": issue("LIB-1", "Story", "Renew a loan", "A member can renew a loan once.\n\nh3. Acceptance criteria\n* AC-1: A renewed loan lasts 21 days."),
         "LIB-2": issue("LIB-2", "Bug", "Renewal ignores holds", "A held book can still be renewed.")})
+    fake.J["issues"]["LIB-1"]["fields"].update(assignee={"displayName": "Maya R", "emailAddress": "maya@library.test"}, duedate="2030-01-31")
     fake.C.update(spaces={"LIB": {"id": "200", "key": "LIB"}}, pages={})
     fake.GH.update(files={".github/workflows/ui-tests.yml": base64.b64encode(WORKFLOW.encode()).decode(),
                           "tests/conftest.py": base64.b64encode(b"QUARANTINE = 'quarantine.json'").decode()}, dispatched=0,
@@ -119,6 +120,8 @@ FLOW = textwrap.dedent("""
         assert [s["title"] for s in web.get("/api/stories", headers=ws).json()] == ["Renew a loan"]
         assert [d["title"] for d in web.get("/api/defects", headers=ws).json()] == ["Renewal ignores holds"]
         assert len(web.get("/api/ci/runs", headers=ws).json()) == 2
+        assigned = web.get("/api/stories", headers=ws).json()[0]["assignment"]
+        assert assigned["jira_name"] == "Maya R" and assigned["due"] == "2030-01-31", assigned
         print("SYNCED")
 
         check = web.get("/api/workspaces/LIB/github-check").json()

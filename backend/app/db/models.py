@@ -683,6 +683,21 @@ class ApprovalContent(Base):
     used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
 
 
+class Assignment(Base):
+    """Who is testing a story and by when. `jira_*` follows Jira; `chosen_*`, when not NULL, is a lead's choice."""
+    __tablename__ = "assignments"
+    project: Mapped[str] = mapped_column(String(20), primary_key=True)
+    story_key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    jira_name: Mapped[str] = mapped_column(String(200), default="")
+    jira_user: Mapped[str] = mapped_column(String(80), default="")
+    jira_due: Mapped[str] = mapped_column(String(10), default="")
+    done: Mapped[bool] = mapped_column(Boolean, default=False)
+    chosen_user: Mapped[Optional[str]] = mapped_column(String(80), nullable=True)
+    chosen_due: Mapped[Optional[str]] = mapped_column(String(10), nullable=True)
+    chosen_by: Mapped[str] = mapped_column(String(80), default="")
+    since: Mapped[datetime] = mapped_column(DateTime, default=utcnow)       # when the current assignee got it
+
+
 class WorkspaceDataPolicy(Base):
     __tablename__ = "workspace_data_policy"
     workspace_key: Mapped[str] = mapped_column(String(20), primary_key=True)

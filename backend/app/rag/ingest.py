@@ -14,6 +14,7 @@ from app.core.observability import span
 from app.db.models import Defect, Requirement, TeamMemory
 from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
+from app.services import assignments
 from app.rag import chunking
 from app.rag.graph import link
 from app.rag.retriever import retriever
@@ -65,6 +66,8 @@ def sync_issue(project: str, issue: dict, fixed: list[str] | None = None) -> lis
                 fixed.append(issue["key"])
             d.status = status
             d.body = {"description": issue.get("description", ""), "module": issue.get("module", "")}
+    if issue["type"] == "Story":
+        assignments.from_jira(project, issue)
     kind = "requirement" if issue["type"] == "Story" else "defect"
     if issue.get("module"):
         link(project, kind, issue["key"], "in_module", "module", issue["module"])

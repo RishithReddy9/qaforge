@@ -37,6 +37,7 @@ roles:
   governance_approvers: [lead, admin]    # approve or reject registry changes
   onboarding_approvers: [lead, admin]    # confirm an application profile (one-time onboarding)
   release_approvers: [lead, admin]       # override a blocked release gate (needs a written reason)
+  assigners: [lead, admin]               # change who is testing a story, and its due date
   four_eyes_gates: [heal, automation, publish_pr, quarantine]    # the decider must not be the person who started the run
 
 # Sign-in (app/auth, QAFORGE_AUTH=on). Roles themselves are in the roles section above.
