@@ -9,6 +9,7 @@ import { cn } from "@/lib/utils";
 import { MetricArea } from "../components/MetricArea";
 import { ErrorNote, PageHeader, SkeletonRows, Stat } from "../components/qf";
 import { Tabs, TabDef } from "../components/Tabs";
+import { useMay } from "../lib/auth";
 import { useLoad } from "../lib/useLoad";
 
 const STATE: Record<string, { label: string; variant: "teal" | "indigo" | "gray" | "rose" }> = {
@@ -80,7 +81,9 @@ function Azure({ services }: { services: any[] }) {
 
 export default function MetricsPage() {
   const [days, setDays] = useState(30);
-  const { data, error } = useLoad<any>(`/api/reports/metrics?days=${days}`, [days]);
+  const [all, setAll] = useState(false);
+  const admin = useMay("admin_actions");
+  const { data, error } = useLoad<any>(`/api/reports/metrics?days=${days}${all ? "&all=true" : ""}`, [days, all]);
   const tabs: TabDef[] = data ? [
     { id: "overview", label: "Overview", render: () => <Overview areas={data.areas} azure={data.azure} /> },
     ...data.areas.map((a: any) => ({ id: a.id, label: a.label, render: () => <MetricArea a={a} /> })),
@@ -89,6 +92,10 @@ export default function MetricsPage() {
   return (
     <div>
       <PageHeader eyebrow="AI oversight · Metrics" title="Metrics" kicker="What the AI costs, what the guardrails stopped, and how well it scores.">
+        {admin && <NativeSelect aria-label="Workspaces" value={all ? "all" : "one"} onChange={(e) => setAll(e.target.value === "all")}>
+          <option value="one">This workspace</option>
+          <option value="all">All workspaces</option>
+        </NativeSelect>}
         <NativeSelect aria-label="Period" value={String(days)} onChange={(e) => setDays(Number(e.target.value))}>
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>

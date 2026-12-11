@@ -335,14 +335,15 @@ def security(days: int = 30) -> dict:
 
 
 # ================================================================================ 13. cost and model usage
-def cost(days: int = 30) -> dict:
+def cost(days: int = 30, project: str = "") -> dict:
     from app.reporting.reports import redaction_statement, retention_statement
 
     from app.llm.providers import is_external
+    from app.reporting import metrics
 
     since = utcnow() - timedelta(days=days)
+    calls = metrics._calls(days, project)
     with session_scope() as s:
-        calls = list(s.scalars(select(LLMCall).where(LLMCall.created_at >= since)))
         redactions = [e.details.get("counts", {}) for e in s.scalars(select(GuardrailEvent).where(
             GuardrailEvent.ts >= since, GuardrailEvent.rule == "pii_redaction"))]
 
@@ -388,8 +389,9 @@ def cost(days: int = 30) -> dict:
                      empty="Nothing was sent to an external provider in this period."),
          pdf.section("What was redacted before reaching any model", ["Kind", "Items"], [[k, n] for k, n in redacted.most_common()], [6, 2],
                      empty="Nothing needed redacting.")],
-        note="Cost is calculated from token counts at the list prices in models.yaml; your invoice can differ. Embedding and "
-             f"speech-to-text calls are not counted. {retention_statement()}")
+        note=(f"Workspace {project}. " if project else "Every workspace. ")
+             + "Cost is calculated from token counts at the list prices in models.yaml; your invoice can differ. "
+             f"Speech-to-text calls are counted but not priced. {retention_statement()}")
 
 
 # ================================================================================ governance
@@ -467,7 +469,7 @@ CATALOGUE: dict[str, tuple[str, Any, str | None, bool]] = {
     "evals": ("Eval trend", eval_trend, None, False),
     "safety": ("Safety", safety, None, False),
     "security": ("Access and security", security, "admin_actions", False),
-    "cost": ("Cost and model usage", cost, "admin_actions", False),
+    "cost": ("Cost and model usage", cost, "admin_actions", True),
     "governance": ("Governance", governance, None, True),
     "observability": ("Observability", observability, None, True),
 }
@@ -483,6 +485,8 @@ def build(name: str, *, project: str = "", story: str = "", ci_run: str = "", da
         return signoff(project)
     if name == "evals":
         return eval_trend(max(days, 180))
+    if name == "cost":
+        return cost(days, project)
     if name in ("governance", "observability"):
         return CATALOGUE[name][1](days, project or wsx.current())
     return CATALOGUE[name][1](days)

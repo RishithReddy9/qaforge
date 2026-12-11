@@ -20,7 +20,8 @@ const STATE: Record<string, { label: string; variant: "teal" | "indigo" | "gray"
 
 export function ObservabilityPanel() {
   const [days, setDays] = useState(7);
-  const { data, error } = useLoad<any>(`/api/admin/observability?days=${days}`, [days]);
+  const [all, setAll] = useState(false);
+  const { data, error } = useLoad<any>(`/api/admin/observability?days=${days}${all ? "&all=true" : ""}`, [days, all]);
   const admin = useMay("admin_actions");
   const [result, setResult] = useState<{ ok: boolean; detail: string } | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,7 +46,10 @@ export function ObservabilityPanel() {
           {result && <p role="status" className={`rounded-lg px-3 py-2 ${result.ok ? "bg-teal-soft text-teal" : "bg-rose-soft text-rose"}`}>{result.detail}</p>}
         </CardContent>
       </Card>
-      <div className="flex justify-end">
+      <div className="flex flex-wrap justify-end gap-2">
+        {admin && <NativeSelect size="sm" aria-label="Workspaces" value={all ? "all" : "one"} onChange={(e) => setAll(e.target.value === "all")}>
+          <option value="one">This workspace</option><option value="all">All workspaces</option>
+        </NativeSelect>}
         <NativeSelect size="sm" aria-label="Period" value={String(days)} onChange={(e) => setDays(Number(e.target.value))}>
           <option value="1">Last 24 hours</option><option value="7">Last 7 days</option><option value="30">Last 30 days</option><option value="90">Last 90 days</option>
         </NativeSelect>

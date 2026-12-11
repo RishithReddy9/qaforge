@@ -57,7 +57,7 @@ retention_days:            # null = keep forever. The audit log is never purged 
   spans: 30
   guardrail_events: 180
   audit_events: null
-retention_autorun: false   # true = purge once a day in the background; otherwise run it from Admin -> Governance
+retention_autorun: true    # old traces and model records are purged once a day. The audit log is never purged automatically.
 
 # Test evidence (Test evidence page). It warns and never blocks: a person decides what to release.
 release_gate:

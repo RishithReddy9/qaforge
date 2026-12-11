@@ -29,6 +29,7 @@ from app.llm import pricing
 from app.sync import service as sync
 from app.workspaces import service as workspaces
 from app.services import app_settings
+from app.workflows import engine
 from app.workflows import automation, failure_triage, manual_bug, story_to_tests  # noqa: F401  (register workflows)
 
 log = logging.getLogger("qaforge")
@@ -63,7 +64,7 @@ def _housekeeping() -> None:
             registry.sync_registry()
             audit_seal.seal()
             if policy().get("retention_autorun") and time.time() - last_purge > 86400:
-                retention.purge(dry_run=False)
+                retention.purge(dry_run=False, automatic=True)
                 last_purge = time.time()
         except Exception as e:  # noqa: BLE001
             log.warning("housekeeping failed (will retry): %s", e)
@@ -79,6 +80,7 @@ async def lifespan(_: FastAPI):
     workspaces.adopt_env_settings()
     pricing.backfill()
     sync.recover_interrupted()
+    engine.recover_interrupted()
     log.info("QAForge starting")
     # fetches Jira, Confluence, code and CI for every workspace now, then every SYNC_INTERVAL_MINUTES
     threading.Thread(target=sync.scheduler, args=(_stop,), name="sync-scheduler", daemon=True).start()

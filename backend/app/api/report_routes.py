@@ -43,9 +43,11 @@ def coverage_pdf(ws: str = "") -> Response:
 
 
 @router.get("/metrics")
-def metrics_page(request: Request, days: int = 30) -> dict:
+def metrics_page(request: Request, days: int = 30, all: bool = False) -> dict:
     """Everything the Metrics page shows. Cost, security and the Azure setup view are only included for an admin."""
-    return metrics.build(wsx.current(), max(1, min(days, 90)), has_permission(request, "admin_actions"))
+    if all:
+        require_role(request, "admin_actions")                # figures of every workspace
+    return metrics.build(wsx.current(), max(1, min(days, 90)), has_permission(request, "admin_actions"), everything=all)
 
 
 def _detail(name: str, request: Request, ws: str, story: str, ci_run: str, days: int) -> dict:

@@ -35,6 +35,7 @@ from app.workspaces.context import internal_only
 from app.guardrails.input_guards import redactor
 from app.guardrails.output_guards import SchemaError, validate_schema
 from app.llm import pricing
+from app.llm.pricing import cost_of
 from app.llm.providers import get_provider, is_content_filter, is_external, is_retriable, is_unavailable
 
 log = logging.getLogger("qaforge.llm")
@@ -286,20 +287,36 @@ class LLMGateway:
             raise EmbeddingUnavailable("GenAI Lab is not configured (GENAILAB_BASE_URL / GENAILAB_API_KEY)")
         safe = [redactor.redact(t).text[:24000] for t in texts]
         vectors: list[list[float]] = []
+        tokens, started = 0, time.time()
         with span("embed", "llm", model=ref, n=len(texts)):
             try:
                 for i in range(0, len(safe), 64):
-                    v, _ = p.embed(model, safe[i:i + 64])
+                    v, used = p.embed(model, safe[i:i + 64])
                     vectors.extend(v)
+                    tokens += used
             except Exception as e:  # noqa: BLE001
+                self._record("embeddings", "embedding", provider_name, ref, [], False, False, tokens, 0,
+                             int((time.time() - started) * 1000), 0.0, False, "error", f"{type(e).__name__}: {e}")
                 raise EmbeddingUnavailable(f"{ref}: {type(e).__name__}: {e}") from e
+        self._record("embeddings", "embedding", provider_name, ref, [], False, False, tokens, 0,
+                     int((time.time() - started) * 1000), cost_of(ref, tokens, 0), False, "ok", "")
         arr = np.asarray(vectors, dtype=np.float32)
         return arr, ref
 
     def transcribe(self, filename: str, data: bytes) -> str:
-        provider_name, model = split_ref(load_config()["speech_to_text"]["primary"])
-        with span("transcribe", "llm", model=model):
-            return get_provider(provider_name).transcribe(model, filename, data)
+        ref = load_config()["speech_to_text"]["primary"]
+        provider_name, model = split_ref(ref)
+        started, status, error = time.time(), "ok", ""
+        try:
+            with span("transcribe", "llm", model=model):
+                return get_provider(provider_name).transcribe(model, filename, data)
+        except Exception as e:
+            status, error = "error", f"{type(e).__name__}: {e}"
+            raise
+        finally:
+            # billed by the minute, which is not known here: recorded as a call with no price
+            self._record("transcription", "speech", provider_name, ref, [], False, False, 0, 0,
+                         int((time.time() - started) * 1000), 0.0, False, status, error)
 
     # -------------------------------------------------------------------- persistence
     def _record(self, agent, tier, provider, model, attempts, external, sensitive, tin, tout, latency, cost,
@@ -307,12 +324,18 @@ class LLMGateway:
         from app.core.observability import current_run_id
         from app.db.models import LLMCall
         from app.db.session import session_scope
+        from app.db.models import LLMCallScope
+        from app.workspaces.context import active_key
         try:
             with session_scope() as s:
-                s.add(LLMCall(run_id=current_run_id(), agent=agent, tier=tier, provider=provider, model=model,
-                              fallback_used=fallback_used, fallback_reason=clean(fallback_reason)[:1000], attempts=clean(attempts),
-                              external=external, sensitive=sensitive, tokens_in=tin, tokens_out=tout,
-                              latency_ms=latency, cost_usd=cost, cache_hit=cache_hit, status=status, error=clean(error)))
+                call = LLMCall(run_id=current_run_id(), agent=agent, tier=tier, provider=provider, model=model,
+                               fallback_used=fallback_used, fallback_reason=clean(fallback_reason)[:1000], attempts=clean(attempts),
+                               external=external, sensitive=sensitive, tokens_in=tin, tokens_out=tout,
+                               latency_ms=latency, cost_usd=cost, cache_hit=cache_hit, status=status, error=clean(error))
+                s.add(call)
+                s.flush()
+                if project := active_key():
+                    s.add(LLMCallScope(call_id=call.id, project=project))
         except Exception as e:  # pragma: no cover
             log.debug("llm call record failed: %s", e)
 

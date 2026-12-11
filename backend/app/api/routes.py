@@ -671,12 +671,15 @@ def admin_llm(request: Request, limit: int = 100) -> dict:
 
 
 @router.get("/admin/observability")
-def observability_panel(days: int = 7) -> dict:
+def observability_panel(request: Request, days: int = 7, all: bool = False) -> dict:
     """Operations → Observability: model and tool health from QAForge's own records, and the Azure export."""
     from app.reporting import metrics
+    if all:
+        from app.governance.roles import require_role
+        require_role(request, "admin_actions")                # figures of every workspace
     days = max(1, min(days, 90))
     insights = next(x for x in metrics.azure(days) if x["name"] == "Application Insights")
-    return {"area": metrics.observe(days, wsx.current()), "azure": insights}
+    return {"area": metrics.observe(days, wsx.current(), everything=all), "azure": insights}
 
 
 @router.post("/admin/observability/test")

@@ -16,12 +16,11 @@ def test_the_system_card_claims_only_what_is_there(monkeypatch):
     assert "Content Safety" in str(reports.system_card_data()["safeguards"])
 
 
-def test_the_cost_report_does_not_claim_records_are_deleted_by_themselves(monkeypatch):
-    note = detail.cost(30)["note"]
-    assert "nothing is deleted by itself" in note and "Embedding" in note and "are kept for 90 days by default" not in note
-    from app.governance.policy import policy
-    monkeypatch.setattr(reports, "policy", lambda: {**policy(), "retention_autorun": True})
+def test_the_cost_report_says_what_really_happens_to_old_records(monkeypatch):
     assert "applied once a day" in detail.cost(30)["note"]
+    from app.governance.policy import policy
+    monkeypatch.setattr(reports, "policy", lambda: {**policy(), "retention_autorun": False})
+    assert "nothing is deleted by itself" in detail.cost(30)["note"]
 
 
 def test_agent_descriptions_do_not_claim_what_does_not_happen():

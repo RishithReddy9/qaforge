@@ -772,6 +772,13 @@ class PullRequestCheck(Base):
     checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class LLMCallScope(Base):
+    """Which workspace a model call belongs to (calls made outside a workflow run have no other way to say)."""
+    __tablename__ = "llm_call_scope"
+    call_id: Mapped[str] = mapped_column(String(60), primary_key=True)
+    project: Mapped[str] = mapped_column(String(20), index=True)
+
+
 class WorkspaceDataPolicy(Base):
     __tablename__ = "workspace_data_policy"
     workspace_key: Mapped[str] = mapped_column(String(20), primary_key=True)

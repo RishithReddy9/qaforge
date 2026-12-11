@@ -53,6 +53,7 @@ models:
   groq/openai/gpt-oss-20b:               {json_mode: true, tools: true, context: 131000, temperature: true, price_in: 0.075, price_out: 0.3}
   gemini/gemini-3.6-flash:               {json_mode: true, tools: true, context: 1000000, temperature: true, price_in: 0.75, price_out: 3.75}
   gemini/gemini-3.5-flash-lite:          {json_mode: true, tools: true, context: 1000000, temperature: true, price_in: 0.3, price_out: 2.5}
+  genailab/azure/genailab-maas-text-embedding-3-large: {price_in: 0.13, price_out: 0}
 
 # Available in GenAI Lab but not wired to a tier. Move any of these into a tier above to use it.
 available_unassigned:

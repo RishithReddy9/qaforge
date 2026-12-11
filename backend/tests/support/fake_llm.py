@@ -528,7 +528,7 @@ class FakeProvider:
         return ChatResponse(text=text, tokens_in=_est(messages), tokens_out=_est(text))
 
     def embed(self, model, texts):
-        return hash_embed(texts).tolist(), 0
+        return hash_embed(texts).tolist(), sum(len(t) // 4 + 1 for t in texts)
 
     def transcribe(self, model, filename, data):
         return MOCK_TRANSCRIPT

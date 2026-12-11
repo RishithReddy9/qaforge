@@ -167,6 +167,21 @@ def _execute(workflow: str, run_id: str, project: str, payload: Any, user: str) 
         audit("orchestrator", f"workflow_{status}", workflow, {"error": err} if err else {}, run_id=run_id)
 
 
+def recover_interrupted() -> list[str]:
+    """At start-up: anything still marked as running was cut off when QAForge stopped. Say so, so it can be started again.
+    Work waiting for an approval is untouched: it carries on when someone decides."""
+    from sqlalchemy import select
+    cut: list[str] = []
+    with session_scope() as s:
+        for wr in s.scalars(select(WorkflowRun).where(WorkflowRun.status == "running")):
+            wr.status, wr.ended_at = "failed", utcnow()
+            wr.error = f"QAForge restarted while this was running (at step '{wr.current_step}'). Start it again."
+            cut.append(wr.id)
+    for run_id in cut:
+        audit("system", "workflow_interrupted", run_id, {}, run_id=run_id)
+    return cut
+
+
 def save_result(run_id: str, **kv: Any) -> None:
     with session_scope() as s:
         wr = s.get(WorkflowRun, run_id)

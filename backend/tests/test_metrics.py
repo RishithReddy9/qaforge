@@ -101,11 +101,11 @@ def stat(a: dict, label: str):
 
 
 def test_the_page_shows_every_area_with_real_numbers():
-    calls_before = stat(metrics.observe(7, "PAY"), "Model calls")
-    _call(cost_usd=1.25)
-    page = metrics.build("PAY", 7, True)
+    calls_before = stat(metrics.observe(7, "PAY", everything=True), "Model calls")
+    _call(cost_usd=1.25)                                    # belongs to no workspace: only the all-workspace view has it
+    page = metrics.build("PAY", 7, True, everything=True)
     assert [a["id"] for a in page["areas"]] == ["cost", "guardrails", "evaluation"]
-    assert stat(metrics.observe(7, "PAY"), "Model calls") == calls_before + 1
+    assert stat(metrics.observe(7, "PAY", everything=True), "Model calls") == calls_before + 1
     spend = next(c for c in area(page, "cost")["charts"] if c["title"] == "Spend by agent")
     assert {"label": AGENT, "value": 1.25} in spend["data"] or any(d["label"] == "Everything else" for d in spend["data"])
     assert len(area(page, "cost")["charts"][0]["data"]) == 7        # one point per day, quiet days included

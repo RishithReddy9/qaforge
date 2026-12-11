@@ -17,12 +17,13 @@ TABLES = {"llm_calls": (LLMCall, LLMCall.created_at), "llm_cache": (LLMCacheEntr
           "audit_events": (AuditEvent, AuditEvent.ts)}
 
 
-def purge(dry_run: bool = True, user: str = "system") -> dict:
+def purge(dry_run: bool = True, user: str = "system", automatic: bool = False) -> dict:
+    """`automatic` is the daily run: it never touches the audit log, whatever the policy says."""
     days = policy().get("retention_days") or {}
     out: dict[str, dict] = {}
     with session_scope() as s:
         for key, (model, col) in TABLES.items():
-            d = days.get(key)
+            d = None if automatic and key == "audit_events" else days.get(key)
             if d is None:
                 out[key] = {"days": None, "purged": 0, "kept_forever": True}
                 continue

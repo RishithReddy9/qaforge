@@ -12,11 +12,11 @@ from datetime import timedelta
 from statistics import median
 from typing import Any, Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.core import observability
 from app.db.base import utcnow
-from app.db.models import EvalResult, GuardrailEvent, LLMCall, Span, WorkflowRun
+from app.db.models import Approval, LLMCallScope, EvalResult, GuardrailEvent, LLMCall, Span, WorkflowRun
 from app.db.session import session_scope
 from app.governance import registry
 from app.llm import pricing
@@ -90,14 +90,34 @@ def _model(ref: str) -> str:
     return ref.replace("genailab-maas-", "")
 
 
-def _calls(days: int) -> list[LLMCall]:
+def _calls(days: int, project: str = "") -> list[LLMCall]:
+    """The model calls of one workspace; '' = of every workspace (an admin's view)."""
+    query = select(LLMCall).where(LLMCall.created_at >= utcnow() - timedelta(days=days))
+    if project:
+        query = query.where(or_(LLMCall.run_id.in_(select(WorkflowRun.id).where(WorkflowRun.project == project)),
+                                LLMCall.id.in_(select(LLMCallScope.call_id).where(LLMCallScope.project == project))))
     with session_scope() as s:
-        return list(s.scalars(select(LLMCall).where(LLMCall.created_at >= utcnow() - timedelta(days=days))))
+        return list(s.scalars(query))
+
+
+def _hours(seconds: float) -> str:
+    return f"{seconds:.1f}s" if seconds < 90 else f"{seconds / 60:.0f} min" if seconds < 3600 else f"{seconds / 3600:.1f} h"
+
+
+def _times(runs: list[WorkflowRun]) -> tuple[list[float], list[float]]:
+    """For finished runs: seconds QAForge spent working, and seconds spent waiting for a person."""
+    done = [r for r in runs if r.ended_at and r.status == "completed"]
+    with session_scope() as s:
+        waits: dict[str, float] = defaultdict(float)
+        for a in s.scalars(select(Approval).where(Approval.run_id.in_([r.id for r in done]), Approval.decided_at.is_not(None))):
+            waits[a.run_id] += max(0.0, (a.decided_at - a.created_at).total_seconds())
+    working = [max(0.0, (r.ended_at - r.started_at).total_seconds() - waits[r.id]) for r in done]
+    return working, [waits[r.id] for r in done if waits[r.id]]
 
 
 # ------------------------------------------------------------------------------------------------ cost
-def cost(days: int) -> dict:
-    calls = _calls(days)
+def cost(days: int, project: str = "") -> dict:
+    calls = _calls(days, project)
     total = sum(c.cost_usd for c in calls)
     today = sum(c.cost_usd for c in calls if c.created_at.date() == utcnow().date())
     billable = [c for c in calls if not c.cache_hit and c.status == "ok" and c.tokens_in + c.tokens_out]
@@ -133,13 +153,14 @@ def cost(days: int) -> dict:
                      [[_model(m), *[(f"{p:g}" if p else "no price") for p in pricing.price_of(m)]] for m in prices], [6, 2, 2],
                      empty="No model has been called in this period.")],
         note="Calculated from token counts at the list prices in models.yaml. Your invoice can differ (a company gateway, "
-             "discounts, cached-input rates). Embeddings, speech-to-text and Azure safety services are not included.")
+             "discounts, cached-input rates). Speech-to-text (billed by the minute) and Azure safety services are not included.",
+        scope=project or "All workspaces")
 
 
 # ------------------------------------------------------------------------------------------------ observability
-def observe(days: int, project: str) -> dict:
+def observe(days: int, project: str, everything: bool = False) -> dict:
     since = utcnow() - timedelta(days=days)
-    calls = _calls(days)
+    calls = _calls(days, "" if everything else project)
     live = [c for c in calls if not c.cache_hit and c.status == "ok" and c.latency_ms]
     lat = [c.latency_ms for c in live]
     errors = sum(c.status == "error" for c in calls)
@@ -147,10 +168,15 @@ def observe(days: int, project: str) -> dict:
     fallbacks = sum(c.fallback_used for c in calls)
     cached = sum(c.cache_hit for c in calls)
     with session_scope() as s:
-        spans = list(s.execute(select(Span.kind, Span.name, Span.status, Span.duration_ms).where(Span.start >= since, Span.kind == "tool")).all())
-        runs = list(s.scalars(select(WorkflowRun).where(WorkflowRun.project == project, WorkflowRun.started_at >= since)))
+        tool_calls = select(Span.kind, Span.name, Span.status, Span.duration_ms).where(Span.start >= since, Span.kind == "tool")
+        mine = select(WorkflowRun).where(WorkflowRun.started_at >= since)
+        if not everything:
+            tool_calls = tool_calls.where(Span.run_id.in_(select(WorkflowRun.id).where(WorkflowRun.project == project)))
+            mine = mine.where(WorkflowRun.project == project)
+        spans = list(s.execute(tool_calls).all())
+        runs = list(s.scalars(mine))
     states = Counter(r.status for r in runs)
-    durations = [(r.ended_at - r.started_at).total_seconds() for r in runs if r.ended_at and r.status == "completed"]
+    working, waiting = _times(runs)
 
     by_tier: dict[str, list[LLMCall]] = defaultdict(list)
     for c in calls:
@@ -178,8 +204,9 @@ def observe(days: int, project: str) -> dict:
          _stat("Used a fallback model", _pct(fallbacks, len(calls)), "amber" if fallbacks else "teal", f"{fallbacks} call(s)"),
          _stat("Cache hit rate", _pct(cached, len(calls)), "navy", f"{cached} call(s)"),
          _stat("Workflow runs", len(runs), "navy",
-               f"{states.get('completed', 0)} done · {states.get('failed', 0)} failed · {states.get('waiting_approval', 0)} waiting ({project})"),
-         _stat("Typical run time", _secs(median(durations) * 1000) if durations else "-", "navy", "completed runs, including time waiting for approval")],
+               f"{states.get('completed', 0)} done · {states.get('failed', 0)} failed · {states.get('waiting_approval', 0)} waiting for a person"),
+         _stat("Processing time, typical", _hours(median(working)) if working else "-", "navy", "completed runs, not counting waiting"),
+         _stat("Waiting for approval, typical", _hours(median(waiting)) if waiting else "-", "navy", "runs that waited for a person")],
         [_chart("Model calls per day", "days", "count", _per_day(calls, lambda c: c.created_at, lambda c: 1, days), "No model calls in this period."),
          _chart("Failed calls per day", "days", "count", _per_day([c for c in calls if c.status == "error"], lambda c: c.created_at, lambda c: 1, days),
                 "No failed call in this period."),
@@ -189,7 +216,8 @@ def observe(days: int, project: str) -> dict:
         [pdf.section("By tier", ["Tier", "Calls", "p50", "p95", "Fallbacks", "Errors", "Content filter"], tier_rows, [3, 2, 2, 2, 2, 2, 2],
                      empty="No model calls."),
          pdf.section("Tool calls (Jira, GitHub, CI…)", ["Tool", "Calls", "p95", "Errors"], tool_rows, [6, 2, 2, 2], empty="No tool calls in this period.")],
-        note="Model and tool figures cover every workspace; workflow runs cover the current one.")
+        note="Every workspace." if everything else f"Workspace {project}. Tool calls made outside a workflow (such as syncing) are not counted here.",
+        scope="All workspaces" if everything else project)
 
 
 # ------------------------------------------------------------------------------------------------ guardrails
@@ -340,9 +368,9 @@ def azure(days: int) -> list[dict]:
 
 
 # ------------------------------------------------------------------------------------------------ everything
-def build(project: str, days: int, admin: bool) -> dict:
+def build(project: str, days: int, admin: bool, everything: bool = False) -> dict:
     """The Metrics page. `admin` adds cost and the Azure setup view. Observability is on the Operations page and
     governance and security have their own page."""
-    areas = ([cost(days)] if admin else []) + [guardrails(days), evaluation(days)]
+    areas = ([cost(days, "" if everything else project)] if admin else []) + [guardrails(days), evaluation(days)]
     return {"generated_at": utcnow().isoformat() + "Z", "days": days, "workspace": project, "areas": areas,
             "azure": azure(days) if admin else None}
