@@ -1,46 +1,15 @@
-"""Shared helpers for the mock MCP servers: JSON state that persists under data/mock_state/."""
+"""Shared helpers for QAForge's MCP servers: where they keep files, and which workspace a call is for."""
 from __future__ import annotations
 
 import contextvars
 import functools
 import inspect
-import json
 import os
-import shutil
-import threading
 from pathlib import Path
 from typing import Optional
 
 ROOT = Path(__file__).resolve().parents[1]
-SEED_DIR = ROOT / "seed"
-STATE_DIR = Path(os.getenv("QAFORGE_DATA_DIR", ROOT / "data")) / "mock_state"
-_lock = threading.Lock()
-
-
-def state_path(name: str) -> Path:
-    return STATE_DIR / f"{name}.json"
-
-
-def load_state(name: str) -> dict:
-    STATE_DIR.mkdir(parents=True, exist_ok=True)
-    p = state_path(name)
-    if not p.exists():
-        shutil.copy(SEED_DIR / f"{name}.json", p)
-    with _lock:
-        return json.loads(p.read_text(encoding="utf-8"))
-
-
-def save_state(name: str, data: dict) -> None:
-    with _lock:
-        tmp = state_path(name).with_suffix(".tmp")
-        tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-        tmp.replace(state_path(name))
-
-
-def contains(hay: str, needle: str) -> bool:
-    words = [w for w in needle.lower().split() if len(w) > 2]
-    h = hay.lower()
-    return all(w in h for w in words) if words else True
+STATE_DIR = Path(os.getenv("QAFORGE_DATA_DIR", ROOT / "data")) / "tool_state"
 
 
 # ------------------------------------------------------------------------------------------------ workspaces

@@ -53,7 +53,6 @@ def _int(name: str, default: int) -> int:
 class Settings:
     # --- general ---------------------------------------------------------------------------
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("QAFORGE_DATA_DIR", ROOT_DIR / "data")))
-    demo_mode: bool = field(default_factory=lambda: _bool("QAFORGE_DEMO_MODE", True))
     default_project: str = field(default_factory=lambda: os.getenv("QAFORGE_DEFAULT_PROJECT", "PAY"))
     api_port: int = field(default_factory=lambda: _int("QAFORGE_API_PORT", 8000))
     sample_app_port: int = field(default_factory=lambda: _int("SAMPLE_APP_PORT", 8100))
@@ -82,9 +81,8 @@ class Settings:
     llm_timeout_s: int = field(default_factory=lambda: _int("LLM_TIMEOUT_S", 90))
 
     # External fallback (Groq / Gemini) takes data outside TCS GenAI Lab.
-    # Default: on in demo mode, off otherwise. Can be forced with ALLOW_EXTERNAL_FALLBACK.
-    allow_external_fallback: bool = field(default_factory=lambda: _bool(
-        "ALLOW_EXTERNAL_FALLBACK", _bool("QAFORGE_DEMO_MODE", True)))
+    # Off unless ALLOW_EXTERNAL_FALLBACK=true.
+    allow_external_fallback: bool = field(default_factory=lambda: _bool("ALLOW_EXTERNAL_FALLBACK", False))
     llm_cache_enabled: bool = field(default_factory=lambda: _bool("LLM_CACHE_ENABLED", True))
 
     # --- guardrails ----------------------------------------------------------------------
@@ -112,9 +110,6 @@ class Settings:
     triage_confidence_threshold: float = field(default_factory=lambda: float(os.getenv("TRIAGE_CONFIDENCE_THRESHOLD", "0.7")))
 
     # --- integrations ----------------------------------------------------------------------
-    # mock = built-in mocks; real systems: ATLASSIAN_MODE=cloud, CI_MODE=github
-    atlassian_mode: str = field(default_factory=lambda: os.getenv("ATLASSIAN_MODE", "mock"))
-    ci_mode: str = field(default_factory=lambda: os.getenv("CI_MODE", "mock"))
     ci_poll_seconds: int = field(default_factory=lambda: _int("CI_POLL_SECONDS", 60))          # cloud CI cannot call us: we poll
     ci_auto_triage_hours: int = field(default_factory=lambda: _int("CI_AUTO_TRIAGE_HOURS", 6))  # only triage failures this fresh
     playwright_mcp_enabled: bool = field(default_factory=lambda: _bool("PLAYWRIGHT_MCP_ENABLED", False))
@@ -146,10 +141,6 @@ class Settings:
     @property
     def checkpoint_path(self) -> Path:
         return self.data_dir / "checkpoints.db"
-
-    @property
-    def mock_state_dir(self) -> Path:
-        return self.data_dir / "mock_state"
 
     @property
     def evidence_dir(self) -> Path:

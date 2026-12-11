@@ -118,7 +118,7 @@ def assess(facts: dict, policy: dict, ctx: dict) -> dict:
         low = [f"{p} {100 * c / t:.0f}%" for p, (c, t) in hits.items() if t and 100 * c / t < target]
         measured_pen = (max(0.0, target - pct) * 0.25 if total else 0) + 4 * len(absent)
         add("coverage", "Test coverage of the changed code (measured)", measured_pen, 20,
-            f"Measured by CI (run {cov['run_id']}{', demo data' if cov.get('demo') else ''}): "
+            f"Measured by CI (run {cov['run_id']}): "
             + (f"{pct:.0f}% of the lines in the changed files are covered (target {target}%)." if total else "none of the changed files appear in the report.")
             + (f" Not in the report at all: {', '.join(absent[:5])}." if absent else ""), low + absent, measured=True)
     else:

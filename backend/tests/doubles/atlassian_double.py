@@ -1,5 +1,4 @@
-"""Mock Atlassian MCP server (Jira + Confluence). Mirrors the shape of the official Atlassian Rovo MCP
-server so QAForge agents can switch to the real one with ATLASSIAN_MODE=real."""
+"""Jira + Confluence stand-in for the tests and evals: same tool names and shapes as mcp-servers/atlassian_cloud.py."""
 from __future__ import annotations
 
 import sys
@@ -7,7 +6,9 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _common import contains, load_state, save_state, workspace_tools, ws, ws_is_default, ws_value  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "mcp-servers"))
+from _common import workspace_tools, ws, ws_is_default, ws_value  # noqa: E402
+from _state import contains, load_state, save_state  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 app = MCPServer("atlassian-mock")

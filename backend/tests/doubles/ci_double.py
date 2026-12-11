@@ -1,4 +1,4 @@
-"""Mock CI MCP server (GitHub Actions stand-in): runs, logs, evidence, rerun and quarantine."""
+"""CI stand-in for the tests and evals: runs, logs, evidence, rerun, quarantine and coverage."""
 from __future__ import annotations
 
 import sys
@@ -6,7 +6,9 @@ from datetime import datetime
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _common import SEED_DIR, load_state, save_state, workspace_tools, ws  # noqa: E402
+sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "mcp-servers"))
+from _common import workspace_tools, ws  # noqa: E402
+from _state import SEED_DIR, load_state, save_state  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 app = MCPServer("ci-mock")

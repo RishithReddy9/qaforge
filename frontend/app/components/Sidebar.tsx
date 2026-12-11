@@ -89,7 +89,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             <>
               <div>Project: <span className="text-sidebar-foreground/90">{cfg.project}</span></div>
               <div>Models: GenAI Lab {cfg.providers.genailab ? "✓" : "✗"} · Azure {cfg.providers.azure ? "✓" : "✗"} · Groq {cfg.providers.groq ? "✓" : "✗"} · Gemini {cfg.providers.gemini ? "✓" : "✗"}</div>
-              <div>Jira: {cfg.atlassian_mode}</div>
+              <div>Jira: {cfg.jira_connected ? "connected" : "not connected"}</div>
             </>
           ) : <div>API offline</div>}
         </div>

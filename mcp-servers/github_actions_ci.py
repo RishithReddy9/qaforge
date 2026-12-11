@@ -1,6 +1,6 @@
 """Real cloud CI MCP server: GitHub Actions (REST API + the 'reports' artifact of each run).
 
-Same tool names and shapes as ci_mock.py. Run ids look like 'ui-tests#14' (workflow name + run number).
+Run ids look like 'ui-tests#14' (workflow name + run number).
 Nothing has to be installed or reachable from the internet: the pipeline runs on GitHub's machines and QAForge *polls*
 this API. Evidence per failed test comes from the artifact the workflow uploads: junit.xml + reports/dom/<test>.html
 (a DOM snapshot of every test) for this run and the last passing run.
@@ -38,6 +38,8 @@ _api: Api | None = None
 
 
 def repo_slug() -> str:
+    if not os.getenv("GITHUB_ACTIONS_TOKEN"):
+        raise ApiError("GitHub is not connected: an admin adds a token in Setup")
     repo = ws_value("github_repo", "GITHUB_REPO")
     if not repo or "/" not in repo:
         raise ApiError("GITHUB_REPO must look like owner/name (set the repository on the workspace)")
@@ -64,6 +66,8 @@ def api() -> Api:
 
 
 def gh(path: str, **kw):
+    if not os.getenv("GITHUB_ACTIONS_TOKEN"):
+        raise ApiError("GitHub is not connected: an admin adds a token in Setup")
     repo = repo_slug()
     return api().request(kw.pop("method", "GET"), f"/repos/{repo}{path}", headers={**GH_HEADERS, **kw.pop("headers", {})}, **kw)
 

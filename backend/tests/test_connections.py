@@ -13,7 +13,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from app.connections import store
-from app.core.config import connections_file, settings
+from app.core.config import connections_file
 from app.main import app
 
 client = TestClient(app)
@@ -152,15 +152,14 @@ def _clean():
 
 
 def test_secrets_are_write_only_and_saved_values_apply_live():
-    r = client.put("/api/connections", json={"values": {"ATLASSIAN_MODE": "cloud", "ATLASSIAN_SITE_URL": "https://t.atlassian.net/",
-                                                          "ATLASSIAN_EMAIL": "a@b.c", "ATLASSIAN_API_TOKEN": "TOPSECRET", "JIRA_PROJECT_KEY": "pay"}})
+    r = client.put("/api/connections", json={"values": {"ATLASSIAN_SITE_URL": "https://t.atlassian.net/",
+                                                          "ATLASSIAN_EMAIL": "a@b.c", "ATLASSIAN_API_TOKEN": "TOPSECRET"}})
     assert r.status_code == 200
     st = client.get("/api/connections").json()
     assert "TOPSECRET" not in json.dumps(st)
     assert st["jira"]["ATLASSIAN_API_TOKEN"] == {"kind": "secret", "set": True, "source": "saved"}
     assert st["jira"]["ATLASSIAN_SITE_URL"]["value"] == "https://t.atlassian.net"       # trailing slash removed
-    assert st["jira"]["JIRA_PROJECT_KEY"]["value"] == "PAY"
-    assert settings.atlassian_mode == "cloud"
+    assert store.jira_connected()
     assert "TOPSECRET" in connections_file().read_text()                                # on the server only
     client.put("/api/connections", json={"values": {"ATLASSIAN_API_TOKEN": ""}})        # blank = keep
     assert client.get("/api/connections").json()["jira"]["ATLASSIAN_API_TOKEN"]["set"]
@@ -169,7 +168,6 @@ def test_secrets_are_write_only_and_saved_values_apply_live():
 
 
 def test_validation_rejects_bad_values():
-    assert client.put("/api/connections", json={"values": {"CI_MODE": "bogus"}}).status_code == 422
     assert client.put("/api/connections", json={"values": {"GITHUB_REPO": "not a repo"}}).status_code == 422
     assert client.put("/api/connections", json={"values": {"NOT_A_KEY": "x"}}).status_code == 422
     assert client.put("/api/connections", json={"values": {"ATLASSIAN_SITE_URL": "ftp://x"}}).status_code == 422
@@ -200,8 +198,9 @@ def test_metadata_address_is_refused():
     assert not r["ok"] and "link-local" in r["detail"]
 
 
-def test_changed_selection_restarts_connectors_without_a_restart():
-    client.put("/api/connections", json={"values": {"CI_MODE": "github"}})
-    assert settings.ci_mode == "github"
-    client.post("/api/connections/reset", json={"keys": ["CI_MODE"]})
-    assert settings.ci_mode == "mock"
+def test_a_saved_token_connects_without_a_restart():
+    assert not store.github_connected()
+    client.put("/api/connections", json={"values": {"GITHUB_ACTIONS_TOKEN": "tok"}})
+    assert store.github_connected() and client.get("/api/config").json()["github_connected"]
+    client.post("/api/connections/reset", json={"keys": ["GITHUB_ACTIONS_TOKEN"]})
+    assert not store.github_connected()

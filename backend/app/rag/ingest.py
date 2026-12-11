@@ -95,7 +95,6 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
                 _seed_conventions(project, p)
         stats["pages"] = len(pages)
         # The test case library (QAForge's own)
-        library.seed_demo(project)
         cases = library.search(project, limit=5000)
         for c in cases:
             chunks.append(chunking.testcase_chunk(c))

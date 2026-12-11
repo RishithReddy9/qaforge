@@ -8,7 +8,6 @@ while a generated script is waiting for review, and "manual" otherwise.
 A result older than RESULT_MAX_AGE_DAYS counts as not run: last quarter's pass says nothing about this release."""
 from __future__ import annotations
 
-import json
 import os
 import re
 from datetime import timedelta
@@ -16,14 +15,12 @@ from typing import Optional
 
 from sqlalchemy import delete, literal_column, select
 
-from app.core.config import ROOT_DIR, settings
 from app.core.observability import audit
 from app.db.base import utcnow
 from app.db.models import Approval, CaseAutomation, Requirement, Script, TestCase, TestExecution, TestResult, TestRun, WorkflowRun
 from app.db.session import session_scope
 
 RESULTS = ("passed", "failed", "blocked")
-DEMO_FILE = ROOT_DIR / "seed" / "test_library.json"
 # two results can carry the same timestamp (Windows clock resolution): the one saved later is the newer one
 _NEWEST_EXECUTION = (TestExecution.executed_at.desc(), literal_column("test_executions.rowid").desc())
 _MARK = re.compile(r"@pytest\.mark\.case\(\s*['\"]([\w.-]+)['\"]\s*\)[^\n]*\n(?:\s*@[^\n]*\n)*\s*(?:async\s+)?def\s+(test_\w+)")
@@ -53,23 +50,6 @@ def search(project: str, module: str = "", limit: int = 200) -> list[dict]:
         q = select(TestCase).where(TestCase.project == project, TestCase.status == "published").order_by(TestCase.external_id)
         rows = [c for c in s.scalars(q) if not module or (c.module or "").startswith(module)]
         return [_brief(c) for c in rows[:limit]]
-
-
-def seed_demo(project: str) -> int:
-    """The demo project starts with a hand-written suite, like a team that already has tests. Demo data only."""
-    if project != settings.default_project or settings.atlassian_mode != "mock" or not DEMO_FILE.exists():
-        return 0
-    cases = [c for suite in json.loads(DEMO_FILE.read_text(encoding="utf-8"))["suites"].values() for c in suite]
-    added = 0
-    with session_scope() as s:
-        have = set(s.scalars(select(TestCase.external_id).where(TestCase.project == project)))
-        for c in cases:
-            if c["id"] not in have:
-                s.add(TestCase(project=project, case_key=c["id"], external_id=c["id"], title=c["title"], module=c.get("module", ""),
-                               priority=c.get("priority", "P2"), steps=c.get("steps", []), expected=c.get("expected", ""),
-                               source="human", status="published"))
-                added += 1
-    return added
 
 
 def publish(project: str, run_id: str, case_keys: list[str], approval_id: str) -> list[dict]:

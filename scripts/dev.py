@@ -14,7 +14,7 @@ Usage:  python scripts/dev.py <command>
   connect-check   test the connection to every real system enabled in .env (Jira, Confluence, GitHub, browser)
   seed-real   load the demo scenario into your real Jira / Confluence / GitHub Actions  (optional: one system name)
   browsers    install Playwright + Chromium so the sample app's UI tests can run
-  push-sample     upload changed sample-app files to your GitHub repo (CI_MODE=github), triggers a new CI run
+  push-sample     upload changed sample-app files to your GitHub repo, triggers a new CI run
   context-draft   draft project_context.yaml facts from ingested docs into project_context.draft.yaml (review, then paste)
   evals       run the evaluation suite and print a scorecard
   test        run the backend test suite (uses a test-only fake model, no keys needed)
@@ -113,7 +113,7 @@ def cmd_setup() -> None:
 def cmd_reset() -> None:
     for name in ("qaforge.db", "qaforge.db-wal", "qaforge.db-shm", "checkpoints.db", "checkpoints.db-wal", "checkpoints.db-shm"):
         (DATA / name).unlink(missing_ok=True)
-    shutil.rmtree(DATA / "mock_state", ignore_errors=True)
+    shutil.rmtree(DATA / "tool_state", ignore_errors=True)
     if (SAMPLE / ".git").exists():
         # delete branches created by QAForge
         out = subprocess.run(["git", "branch", "--list", "qaforge/*"], cwd=SAMPLE, capture_output=True, text=True).stdout
@@ -133,7 +133,7 @@ def cmd_ingest() -> None:
 
 
 def cmd_push_sample() -> None:
-    """Upload changed sample-app files (e.g. after merging a self-healing branch) to the GitHub repo used by CI_MODE=github."""
+    """Upload changed sample-app files (e.g. after merging a self-healing branch) to the GitHub repo."""
     run([PY, str(ROOT / "scripts" / "seed_real.py"), "github-push"], ROOT, check=False)
 
 

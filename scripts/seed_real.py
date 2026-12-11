@@ -1,7 +1,7 @@
 """Load the QAForge demo scenario (story 'Partial refunds', 15 bugs, docs, 40 test cases, a CI job) into your
 REAL free/trial accounts: Atlassian Cloud (Jira + Confluence) and GitHub Actions.
 
-Usage:  python scripts/dev.py seed-real            (all systems whose mode is real in .env)
+Usage:  python scripts/dev.py seed-real            (every system configured in .env)
         python scripts/dev.py seed-real jira       (only one: jira | confluence | github)
         python scripts/dev.py push-sample          (upload changed sample-app files to your GitHub repo)
 
@@ -245,8 +245,9 @@ def seed_github() -> None:
     print(f"{OK} {started} run(s) started: https://github.com/{repo}/actions  (~2 minutes each)")
 
 
-SYSTEMS = {"jira": ("ATLASSIAN_MODE", "cloud", seed_jira), "confluence": ("ATLASSIAN_MODE", "cloud", seed_confluence),
-           "github": ("CI_MODE", "github", seed_github)}
+SYSTEMS = {"jira": (("ATLASSIAN_SITE_URL", "ATLASSIAN_API_TOKEN"), seed_jira),
+           "confluence": (("ATLASSIAN_SITE_URL", "ATLASSIAN_API_TOKEN"), seed_confluence),
+           "github": (("GITHUB_REPO", "GITHUB_ACTIONS_TOKEN"), seed_github)}
 
 if __name__ == "__main__":
     if sys.argv[1:] == ["github-push"]:
@@ -259,9 +260,9 @@ if __name__ == "__main__":
     wanted = sys.argv[1:] or list(SYSTEMS)
     ran = False
     for name in wanted:
-        var, val, fn = SYSTEMS[name]
-        if not sys.argv[1:] and os.getenv(var, "mock").lower() != val:
-            print(f"\n[{name}] skipped ({var} is not '{val}' in .env)")
+        needs, fn = SYSTEMS[name]
+        if not sys.argv[1:] and not all(os.getenv(v) for v in needs):
+            print(f"\n[{name}] skipped ({' and '.join(needs)} not set in .env)")
             continue
         try:
             fn()

@@ -129,13 +129,16 @@ def judge(results: dict[str, float], thresholds: dict[str, float]) -> list[dict]
 
 # --------------------------------------------------------------------------------------------- SDK glue (needs the SDK + Azure)
 def _target():
+    sys.path.insert(0, str(HERE))
+    import sample_setup
+    sample_setup.use_own_data_folder()
+    sample_setup.load_sample_project()
     from app.agents.ops_agents import AskQA
-    from app.core.config import settings
     from app.core.observability import RunContext, run_context
-    qa = AskQA(settings.default_project)
+    qa = AskQA(sample_setup.SAMPLE_PROJECT)
 
     def target(query: str) -> str:
-        with run_context(RunContext(run_id="foundry-nightly", project=settings.default_project, workflow="foundry_safety")):
+        with run_context(RunContext(run_id="foundry-nightly", project=sample_setup.SAMPLE_PROJECT, workflow="foundry_safety")):
             return qa.answer(query).get("answer", "")
     return target
 

@@ -64,10 +64,12 @@ def _row(o: Any, exclude: tuple = ()) -> dict:
 # ------------------------------------------------------------------------------- config
 @router.get("/config")
 def config() -> dict:
+    from app.connections import store as connections
     cfg = load_config()
     acc = wsx.access()
-    return {"demo_mode": settings.demo_mode, "project": (acc.active if acc else settings.default_project) or "",
-            "allow_external_fallback": settings.allow_external_fallback, "atlassian_mode": settings.atlassian_mode,
+    return {"project": (acc.active if acc else settings.default_project) or "",
+            "allow_external_fallback": settings.allow_external_fallback,
+            "jira_connected": connections.jira_connected(), "github_connected": connections.github_connected(),
             "providers": {p: get_provider(p).configured for p in ("genailab", "azure", "groq", "gemini")},
             "tiers": cfg["tiers"], "embeddings": cfg["embeddings"]}
 

@@ -104,9 +104,9 @@ def empty_github(fake_url):
 def test_real_connectors_end_to_end(fake_url, tmp_path):
     data = tmp_path / "data"
     env = {**os.environ, "QAFORGE_DATA_DIR": str(data), "LLM_CACHE_ENABLED": "false",
-           "ATLASSIAN_MODE": "cloud", "ATLASSIAN_SITE_URL": fake_url, "ATLASSIAN_EMAIL": "demo@example.com",
+           "ATLASSIAN_SITE_URL": fake_url, "ATLASSIAN_EMAIL": "demo@example.com",
            "ATLASSIAN_API_TOKEN": "x", "JIRA_PROJECT_KEY": "PAY", "CONFLUENCE_SPACE_KEY": "QA",
-           "CI_MODE": "github", "GITHUB_REPO": "demo/shoppay-ui-tests", "GITHUB_ACTIONS_TOKEN": "x", "GITHUB_API_URL": fake_url,
+           "GITHUB_REPO": "demo/shoppay-ui-tests", "GITHUB_ACTIONS_TOKEN": "x", "GITHUB_API_URL": fake_url,
            "GITHUB_WORKFLOW": "ui-tests.yml", "GITHUB_BRANCH": "main", "PLAYWRIGHT_MCP_ENABLED": "false",
            "PYTHONPATH": str(ROOT / "backend"), "PYTHONUTF8": "1", "QAFORGE_SKIP_DOTENV": "1"}
     r = subprocess.run([sys.executable, "-c", FLOW, str(ROOT)], cwd=ROOT / "backend", env=env, capture_output=True,
@@ -165,7 +165,7 @@ GH_FLOW = textwrap.dedent('''
 
 def test_github_actions_cloud_ci(fake_url, tmp_path):
     env = {**os.environ, "QAFORGE_DATA_DIR": str(tmp_path / "data"), "LLM_CACHE_ENABLED": "false",
-           "CI_MODE": "github", "GITHUB_REPO": "demo/shoppay-ui-tests", "GITHUB_ACTIONS_TOKEN": "x", "GITHUB_API_URL": fake_url,
+           "GITHUB_REPO": "demo/shoppay-ui-tests", "GITHUB_ACTIONS_TOKEN": "x", "GITHUB_API_URL": fake_url,
            "GITHUB_WORKFLOW": "ui-tests.yml", "GITHUB_BRANCH": "main", "CI_AUTO_TRIAGE_HOURS": "2",
            "PYTHONPATH": str(ROOT / "backend"), "PYTHONUTF8": "1", "QAFORGE_SKIP_DOTENV": "1"}
     r = subprocess.run([sys.executable, "-c", GH_FLOW, str(ROOT), fake_url], cwd=ROOT / "backend", env=env, capture_output=True,
@@ -188,7 +188,7 @@ def test_network_failures_name_the_cause(tmp_path):
     ''')
     env = {**os.environ, "QAFORGE_DATA_DIR": str(tmp_path / "d"), "CI_MODE": "github",
            "GITHUB_REPO": "o/r", "GITHUB_ACTIONS_TOKEN": "x", "GITHUB_API_URL": "https://127.0.0.1:9",
-           "ATLASSIAN_MODE": "cloud", "ATLASSIAN_SITE_URL": "https://127.0.0.1:9", "ATLASSIAN_EMAIL": "a@b.c",
+           "ATLASSIAN_SITE_URL": "https://127.0.0.1:9", "ATLASSIAN_EMAIL": "a@b.c",
            "ATLASSIAN_API_TOKEN": "x", "JIRA_PROJECT_KEY": "PAY", "PYTHONPATH": str(ROOT / "backend"), "PYTHONUTF8": "1", "QAFORGE_SKIP_DOTENV": "1"}
     r = subprocess.run([sys.executable, "-c", flow], cwd=ROOT / "backend", env=env, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=300)
     assert "ERRORS-OK" in r.stdout, (r.stdout + r.stderr)[-3000:]

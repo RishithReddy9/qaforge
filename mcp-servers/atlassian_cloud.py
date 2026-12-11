@@ -2,10 +2,8 @@
 
 Talks to the Jira Cloud REST API (issues, enhanced JQL search /search/jql, comments, transitions) and the
 Confluence Cloud REST API v2 (spaces, pages) with an Atlassian account email + API token.
-Exposes the SAME tool names and shapes as atlassian_mock.py, so QAForge agents work unchanged.
-
 Env: ATLASSIAN_SITE_URL (https://<you>.atlassian.net), ATLASSIAN_EMAIL, ATLASSIAN_API_TOKEN,
-     JIRA_PROJECT_KEY (default PAY), CONFLUENCE_SPACE_KEY (default QA)
+     Which project and space to use comes from the workspace.
 """
 from __future__ import annotations
 
@@ -30,22 +28,29 @@ P_TO_PRIO = {"P1": "Highest", "P2": "High", "P3": "Medium", "P4": "Low"}
 _api: Api | None = None
 
 
+def connected() -> None:
+    if not (SITE and os.getenv("ATLASSIAN_EMAIL") and os.getenv("ATLASSIAN_API_TOKEN")):
+        raise ApiError("Jira is not connected: an admin adds the site URL, email and API token in Setup")
+
+
 def api() -> Api:
     global _api
+    connected()
     if _api is None:
         _api = Api(SITE, os.getenv("ATLASSIAN_EMAIL", ""), os.getenv("ATLASSIAN_API_TOKEN", ""))
     return _api
 
 
 def jira_project() -> str:
-    key = ws_value("jira_project", "JIRA_PROJECT_KEY", "PAY")
+    connected()
+    key = ws_value("jira_project", "JIRA_PROJECT_KEY")
     if not re.match(r"^[A-Za-z][A-Za-z0-9_]*$", key or ""):
         raise ApiError("this workspace has no valid Jira project")
     return key
 
 
 def space_key() -> str:
-    return ws_value("confluence_space", "CONFLUENCE_SPACE_KEY", "QA")
+    return ws_value("confluence_space", "CONFLUENCE_SPACE_KEY")
 
 
 def _own(key: str) -> str:
@@ -213,7 +218,8 @@ def _page(p: dict) -> dict:
 @app.tool()
 def confluence_search(query: str = "", updated_since_minutes: int = 0) -> dict:
     """List / search pages in the workspace's space. updated_since_minutes > 0 returns only recently changed pages."""
-    if ws() is not None and not space_key():
+    connected()
+    if not space_key():
         return {"pages": []}
     cutoff = (datetime.now(timezone.utc) - timedelta(minutes=updated_since_minutes)).isoformat() if updated_since_minutes else ""
     try:

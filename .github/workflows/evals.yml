@@ -47,13 +47,6 @@ jobs:
       - name: Load model settings from Key Vault
         env: { KEY_VAULT_NAME: "${{ vars.KEY_VAULT_NAME }}" }
         run: bash scripts/ci/kv_env.sh
-      - name: Build the demo data and knowledge base
-        env: { QAFORGE_DATA_DIR: "${{ runner.temp }}/qaforge-data", QAFORGE_SKIP_DOTENV: "1", PYTHONUTF8: "1" }
-        run: |
-          git config --global user.name "QAForge CI" && git config --global user.email "ci@localhost"
-          mkdir -p "$QAFORGE_DATA_DIR"
-          python seed/build_seed.py
-          python scripts/dev.py ingest
       - name: Run the evals
         id: run
         env: { QAFORGE_DATA_DIR: "${{ runner.temp }}/qaforge-data", QAFORGE_SKIP_DOTENV: "1", PYTHONUTF8: "1", DEEPEVAL_TELEMETRY_OPT_OUT: "YES" }

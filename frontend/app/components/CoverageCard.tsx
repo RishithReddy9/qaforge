@@ -18,7 +18,6 @@ export function CoverageCard() {
         <CardTitle>Code coverage</CardTitle>
         {c?.measured && (
           <CardAction className="flex items-center gap-2">
-            {c.demo && <Badge variant="amber">demo data</Badge>}
             <Badge variant="teal">measured by CI</Badge>
           </CardAction>
         )}

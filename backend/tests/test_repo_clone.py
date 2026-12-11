@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete
 
+from app.connections import discover
 from app.db.models import Workspace, WorkspaceMember
 from app.db.session import session_scope
 from app.main import app
@@ -57,6 +58,8 @@ def github(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_CLONE_URL", str(tmp_path / "hub"))
     monkeypatch.setenv("GITHUB_ACTIONS_TOKEN", TOKEN)
     monkeypatch.delenv("CODE_REPO_PATH", raising=False)
+    # with a token saved, a workspace may only name a repository that GitHub lists
+    monkeypatch.setattr(discover, "github_repos", lambda values: [{"key": "demo/shop"}, {"key": "demo/does-not-exist"}])
     return type("G", (), {"dev": dev, "bare": bare})
 
 

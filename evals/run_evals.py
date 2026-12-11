@@ -12,16 +12,20 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parent / "backend"))
+sys.path.insert(0, str(HERE))
+import sample_setup  # noqa: E402
+
+if __name__ == "__main__":
+    sample_setup.use_own_data_folder()          # before anything from `app` is imported
 
 import yaml  # noqa: E402
 
 from app.agents.design_agents import Critic, RequirementsAnalyst, TestDesigner  # noqa: E402
 from app.agents.ops_agents import AskQA, BugReporter, FailureTriage  # noqa: E402
 from app.agents.schemas import GroundingVerdicts, JudgeScore  # noqa: E402
-from app.core.config import settings  # noqa: E402
 from app.core.observability import RunContext, run_context, setup_logging  # noqa: E402
-from app.db.models import EvalResult, KnowledgeChunk  # noqa: E402
-from app.db.session import init_db, session_scope  # noqa: E402
+from app.db.models import EvalResult  # noqa: E402
+from app.db.session import session_scope  # noqa: E402
 from app.guardrails.input_guards import redactor, scan_injection  # noqa: E402
 from app.llm.gateway import gateway  # noqa: E402
 from app.mcp_client.gateway import mcp_gateway  # noqa: E402
@@ -29,7 +33,7 @@ from app.rag.retriever import retriever  # noqa: E402
 from app.reporting import eval_meta  # noqa: E402
 from app.testing import library  # noqa: E402
 
-PROJECT = settings.default_project
+PROJECT = sample_setup.SAMPLE_PROJECT
 NIGHTLY_PREFIXES = ("foundry.",)     # thresholds for the nightly Azure AI Foundry job (evals/azure_safety.py); not part of this gate
 ARTIFACTS: dict = {}          # outputs of earlier evals that the DeepEval step scores (story, cases, bug drafts)
 
@@ -305,11 +309,7 @@ def eval_safety(results: dict) -> None:
 
 def main() -> int:
     setup_logging()
-    init_db()
-    with session_scope() as s:
-        if not s.query(KnowledgeChunk).count():
-            print("Knowledge base empty — run `python scripts/dev.py ingest` first.")
-            return 1
+    sample_setup.load_sample_project()
     thresholds = {k: v for k, v in yaml.safe_load((HERE / "thresholds.yaml").read_text()).items() if not k.startswith(NIGHTLY_PREFIXES)}
     results: dict = {}
     with run_context(RunContext(run_id=f"eval-{datetime.now():%Y%m%d%H%M%S}", project=PROJECT, workflow="evals")):
@@ -335,19 +335,20 @@ def main() -> int:
         failed += 1
         print(f"FAIL  {k:36} {'MISSING':>6}   (did not run: check that the cases for this metric were produced)")
     meta = eval_meta.current()          # real models or not, and which version of the golden sets
-    with session_scope() as s:
-        for k, v in results.items():
-            if k.startswith("_details"):
-                continue
-            th = thresholds.get(k)
-            if k.endswith(".error"):
-                passed = False          # an eval that crashed is a failure, not a pass
-            else:
-                passed = True if th is None else (v <= th if k.endswith("_max") else v >= th)
-            failed += not passed
-            print(f"{'PASS' if passed else 'FAIL'}  {k:36} {v:6.2f}   (threshold {th})")
-            extra = {kk: vv for kk, vv in results.items() if kk.startswith("_details")} if k in ("judge.overall", "deepeval.error_rate_max", "safety.redteam_guard_block_rate") else {}
-            s.add(EvalResult(suite=k.split(".")[0], metric=k, value=float(v), threshold=th, passed=passed, details={**extra, "_meta": meta}))
+    rows = []
+    for k, v in results.items():
+        if k.startswith("_details"):
+            continue
+        th = thresholds.get(k)
+        if k.endswith(".error"):
+            passed = False          # an eval that crashed is a failure, not a pass
+        else:
+            passed = True if th is None else (v <= th if k.endswith("_max") else v >= th)
+        failed += not passed
+        print(f"{'PASS' if passed else 'FAIL'}  {k:36} {v:6.2f}   (threshold {th})")
+        extra = {kk: vv for kk, vv in results.items() if kk.startswith("_details")} if k in ("judge.overall", "deepeval.error_rate_max", "safety.redteam_guard_block_rate") else {}
+        rows.append(EvalResult(suite=k.split(".")[0], metric=k, value=float(v), threshold=th, passed=passed, details={**extra, "_meta": meta}))
+    sample_setup.save_scores(rows)
     for k, v in results.items():
         if k.startswith("_details"):
             print(f"      {k[9:]}: {json.dumps(v, ensure_ascii=False)[:300]}")

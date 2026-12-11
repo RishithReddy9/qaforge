@@ -1,6 +1,6 @@
 """Connection settings saved from the UI. They live in <data dir>/connections.json (owner-only file permissions) and override
-.env. Secrets are write-only: the API reports that one is set, never its value. Changes apply immediately: environment and
-settings are updated and the MCP server processes are restarted on their next use."""
+.env. Secrets are write-only: the API reports that one is set, never its value. Changes apply immediately: the environment is
+updated and the MCP server processes are restarted on their next use."""
 from __future__ import annotations
 
 import json
@@ -9,20 +9,22 @@ from typing import Any, Optional
 
 from dotenv import dotenv_values
 
-from app.core.config import ROOT_DIR, connections_file, settings
+from app.core.config import ROOT_DIR, connections_file
 from app.core.observability import audit
 
 SYSTEMS: dict[str, dict[str, str]] = {
-    "jira": {"ATLASSIAN_MODE": "mode", "ATLASSIAN_SITE_URL": "text", "ATLASSIAN_EMAIL": "text", "ATLASSIAN_API_TOKEN": "secret",
-             "JIRA_PROJECT_KEY": "text", "CONFLUENCE_SPACE_KEY": "text"},
-    "github": {"CI_MODE": "mode", "GITHUB_REPO": "text", "GITHUB_ACTIONS_TOKEN": "secret", "GITHUB_WORKFLOW": "text",
-               "GITHUB_BRANCH": "text"},
-    "general": {"QAFORGE_DEFAULT_PROJECT": "text"},
+    "jira": {"ATLASSIAN_SITE_URL": "text", "ATLASSIAN_EMAIL": "text", "ATLASSIAN_API_TOKEN": "secret"},
+    "github": {"GITHUB_ACTIONS_TOKEN": "secret"},
 }
-MODES = {"ATLASSIAN_MODE": {"mock", "cloud"}, "CI_MODE": {"mock", "github"}}
 ALL_KEYS = {k: kind for system in SYSTEMS.values() for k, kind in system.items()}
-DEFAULTS = {"ATLASSIAN_MODE": "mock", "CI_MODE": "mock", "JIRA_PROJECT_KEY": "PAY",
-            "CONFLUENCE_SPACE_KEY": "QA", "GITHUB_WORKFLOW": "ui-tests.yml", "GITHUB_BRANCH": "main", "QAFORGE_DEFAULT_PROJECT": "PAY"}
+
+
+def jira_connected() -> bool:
+    return all(os.getenv(k) for k in SYSTEMS["jira"])
+
+
+def github_connected() -> bool:
+    return all(os.getenv(k) for k in SYSTEMS["github"])
 
 
 def _saved() -> dict[str, str]:
@@ -49,7 +51,7 @@ def _dotenv() -> dict[str, str]:
 
 
 def effective(key: str) -> str:
-    return os.environ.get(key, "") or DEFAULTS.get(key, "")
+    return os.environ.get(key, "")
 
 
 def status() -> dict[str, Any]:
@@ -58,7 +60,7 @@ def status() -> dict[str, Any]:
     for system, fields in SYSTEMS.items():
         rows = {}
         for k, kind in fields.items():
-            src = "saved" if k in saved else ("env" if k in env else ("default" if k in DEFAULTS else "empty"))
+            src = "saved" if k in saved else ("env" if k in env else "empty")
             if kind == "secret":
                 rows[k] = {"kind": kind, "set": bool(os.environ.get(k)), "source": src}
             else:
@@ -75,18 +77,10 @@ def _clean(key: str, value: Any) -> Optional[str]:
         return None                                    # blank secret field = keep what is saved
     if v == "__clear__":
         return ""
-    if kind == "mode" and v not in MODES[key]:
-        raise ValueError(f"{key} must be one of: {', '.join(sorted(MODES[key]))}")
     if key == "ATLASSIAN_SITE_URL" and v:
         if not v.startswith(("https://", "http://")):
             raise ValueError(f"{key} must start with https://")
         v = v.rstrip("/")
-    if key == "GITHUB_REPO" and v and not (v.count("/") == 1 and " " not in v):
-        raise ValueError("GITHUB_REPO must look like owner/name")
-    if key in ("JIRA_PROJECT_KEY", "QAFORGE_DEFAULT_PROJECT") and v:
-        v = v.upper()
-        if not v.replace("_", "").isalnum():
-            raise ValueError(f"{key} may contain only letters, digits and underscores")
     return v[:500]
 
 
@@ -128,8 +122,5 @@ def reset(keys: list[str], user: str = "system") -> dict:
 def apply_live() -> None:
     for k, v in _saved().items():
         os.environ[k] = v
-    settings.atlassian_mode = effective("ATLASSIAN_MODE")
-    settings.ci_mode = effective("CI_MODE")
-    settings.default_project = effective("QAFORGE_DEFAULT_PROJECT") or settings.default_project
     from app.mcp_client.gateway import mcp_gateway
     mcp_gateway.reset()

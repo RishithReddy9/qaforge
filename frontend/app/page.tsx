@@ -33,24 +33,24 @@ export default function Dashboard() {
   const [impact, setImpact] = useState<any>(null);
   const [busy, setBusy] = useState("");
   const { data: allApprovals } = usePoll<any[]>("/api/approvals?status=all", 8000, () => true);
-  const { data: conns } = usePoll<any>("/api/connections", 15000, () => true);
+  const { data: cfg } = usePoll<any>("/api/config", 15000, () => true);
   const { data: gateRuns } = usePoll<any[]>("/api/gate/runs", 15000, () => true);
   const { data: ci } = usePoll<any[]>("/api/ci/runs", 8000, () => true);
   const { data: ready } = usePoll<any>("/api/governance/readiness", 20000, () => true);
   const { data: redteam } = usePoll<any>("/api/safety/latest", 20000, () => true);
   const { data: evalRows } = usePoll<any[]>("/api/admin/evals", 20000, () => true);
   const evals = (() => { const m = new Map<string, any>(); evalRows?.forEach((e) => { if (!m.has(e.metric)) m.set(e.metric, e); }); return [...m.values()]; })();
-  const realConn = conns ? ["ATLASSIAN_MODE", "CI_MODE"].some((k) => Object.values<any>(conns).some((sys) => sys[k] && sys[k].value && sys[k].value !== "mock")) : false;
+  const connected = !!(cfg?.jira_connected && cfg?.github_connected);
   const decided = (allApprovals || []).some((a) => a.status !== "pending");
   const failed = (ci || []).flatMap((r) => r.results.filter((x: any) => x.status === "failed"));
   const checklist = [
-    { done: realConn, label: "Connect your tools", hint: "Jira, GitHub and a model. Optional: demo data works without them.", href: "/connections", cta: "Open Setup" },
+    { done: connected, label: "Connect your tools", hint: "Jira, GitHub and a model.", href: "/connections", cta: "Open Setup" },
     { done: (runs?.length ?? 0) > 0, label: "Generate your first tests", hint: "Pick a story and let the agents draft test cases.", href: "/stories", cta: "Open Stories" },
     { done: decided, label: "Make your first approval", hint: "Review what the agent proposes and approve or reject it.", href: "/review", cta: "Open Review queue" },
     { done: (gateRuns?.length ?? 0) > 0, label: "Check a release", hint: "Score a change before it goes to production.", href: "/release-gate", cta: "Open Release gate" },
   ];
   const doneCount = checklist.filter((c) => c.done).length;
-  const loaded = !!(runs && allApprovals && conns);
+  const loaded = !!(runs && allApprovals && cfg);
   const needs = [
     ...(approvals?.length ? [{ tone: "amber", count: approvals.length, text: `${approvals.length} approval${approvals.length > 1 ? "s" : ""} waiting for a person`, href: "/review", cta: "Review" }] : []),
     ...(failed.length ? [{ tone: "rose", count: failed.length, text: `${failed.length} failed test${failed.length > 1 ? "s" : ""} to triage`, href: "/triage", cta: "Triage" }] : []),

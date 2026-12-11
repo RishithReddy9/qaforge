@@ -100,7 +100,6 @@ def test_eval_suite_scores_deepeval_metrics_and_keys_match_the_gate(scripted, mo
     ev.eval_triage(results)
     ev.eval_story(results)
     assert ev.ARTIFACTS["cases"] and ev.ARTIFACTS.get("bugs"), "earlier evals must leave artifacts for DeepEval"
-    monkeypatch.setattr(ev, "settings", types.SimpleNamespace(default_project=ev.PROJECT))
     out: dict = {}
     ev.eval_deepeval(out)
     gate = yaml.safe_load((Path(ev.HERE) / "thresholds.yaml").read_text())

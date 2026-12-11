@@ -8,6 +8,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
+from app.connections.store import github_connected, jira_connected  # noqa: E402
 from app.core.config import settings  # noqa: E402
 from app.mcp_client.gateway import mcp_gateway  # noqa: E402
 
@@ -18,7 +19,7 @@ G, R, Y, E = "\033[32m", "\033[31m", "\033[33m", "\033[0m"
 
 def check(name: str, enabled: bool, tool: str, args: dict, ok_fn, hint: str) -> bool:
     if not enabled:
-        print(f"{Y}SKIP{E}  {name:22} (mock mode)")
+        print(f"{Y}SKIP{E}  {name:22} (not configured)")
         return True
     try:
         res = mcp_gateway.call("connect_check", tool, args, timeout=120)
@@ -68,13 +69,13 @@ def azure_check() -> bool:
 
 results = [
     azure_check(),
-    check("Jira (Atlassian Cloud)", settings.atlassian_mode == "cloud", "jira.search", {"limit": 5},
+    check("Jira (Atlassian Cloud)", jira_connected(), "jira.search", {"limit": 5},
           lambda r: f"{r.get('total', 0)} issues visible in {os.getenv('JIRA_PROJECT_KEY', 'PAY')}",
           "check ATLASSIAN_SITE_URL / ATLASSIAN_EMAIL / ATLASSIAN_API_TOKEN and that project key exists"),
-    check("Confluence", settings.atlassian_mode == "cloud", "confluence.search", {"query": ""},
+    check("Confluence", jira_connected(), "confluence.search", {"query": ""},
           lambda r: f"{len(r.get('pages', []))} pages in space {os.getenv('CONFLUENCE_SPACE_KEY', 'QA')}",
           "create the space (key QA) or run: python scripts/dev.py seed-real confluence"),
-    check("GitHub Actions", settings.ci_mode == "github", "ci.list_runs", {},
+    check("GitHub Actions", github_connected(), "ci.list_runs", {},
           lambda r: f"{len(r.get('runs', []))} runs of {os.getenv('GITHUB_WORKFLOW', 'ui-tests.yml')} in {os.getenv('GITHUB_REPO')}",
           "check GITHUB_REPO (owner/name) and GITHUB_ACTIONS_TOKEN (Actions + Contents read/write); run: dev.py seed-real github"),
     check("Browser (Playwright MCP)", settings.playwright_mcp_enabled, "browser.browser_navigate",

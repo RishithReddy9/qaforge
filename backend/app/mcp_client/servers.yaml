@@ -6,30 +6,15 @@
 # auto_allowed_writes: reversible / low-risk writes allowed without approval, still audited
 
 servers:
-  # ---- Jira + Confluence ------------------------------------------------------------------
+  # ---- Jira + Confluence (Atlassian Cloud REST) --------------------------------------------
   atlassian:
-    enabled_if: "ATLASSIAN_MODE!=cloud"
-    transport: stdio
-    command: python
-    args: [mcp-servers/atlassian_mock.py]
-    namespaces: [jira, confluence]
-  atlassian_cloud:
-    # Real Atlassian Cloud (Jira REST + Confluence REST v2) with email + API token
-    enabled_if: "ATLASSIAN_MODE==cloud"
     transport: stdio
     command: python
     args: [mcp-servers/atlassian_cloud.py]
     namespaces: [jira, confluence]
 
-  # ---- CI -----------------------------------------------------------------------------------
+  # ---- CI: GitHub Actions ------------------------------------------------------------------
   ci:
-    enabled_if: "CI_MODE!=github"
-    transport: stdio
-    command: python
-    args: [mcp-servers/ci_mock.py]
-    namespaces: [ci]
-  github_actions:
-    enabled_if: "CI_MODE==github"
     transport: stdio
     command: python
     args: [mcp-servers/github_actions_ci.py]

@@ -84,19 +84,19 @@ def _validate(key: str, data: dict) -> dict:
 
 
 def _check_exists(key: str, fields: dict) -> None:
-    """With a real system connected, every picked value must exist there: a typo cannot silently point a workspace
-    at nothing (or at somebody else's project). Demo (mock) systems are not checked."""
-    from app.connections import discover
+    """With a system connected, every picked value must exist there: a typo cannot silently point a workspace
+    at nothing (or at somebody else's project)."""
+    from app.connections import discover, store
 
     def must_contain(label: str, value: str, items: list[dict]) -> None:
         if value and value.lower() not in {str(i["key"]).lower() for i in items}:
             raise WorkspaceError(f"{label} '{value}' was not found with the saved connection")
 
     try:
-        if settings.atlassian_mode == "cloud":
+        if store.jira_connected():
             must_contain("Jira project", key, discover.jira_projects({}))
             must_contain("Confluence space", fields["confluence_space"], discover.confluence_spaces({}))
-        if settings.ci_mode == "github" and fields["github_repo"]:
+        if store.github_connected() and fields["github_repo"]:
             must_contain("GitHub repository", fields["github_repo"], discover.github_repos({}))
     except discover.DiscoverError as e:
         raise WorkspaceError(f"Could not check the selection against the connected system: {e}", 502)
@@ -189,27 +189,26 @@ def best_match(options: list[dict], key: str, name: str) -> Optional[str]:
     return top[1] if top[0] >= 0.5 else None
 
 
-DEMO_CHOICES = {"jira": [{"key": "PAY", "name": "ShopPay"}], "spaces": [{"key": "QA", "name": "ShopPay QA"}]}
-
-
 def choices() -> dict:
-    """What the wizard can pick from, per connected system. A system that cannot be reached reports why."""
-    from app.connections import discover
+    """What the wizard can pick from, per connected system. A system that cannot be reached says why."""
+    from app.connections import discover, store
     out: dict = {"jira_projects": [], "confluence_spaces": [], "github_repos": [], "errors": []}
 
-    def load(slot: str, live: bool, fn, demo: list) -> None:
-        if not live:
-            out[slot] = demo
-            return
+    def load(slot: str, fn) -> None:
         try:
             out[slot] = fn({})
         except discover.DiscoverError as e:
             out["errors"].append(f"{slot.replace('_', ' ')}: {e}")
 
-    cloud = settings.atlassian_mode == "cloud"
-    load("jira_projects", cloud, discover.jira_projects, DEMO_CHOICES["jira"])
-    load("confluence_spaces", cloud, discover.confluence_spaces, DEMO_CHOICES["spaces"])
-    load("github_repos", bool(os.getenv("GITHUB_ACTIONS_TOKEN")), discover.github_repos, [])
+    if store.jira_connected():
+        load("jira_projects", discover.jira_projects)
+        load("confluence_spaces", discover.confluence_spaces)
+    else:
+        out["errors"].append("Jira is not connected yet: do step 1 first.")
+    if store.github_connected():
+        load("github_repos", discover.github_repos)
+    else:
+        out["errors"].append("GitHub is not connected yet: do step 1 first.")
     return out
 
 
@@ -227,6 +226,7 @@ def suggest(jira_project: str, name: str = "") -> dict:
 # ------------------------------------------------------------------------------------------------ set-up health
 def health() -> dict:
     """What is still missing, in the order a person would fix it."""
+    from app.connections import store
     from app.llm.providers import get_provider
 
     items: list[dict] = []
@@ -237,22 +237,17 @@ def health() -> dict:
     providers = [p for p in ("genailab", "azure", "groq", "gemini") if get_provider(p).configured]
     add("model", "A real model provider is configured", providers,
         ", ".join(providers) if providers else "set GENAILAB_API_KEY, AZURE_FOUNDRY_API_KEY, GROQ_API_KEY or GEMINI_API_KEY in .env", 1)
-    for cid, title, live, needed in (
-            ("jira", "Jira and Confluence", settings.atlassian_mode == "cloud", ("ATLASSIAN_SITE_URL", "ATLASSIAN_EMAIL", "ATLASSIAN_API_TOKEN")),
-            ("github", "GitHub", settings.ci_mode == "github", ("GITHUB_ACTIONS_TOKEN",))):
-        missing = [k for k in needed if not os.getenv(k)]
-        if live:
-            add(cid, f"{title} connected", not missing, "credentials saved" if not missing else f"missing: {', '.join(missing)}", 1)
-        else:
-            add(cid, f"{title} connected", False, "using built-in demo data", 1, required=False)
+    for cid, title in (("jira", "Jira and Confluence"), ("github", "GitHub")):
+        missing = [k for k in store.SYSTEMS[cid] if not os.getenv(k)]
+        add(cid, f"{title} connected", not missing, "credentials saved" if not missing else f"missing: {', '.join(missing)}", 1)
     spaces = list_workspaces()
     add("workspace", "A workspace exists", spaces, f"{len(spaces)} workspace(s)", 2)
     with session_scope() as s:
         for w in spaces:
             k = w["key"]
             if not w["is_default"]:
-                wanted = [("confluence_space", "Confluence space", settings.atlassian_mode == "cloud"),
-                          ("github_repo", "repository", settings.ci_mode == "github")]
+                wanted = [("confluence_space", "Confluence space", store.jira_connected()),
+                          ("github_repo", "repository", store.github_connected())]
                 gaps = [label for f, label, needed in wanted if needed and not w[f]]
                 if not w["github_repo"] and not w["source_path"]:
                     gaps.append("repository (or source folder)")

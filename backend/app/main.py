@@ -36,11 +36,12 @@ _stop = threading.Event()
 
 
 def _ci_poller() -> None:
-    """Cloud CI cannot reach localhost: look for new finished runs every CI_POLL_SECONDS and triage their failures."""
+    """CI cannot call us: once GitHub is connected, look for new finished runs every CI_POLL_SECONDS and triage failures."""
+    from app.connections.store import github_connected
     from app.services.ops import poll_ci_once
     time.sleep(15)                       # let the first sync finish
     while not _stop.is_set():
-        for key in workspaces.all_keys():
+        for key in workspaces.all_keys() if github_connected() else []:
             try:
                 r = poll_ci_once(key)
                 if r.get("triage_started"):
@@ -76,13 +77,11 @@ async def lifespan(_: FastAPI):
     workspaces.ensure_default()
     pricing.backfill()
     sync.recover_interrupted()
-    log.info("QAForge starting (demo_mode=%s)", settings.demo_mode)
+    log.info("QAForge starting")
     # fetches Jira, Confluence, code and CI for every workspace now, then every SYNC_INTERVAL_MINUTES
     threading.Thread(target=sync.scheduler, args=(_stop,), name="sync-scheduler", daemon=True).start()
     threading.Thread(target=_housekeeping, daemon=True).start()
-    if settings.ci_mode == "github":
-        threading.Thread(target=_ci_poller, daemon=True).start()
-        log.info("Cloud CI (GitHub Actions): polling every %ss", settings.ci_poll_seconds)
+    threading.Thread(target=_ci_poller, daemon=True).start()
     yield
     _stop.set()
     from app.mcp_client.gateway import mcp_gateway

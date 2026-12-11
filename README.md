@@ -122,7 +122,7 @@ python scripts/dev.py test        # backend tests (offline, test-only fake model
 python scripts/dev.py check       # compile + tests + evals quality gate
 python scripts/dev.py mcp-tools   # list tools of every enabled MCP server
 python scripts/dev.py connect-check   # test real Jira / Confluence / CI / browser connections
-python scripts/dev.py push-sample     # upload changed sample-app files to your GitHub repo (CI_MODE=github)
+python scripts/dev.py push-sample     # upload changed sample-app files to your GitHub repo
 python scripts/dev.py seed-real   # load the demo scenario into your real tools
 python scripts/dev.py context-draft   # draft project_context.yaml facts from your Confluence pages (review, then paste)
 ```
@@ -138,15 +138,14 @@ Follow **[docs/REAL_TOOLS_SETUP.md](docs/REAL_TOOLS_SETUP.md)**: free Atlassian 
 GitHub Actions as cloud CI and Microsoft's Playwright MCP. In short:
 
 ```bash
-# set ATLASSIAN_MODE=cloud, CI_MODE=github, PLAYWRIGHT_MCP_ENABLED=true + credentials in .env
+# set the Atlassian and GitHub credentials in .env or on the Setup page; PLAYWRIGHT_MCP_ENABLED=true for the browser
 python scripts/dev.py browsers        # Playwright + Chromium (real browser)
 python scripts/dev.py connect-check   # PASS/FAIL per system
 python scripts/dev.py seed-real       # demo data into your Jira, Confluence and GitHub
 python scripts/dev.py reset && python scripts/dev.py dev
 ```
 
-Each area switches independently. The real MCP servers expose the same tools as the mocks, so agents and
-screens are unchanged. Other options:
+Each system is connected on its own. Other options:
 
 | Tool | How |
 |---|---|

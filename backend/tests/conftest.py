@@ -21,11 +21,12 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest  # noqa: E402
 
-from tests.support import fake_llm, sample_repo  # noqa: E402
+from tests.support import doubles, fake_llm, sample_repo  # noqa: E402
 
 # The code tools commit to this repository, so it must never be a folder of the developer's.
 os.environ["CODE_REPO_PATH"] = str(sample_repo.make(Path(_tmp) / "sample-repo"))
 fake_llm.install()                                # the application itself has no mock mode; tests swap the provider
+doubles.install()                                 # ... and Jira, Confluence and CI
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -34,6 +35,7 @@ def seeded():
     from app.rag.ingest import ingest_all
     from app.services.ops import sync_ci
     init_db()
+    doubles.seed_library("PAY")
     ingest_all("PAY")
     sync_ci("PAY")
     yield
