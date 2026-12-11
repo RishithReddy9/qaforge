@@ -54,7 +54,7 @@ _Done: both Safety items (red-team attacks in `evals/golden/redteam.json`; Safet
 - Reporting: PDF/HTML "release evidence pack" (readiness, evals, red-team, approvals, audit export) per release; scheduled weekly summary.
 
 ## 6. Workspaces, sync, code security, coverage
-_Done: see [WORKSPACES.md](WORKSPACES.md). Not done / not verified: gitleaks and the Docker build with it; the sample
+_Done: see [ADMIN_SETUP.md](ADMIN_SETUP.md). Not done / not verified: gitleaks and the Docker build with it; the sample
 workflow's coverage step on a real GitHub run; real Jira/GitHub with several workspaces; deleted issues or pages are
 not removed from the index; thresholds for the security evals are uncalibrated._
 

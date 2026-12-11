@@ -7,7 +7,7 @@ This page maps the four mandatory areas to what QAForge does, where it lives, an
 |---|---|---|
 | Prompt-injection scan on all untrusted text (tickets, logs, questions): known English and Hindi phrasings, **incomplete** (see below) | `app/safety`, `guardrails` | red-team suite |
 | Output policy on answers, bug drafts and Jira comments: system-prompt leak block, PII and secret redaction | `safety/output_policy.py` | `tests/test_redteam.py` |
-| Generated test code: only listed imports, no file reads, no calls to other hosts. It is not run | `guardrails/output_guards.py` | `tests/test_generated_code.py` |
+| Generated test code: only listed imports, no file reads, no calls to other hosts. Run before review only in an isolated container, if one is set up | `guardrails/output_guards.py` | `tests/test_generated_code.py` |
 | A workspace can be kept on internal model providers (Setup) | `llm/gateway.py` | `tests/test_model_controls.py` |
 | Secrets are removed from tool inputs, results and errors before they are stored | `core/redaction.py` | `tests/test_nothing_secret_is_stored.py` |
 | Optional Azure AI Content Safety on model output | `safety/content_safety.py` (`CONTENT_SAFETY_*`) | readiness check `content_safety` |
@@ -34,11 +34,11 @@ A run records `meta.llm_live`, so governance can tell a run on real models from 
 Policy lives in `backend/app/governance/policy.yaml` (policy-as-code).
 * **Registry and change control**: prompts, agent specs, model config, tool registry, policy, eval gate and golden sets are hashed. Any edit becomes a pending change with a diff (Governance page). In production a change can only be approved after a passing eval run.
 * **Roles**: tester, lead, admin. Heal, automation, publish_pr and quarantine gates need lead or admin, and the person who started the run cannot approve them (four eyes). Admin actions need admin. Enforced whenever sign-in is on (the default). With `QAFORGE_AUTH=off`, set `GOV_ENFORCE_ROLES=true`; until then violations are only logged as `authorization_would_deny`.
-* **Identity**: built-in sign-in with MFA ([AUTH_AND_ROLES.md](AUTH_AND_ROLES.md)). For company SSO, put an identity-aware proxy in front and set `GOV_TRUST_PROXY_USER=true`; the proxy must be the only way to reach the API and must overwrite any identity header the browser sends.
+* **Identity**: built-in sign-in with MFA ([ADMIN_SETUP.md](ADMIN_SETUP.md)). For company SSO, put an identity-aware proxy in front and set `GOV_TRUST_PROXY_USER=true`; the proxy must be the only way to reach the API and must overwrite any identity header the browser sends.
 * **Audit hash chain**: audit events are chained and sealed hourly (or on demand). Each seal is also written to an anchor file outside the database (`data/audit_anchor.jsonl`, or `AUDIT_ANCHOR_FILE`) and to the application log, so edited history, deleted history and deleted-then-recreated seals are detected (Governance page, audit log integrity).
   **The limit:** someone who can rewrite both the database and the anchor file, or who deletes the anchor file, is not caught. For a real deployment put `AUDIT_ANCHOR_FILE` on storage the application's operators cannot edit, or compare it with the seal lines in your log system.
-* **Retention**: `retention_days` in policy; dry run first. Nothing is deleted by itself unless `retention_autorun: true`. The audit log is kept by default.
-* **Release readiness**: one verdict from all checks. With `GOV_ENVIRONMENT=production`, live models, enforced roles, no external providers, content safety and fresh live evals become blockers.
+* **Retention**: `retention_days` in policy, applied once a day (`retention_autorun`). The audit log is never purged automatically.
+* **System checks**: one verdict from all checks on the AI system. With `GOV_ENVIRONMENT=production`, live models, enforced roles, no external providers, content safety and fresh live evals become blockers.
 
 ## 4. Reporting
 Reports page, or directly:
@@ -48,7 +48,7 @@ Reports page, or directly:
 * `/api/reports/audit.csv`: audit export
 
 ## Application onboarding
-See `docs/ONBOARDING.md`. Readiness warns when an application has no confirmed profile.
+See `docs/ADMIN_SETUP.md`. Readiness warns when an application has no confirmed profile.
 
 ## Go-live checklist
 1. Fill `.env` (Azure, optional Content Safety), set `GOV_ENVIRONMENT=production` and `GOV_ENFORCE_ROLES=true`, and keep `QAFORGE_AUTH=on` (set `GOV_TRUST_PROXY_USER=true` only behind SSO).

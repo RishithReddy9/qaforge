@@ -1,14 +1,14 @@
 # QAForge — notes for Claude Code
 
 QAForge is an agentic QA platform: Jira stories → clarifying questions → test cases (critic loop) → human review →
-the test library (QAForge's own) + automation + pull request → test results → CI failure triage → release gate. **A person approves every step that writes to
+the test library (QAForge's own) + automation + pull request → test results → CI failure triage → test evidence. **A person approves every step that writes to
 an outside system.** It is a personal hackathon project (sample/demo data only, no company data) deployed on Azure.
 
 **Priorities, in this order:** Safety · Security · Evals · Governance · Reporting. Features that do not serve these or the
 core flow above are not wanted. When in doubt, cut, don't add.
 
 Design: `docs/QAForge_Solution_Design.pdf` · Architecture: `docs/ARCHITECTURE.md` · Roadmap for you: `docs/ROADMAP.md` ·
-Workspaces, sync, coverage: `docs/WORKSPACES.md`.
+For users: `docs/TESTER_GUIDE.md` · Setting up and running: `docs/ADMIN_SETUP.md`. Update these when behaviour changes.
 
 ## Stack
 Python 3.12+ / FastAPI / SQLAlchemy (SQLite) / LangGraph (SQLite checkpointer) / MCP Python SDK v2
@@ -48,7 +48,7 @@ connected" when it cannot. The Jira and CI stand-ins live in `backend/tests/doub
 9. Database: **only add new tables** (`create_all` does not alter existing ones). Never rename/alter columns.
 10. Secrets: never commit `.env`, never print keys, never ask for keys in chat. Name the `.env` key to set instead.
 11. TLS: never recommend disabling verification. Behind an inspecting proxy the trace exporter uses the OS certificate store.
-12. Auth/MFA/roles: `docs/AUTH_AND_ROLES.md`. Sessions are httpOnly cookies + `X-QAForge-CSRF: 1`. `QAFORGE_AUTH=off` means roles are not enforced.
+12. Auth/MFA/roles: `docs/ADMIN_SETUP.md`. Sessions are httpOnly cookies + `X-QAForge-CSRF: 1`. `QAFORGE_AUTH=off` means roles are not enforced.
 13. Python on the office laptop uses the OLD `scripts/dev.py`: never make the app depend on changes to it. Docs use `pip`/`python`.
 
 ## Workspaces

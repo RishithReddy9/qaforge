@@ -12,4 +12,4 @@ through the MCP gateway (`backend/app/mcp_client/servers.yaml`). Files they keep
 Try one directly with any MCP client, e.g. Claude Code: `claude mcp add atlassian -- python mcp-servers/atlassian_cloud.py`.
 
 Real browser: Microsoft's official Playwright MCP (`npx @playwright/mcp`), enabled with `PLAYWRIGHT_MCP_ENABLED=true`.
-Setup for the real systems: `docs/REAL_TOOLS_SETUP.md`.
+Setup for the real systems: `docs/ADMIN_SETUP.md`.

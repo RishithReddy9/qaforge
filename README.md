@@ -1,217 +1,85 @@
 # QAForge — Agentic AI platform for software testers
 
-QAForge takes the repetitive work out of a tester's day. Specialist AI agents read stories, ask the PO
-the right questions, design test cases, generate test data and automation, triage CI failures, draft bug
-reports and fix broken locators. A human approves every change that matters.
+QAForge takes the repetitive work out of a tester's day. AI agents read Jira stories, ask the right questions, design
+test cases and test data, write automation, sort CI failures, draft bug reports and fix broken locators. A person
+approves every change to an outside system.
 
-This repository implements the design in `docs/QAForge_Solution_Design.pdf` end to end:
-
-| PDF concept | Where it lives |
+| If you are | Read |
 |---|---|
-| Multi-agent orchestration (supervisor, parallel fan-out, reflection loop, HITL interrupts, budgets) | `backend/app/workflows/` (LangGraph), `backend/app/agents/` |
-| 15 agents with declarative contracts | `backend/app/agents/specs/*.yaml`, `prompts/*.md` |
-| Model Context Protocol: 7 MCP servers + gateway with allowlists, approvals, audit | `mcp-servers/`, `backend/app/mcp_client/` |
-| RAG: type-aware chunking, hybrid vector + BM25, RRF, re-rank, ACL, citations, traceability graph | `backend/app/rag/` |
-| Memory: working (checkpoints), episodic, team memory learned from tester edits | `backend/app/memory/`, `data/checkpoints.db` |
-| LLM gateway: tiers, **TCS GenAI Lab → Azure AI Foundry → Groq → Gemini** fallback, caching, cost metering | `backend/app/llm/` (`models.yaml`) |
-| Guardrails: input (PII, injection, scope), retrieval, action (allowlist, approvals, kill switch, budgets), output (schema, grounding, code checks) | `backend/app/guardrails/`, gateway code |
-| Observability: spans for every agent/LLM/tool/retrieval step, audit log, cost, fallbacks; Azure Application Insights | `backend/app/core/observability.py`, Operations → Observability |
-| Evals: golden sets, LLM-as-judge, triage accuracy, RAG hit@5, guardrail tests, quality gate | `evals/` |
-| Web app: My work, Stories, Test cases, Failures, Test evidence, Ask, Reports; for admins AI oversight, Setup and Users | `frontend/` (Next.js) |
-| App under test (with a real regression, a broken locator and a story/code mismatch) | `sample-app/` |
+| A tester or lead using it | [Tester guide](docs/TESTER_GUIDE.md) |
+| Installing or running it | [Admin setup](docs/ADMIN_SETUP.md) |
+| Changing the code | [Architecture](docs/ARCHITECTURE.md) |
 
-Everything runs as local processes with SQLite. You need a Jira Cloud site and a GitHub repository (free accounts work).
+## Run it locally
 
----
-
-## 1. Prerequisites
-
-- **Python 3.12+** (3.12/3.13 tested; the pinned numpy 2.5.x needs 3.12) — `python --version`
-- **Node.js 20+** for the web app — `node --version`
-- **git** (used for the sample app's history, impact analysis and fix branches)
-- TCS GenAI Lab credentials (base URL + API key). Groq and Gemini keys are optional fallbacks.
-
-## 2. Setup (one time)
+You need Python 3.12+, Node.js 20+, git, a Jira Cloud site, a GitHub repository (free accounts work) and at least one
+model key.
 
 ```bash
-cd qaforge
 python -m venv .venv
-# Windows:  .venv\Scripts\activate        macOS/Linux:  source .venv/bin/activate
-python scripts/dev.py setup
+# Windows: .venv\Scripts\activate      macOS/Linux: source .venv/bin/activate
+python scripts/dev.py setup      # first time: creates .env, installs everything
 ```
 
-`setup` creates `.env`, installs Python and Node dependencies and creates the database.
-
-Then edit **`.env`**:
+Put your model key in `.env`, for example:
 
 ```ini
-GENAILAB_BASE_URL=<your GenAI Lab OpenAI-compatible base URL>
+GENAILAB_BASE_URL=<your OpenAI-compatible base URL>
 GENAILAB_API_KEY=<your key>
-GROQ_API_KEY=<optional>
-GEMINI_API_KEY=<optional>
 ```
 
-Check the models **before** anything else:
+Then check the models and start:
 
 ```bash
 python scripts/dev.py models
+python scripts/dev.py dev        # web http://localhost:3000, API http://localhost:8000
 ```
 
-This prints PASS/FAIL for chat, JSON output and tool calling for every model in
-`backend/app/llm/models.yaml`, plus the embedding model, and lists each provider's live model ids.
-- SSL errors → set `GENAILAB_CA_BUNDLE` to your corporate CA certificate file.
-- A codex model fails chat → change the `code` tier primary to `genailab/genailab-maas-sonnet-4.6`.
-- A Groq/Gemini id is "not in provider's model list" → replace it with one from the printed list.
+Create the first admin in the browser, then follow [Admin setup](docs/ADMIN_SETUP.md) to connect Jira and GitHub.
+There is no offline or mock mode: QAForge needs a real model.
 
-Once `models` passes, start the app, connect Jira and GitHub on the **Setup** page and create a workspace. QAForge then
-fetches stories, documents, code and CI runs by itself (and every 15 minutes; **Operations → Sync** has **Sync now**).
-
-Run `python scripts/dev.py reset` whenever you change the embedding model.
-
-> QAForge has no offline or mock model mode: it needs at least one real provider (GenAI Lab, Azure AI Foundry, Groq or Gemini).
-> The unit tests use a test-only fake model (`backend/tests/support/fake_llm.py`) and need no keys.
-
-## 3. Run
+## Commands
 
 ```bash
-python scripts/dev.py dev
+python scripts/dev.py test            # backend tests (offline, with a test-only fake model)
+python scripts/dev.py evals           # eval scorecard on real models
+python scripts/dev.py check           # compile, tests and the eval gate
+python scripts/dev.py connect-check   # test the Jira, Confluence and GitHub connections
+python scripts/dev.py reset           # wipe local data
+python scripts/dev.py seed-real       # load the sample scenario into throw-away accounts
 ```
 
-| URL | What |
-|---|---|
-| http://localhost:3000 | QAForge web app |
-| http://localhost:8000/docs | API (Swagger) |
-| http://localhost:8100 | ShopPay sample app under test |
+Frontend: `cd frontend && npm run build`.
 
-## 4. First steps
+## Your data
 
-Follow **[docs/REAL_TOOLS_SETUP.md](docs/REAL_TOOLS_SETUP.md)** (or **[docs/DEMO_SETUP.md](docs/DEMO_SETUP.md)** to set up a demo step by step), then:
-
-1. **Stories** → pick a story → **Generate test cases**. Answer the questions, review the cases, add them to the library.
-2. Press **Automate** on the story to draft Playwright tests; a lead approves the code and the pull request.
-3. When CI fails, **Failures** sorts the failure and drafts a bug or a locator fix for approval. Flaky,
-   environment and test data problems show as notices on My work.
-4. **Release gate** scores a change; **Safety**, **Evals** and **Governance** show how the AI is being controlled.
-
-For a ready-made refund scenario in a trial account, see "Optional: demo data" in that guide.
-
-## 5. Other commands
-
-```bash
-python scripts/dev.py ingest      # developer shortcut: re-index now (the app also syncs automatically)
-python scripts/dev.py evals       # eval scorecard (also stored for the Evals page)
-python scripts/dev.py test        # backend tests (offline, test-only fake model)
-python scripts/dev.py check       # compile + tests + evals quality gate
-python scripts/dev.py mcp-tools   # list tools of every enabled MCP server
-python scripts/dev.py connect-check   # test real Jira / Confluence / CI / browser connections
-python scripts/dev.py push-sample     # upload changed sample-app files to your GitHub repo
-python scripts/dev.py seed-real   # load the demo scenario into your real tools
-python scripts/dev.py context-draft   # draft project_context.yaml facts from your Confluence pages (review, then paste)
-```
-
-**Fewer questions for the PO:** put your product's decided rules in `project_context.yaml` (see
-`docs/PROJECT_CONTEXT.md`). QAForge asks at most 3 questions per story, remembers every answer, and turns the rest into
-labelled assumptions you can confirm later from the story page. The shipped file holds *sample* rules for the demo
-project: replace them with your own.
-
-## 8. Data policy (important)
-
-- Emails, card and ID numbers, phone numbers, keys, tokens and passwords are redacted **before any model call**. Names and
-  addresses are redacted only when Azure AI Language is configured ([docs/AZURE_GUARDRAILS.md](docs/AZURE_GUARDRAILS.md)).
-  Audio sent for transcription is not redacted.
-- A workspace can be set to **internal providers only** in Setup; its data then never goes to an external fallback.
+- Emails, card and ID numbers, phone numbers, keys, tokens and passwords are redacted before any model call. Names and
+  addresses are redacted only when Azure AI Language is configured. Audio sent for transcription is not redacted.
+- External fallback providers (Groq, Gemini) are off unless `ALLOW_EXTERNAL_FALLBACK=true`, and never used for a
+  workspace set to internal providers only.
 - Prompt-injection detection catches known phrasings only. A person approving every outside write is the real control.
-- Calls marked `sensitive` only go to approved internal providers: TCS GenAI Lab and Azure AI Foundry
-  (Azure counts as internal while `AZURE_FOUNDRY_INTERNAL=true`, the default; set it to `false` to treat it like Groq/Gemini).
-- Groq / Gemini fallback sends (redacted) data outside the approved boundary. It is controlled by
-  `ALLOW_EXTERNAL_FALLBACK` (off unless you set it to `true`). Confirm this is allowed for your project.
-- Embeddings never fall back to another provider; if the embedding model is down, retrieval is keyword-only
-  and the UI says so.
 
-## 8b. Azure AI Foundry and DeepEval (optional)
+## Code layout
 
-See `docs/AZURE_AND_DEEPEVAL.md`: add Azure as a model provider (tried right after GenAI Lab) and score the AI
-with DeepEval metrics (faithfulness, answer relevancy, hallucination, toxicity, bias, rubric checks).
+| Folder | |
+|---|---|
+| `backend/` | FastAPI, LangGraph workflows, agents, guardrails, governance |
+| `frontend/` | Next.js web app |
+| `mcp-servers/` | The tools that talk to Jira, Confluence, GitHub and git |
+| `evals/` | Golden sets, pass marks and the eval runner |
+| `deploy/`, `.github/workflows/` | Docker Compose for one Azure VM, and the pipeline |
+| `sample-app/`, `seed/` | Optional demo material; the product never reads it by default |
 
-## 8c. Safety, governance and reporting
-See [docs/PRODUCTION_READINESS.md](docs/PRODUCTION_READINESS.md). The sidebar's **Trust** group has Release gate, Safety, Security, Evals, Governance and Reports.
-
-## 8g. Reports
-**Reports** page: the **test coverage report** (functional and non-functional cases by type, story and module, and which
-non-functional types each story is missing), the release evidence pack, readiness, system card, audit log and per-run
-reports. Every report exports as PDF.
-
-| Detailed report | Shows | Who |
-|---|---|---|
-| Coverage and traceability | story → acceptance criteria → cases → automation → last result, uncovered criteria, PO questions, assumptions | members |
-| Failure triage | failures by class and CI run, confidence, which needed a person, bugs, regressions, heals, quarantine | members |
-| Eval trend | every metric over time against its threshold, real or fake models, golden-set version, what is getting worse | members |
-| Safety | red-team block rate by category, guardrail events, content safety, kill switch, budget breaches | members |
-| Security | sign-ins, lockouts, sessions, role violations, dependency, secret and container scans | admin |
-| Cost and model usage | cost and tokens per agent, tier and provider, fallbacks and why, data sent to external providers | admin |
-
-## 8f. Test cases and results
-QAForge keeps the test library itself (**Test cases** page). A case enters it when a person approves it. Testers record
-passed / failed / blocked there; automated tests marked `@pytest.mark.case("<id>")` are filled in from CI. A result older
-than `RESULT_MAX_AGE_DAYS` (30) counts as not run. The readiness score drops while tests are pending, and the release gate
-blocks while any P1 case is failed, blocked or not run.
-
-## 8e. Functional and non-functional test cases
-Every story gets both. Non-functional ones are **usability, accessibility, compatibility, reliability and security**, picked
-from the story text (`backend/app/agents/nfr_checks.py`) and written so a tester can run them with just a web browser.
-Load testing and security scanning of a running app are not covered. The review screen can filter by type.
-
-## 8d. Application onboarding
-Setup, step 4. See [docs/ONBOARDING.md](docs/ONBOARDING.md). Stories about AI features automatically get AI-specific checks (hallucination, injection, leakage, fairness).
-
-## 9. Project layout
-
-```
-backend/app/
-  agents/        15 agents: specs (YAML), prompts (MD), schemas, implementations
-  workflows/     LangGraph graphs: story_to_tests, failure_triage; engine (gates, checkpoints, runs)
-  llm/           gateway (tiers, fallback, cache, cost), providers, models.yaml
-  mcp_client/    MCP gateway + servers.yaml registry
-  rag/           chunking, hybrid retriever, ingestion, traceability graph
-  memory/        episodic + team memory
-  guardrails/    input / output guards (action guards live in the MCP gateway and agent base)
-  services/      CI sync, impact analysis, metrics, insights, retest-on-fix
-  api/routes.py  REST API
-mcp-servers/     mocks + REAL servers (atlassian_cloud, github_actions_ci); local code host (git)
-sample-app/      ShopPay refund app under test + Playwright tests + module map
-seed/            demo data generator (PAY-412 scenario)
-evals/           golden sets, thresholds, run_evals.py
-frontend/        Next.js web app
-scripts/dev.py   task runner;  scripts/model_smoke.py  model checks
-docs/            solution design PDF, architecture notes
-```
-
-## 10. Troubleshooting
+## Troubleshooting
 
 | Symptom | Fix |
 |---|---|
-| `dev.py models` SSL error | `GENAILAB_CA_BUNDLE=C:\path\to\ca.pem` (preferred) or, only if allowed, `GENAILAB_SSL_VERIFY=false` |
-| 401/403 from GenAI Lab | Check key and that the base URL is the OpenAI-compatible endpoint (with `/v1` if required) |
-| Run fails with "non-retriable error" | The primary model rejected the request (4xx): check the model id in `models.yaml` |
-| Web app shows "Can't reach the QAForge API" | Start `dev.py dev`; API must be on port 8000 |
-| Ask says "basic search only" | Embedding model unreachable — check `dev.py models` |
-| Port already in use | Change `QAFORGE_API_PORT` / `SAMPLE_APP_PORT` in `.env` |
-| Web app not started / localhost:3000 unreachable | Install Node.js LTS (20+), open a new terminal, run `python scripts/dev.py dev` again (it now runs `npm install` itself when needed) |
-| Eval `designer.*` metrics fail after a demo | The demo added cases to the test library, so new cases look like duplicates. Run `python scripts/dev.py reset` first |
-| Start over | `python scripts/dev.py reset` |
+| Certificate errors | `pip install truststore`, or point `GENAILAB_CA_BUNDLE` / `REAL_TOOLS_CA_BUNDLE` at your company's CA file. Do not turn off certificate checking |
+| 401/403 from a model | Check the key and the base URL |
+| A model id is rejected | `python scripts/dev.py models` lists what your provider offers; edit `backend/app/llm/models.yaml` |
+| "Can't reach the QAForge API" | Start `dev.py dev`; the API listens on port 8000 |
+| Port already in use | Change `QAFORGE_API_PORT` in `.env` |
 
-
-## Connect your own systems
-**Operate → Setup**: connect Jira and GitHub, create a workspace per team (QAForge clones the repository itself), assign members
-([docs/CONNECTIONS.md](docs/CONNECTIONS.md)).
-
-## Workspaces and coverage
-Workspaces, automatic sync, the test library, automation and CI coverage: [docs/WORKSPACES.md](docs/WORKSPACES.md).
-
-## Sign-in, MFA and roles
-
-Sign-in is on by default: first visit opens a setup page for the first admin. Roles follow governance. See [docs/AUTH_AND_ROLES.md](docs/AUTH_AND_ROLES.md). Use `QAFORGE_AUTH=off` for a local demo.
-
-## Release gate
-
-Block a pull request or deploy unless a tight score and impact threshold are met: see [docs/RELEASE_GATE.md](docs/RELEASE_GATE.md) (Release gate page).
+More: [deployment](docs/AZURE_DEPLOYMENT.md) · [pipeline](docs/PIPELINE_SETUP.md) ·
+[safety and governance](docs/PRODUCTION_READINESS.md) · [Azure guardrails](docs/AZURE_GUARDRAILS.md) ·
+[Azure AI Foundry and DeepEval](docs/AZURE_AND_DEEPEVAL.md) · [design](docs/QAForge_Solution_Design.pdf)
