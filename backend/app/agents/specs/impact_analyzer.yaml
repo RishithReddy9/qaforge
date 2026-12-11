@@ -1,6 +1,6 @@
 agent: impact_analyzer
 version: 1.0.0
-description: Maps a code change to affected modules and tests; adds high-risk tests from bug history; posts a suggested
+description: Maps a code change to affected modules and tests; adds high-risk tests from bug history; suggests a
   regression set.
 model_tier: fast
 input_schema: Diff

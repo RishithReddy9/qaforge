@@ -211,7 +211,7 @@ def publish_heal(state: TriageState) -> dict:
 def notify_env(state: TriageState) -> dict:
     set_step(state["run_id"], "notify_team")
     kind = "test data" if state["category"] == "test_data" else "environment"
-    notices.add(state["project"], kind, f"{state['test']} failed because of a {kind} problem",
+    notices.add(state["project"], kind, f"{kind.capitalize()} problem: {state['test']} failed",
                 f"Run {state['ci_run_id']}. A re-run was requested.\n{state['triage']['explanation']}", state["run_id"])
     mcp_gateway.call("failure_triage", "ci.rerun_job", {"run_id": state["ci_run_id"], "reason": f"{kind} problem"})
     with session_scope() as s:

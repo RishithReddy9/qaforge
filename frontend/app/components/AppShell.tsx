@@ -85,8 +85,8 @@ function NoWorkspace({ admin }: { admin: boolean }) {
 function Frame({ children }: { children: ReactNode }) {
   const path = usePathname();
   const { me, status } = useAuth();
-  const [hasWorkspace, setHasWorkspace] = useState(true);
-  useEffect(() => { get("/api/workspaces").then((r) => setHasWorkspace(r.workspaces.length > 0)).catch(() => {}); }, [path]);
+  const [hasWorkspace, setHasWorkspace] = useState<boolean | null>(null);   // null = not known yet
+  useEffect(() => { get("/api/workspaces").then((r) => setHasWorkspace(r.workspaces.length > 0)).catch(() => setHasWorkspace(true)); }, [path]);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
   useEffect(() => {
@@ -111,7 +111,9 @@ function Frame({ children }: { children: ReactNode }) {
         </header>
         <main id="main" className="mx-auto w-full max-w-[1400px] min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-9 lg:px-8">
           <PageReveal key={path}>
-            {hasWorkspace || WITHOUT_WORKSPACE.includes(path) ? children : <NoWorkspace admin={!status?.auth_enabled || me?.role === "admin"} />}
+            {hasWorkspace || WITHOUT_WORKSPACE.includes(path) ? children
+              : hasWorkspace === null ? <Skeleton className="h-40 w-full" />
+              : <NoWorkspace admin={!status?.auth_enabled || me?.role === "admin"} />}
           </PageReveal>
         </main>
       </div>

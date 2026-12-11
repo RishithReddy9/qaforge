@@ -76,8 +76,8 @@ export default function Setup() {
         {STEPS.map((label, i) => {
           const n = i + 1;
           const mine = health?.items.filter((x: any) => x.step === n) || [];
-          // the last step is optional, so it only counts as done when every application is described
-          const done = health && (n === 4 ? mine.length > 0 && mine.every((x: any) => x.ok) : !mine.some((x: any) => x.required && !x.ok));
+          // a step with nothing to check yet is not done; the last one is optional, so it needs every application described
+          const done = health && mine.length > 0 && (n === 4 ? mine.every((x: any) => x.ok) : !mine.some((x: any) => x.required && !x.ok));
           return (
             <li key={label}>
               <button type="button" aria-current={step === n ? "step" : undefined} onClick={() => setStep(n)}

@@ -87,7 +87,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
         <div className="space-y-1 border-t border-sidebar-border px-5 py-4 font-mono text-[10.5px] leading-relaxed text-sidebar-foreground/55">
           {cfg ? (
             <>
-              <div>Project: <span className="text-sidebar-foreground/90">{cfg.project}</span></div>
+              <div>Project: <span className="text-sidebar-foreground/90">{cfg.project || "none yet"}</span></div>
               <div>Models: GenAI Lab {cfg.providers.genailab ? "✓" : "✗"} · Azure {cfg.providers.azure ? "✓" : "✗"} · Groq {cfg.providers.groq ? "✓" : "✗"} · Gemini {cfg.providers.gemini ? "✓" : "✗"}</div>
               <div>Jira: {cfg.jira_connected ? "connected" : "not connected"}</div>
             </>
