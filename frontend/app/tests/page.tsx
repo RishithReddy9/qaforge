@@ -178,8 +178,10 @@ export default function TestCases() {
                             </TableCell>
                             <TableCell data-label="Case" className="font-mono text-xs">{c.id}</TableCell>
                             <TableCell data-label="Title" className="max-w-md whitespace-normal text-sm">
-                              <div className="text-heading">{c.title}</div>
-                              <div className="break-all text-[11px] text-muted-foreground">{c.module || "no module"}{c.automated_tests.length > 0 && ` · ${c.automated_tests.join(", ")}`}</div>
+                              <div>
+                                <div className="text-heading">{c.title}</div>
+                                <div className="break-words text-[11px] text-muted-foreground">{c.module || "no module"}{c.automated_tests.length > 0 && ` · ${c.automated_tests.join(", ")}`}</div>
+                              </div>
                             </TableCell>
                             <TableCell data-label="Type"><Badge variant={isNonFunctional(c) ? "teal" : "indigo"}>{(c.technique || "functional").replace("_", " ")}</Badge></TableCell>
                             <TableCell data-label="Priority"><Badge variant={c.priority === "P1" ? "rose" : "gray"}>{c.priority}</Badge></TableCell>

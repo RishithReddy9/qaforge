@@ -21,7 +21,7 @@ const GROUPS: { title: string; blocks: Block[] }[] = [
   { title: "Trust", blocks: [
     { title: "Safety", icon: ShieldCheck, about: "Red-team results, injections caught, personal data redacted, kill-switch use.", files: standard("safety") },
     { title: "Evals", icon: Gauge, about: "Every quality metric against its threshold, and how it has moved over time.", files: standard("evals") },
-    { title: "Governance", icon: Scale, about: "Release readiness, change decisions with their reasons, human approvals, retention.", files: standard("governance") },
+    { title: "Governance", icon: Scale, about: "Release readiness, change decisions with their reasons, human approvals, retention.", files: standard("governance"), scoped: true },
     { title: "Access and security", icon: Lock, about: "Sign-ins, lockouts, active sessions and refused actions.", files: standard("security"), needs: "admin_actions" },
     { title: "Audit log", icon: ScrollText, about: "The tamper-evident record of who did what.", files: [{ label: "PDF", path: "/api/reports/audit.pdf" }, { label: "CSV", path: "/api/reports/audit.csv" }] },
   ] },
@@ -32,7 +32,7 @@ const GROUPS: { title: string; blocks: Block[] }[] = [
     { title: "Failure triage", icon: Bug, about: "Each CI failure, how it was classified, and what was done about it.", files: standard("triage"), scoped: true },
   ] },
   { title: "Operations", blocks: [
-    { title: "Observability", icon: Activity, about: "Model and tool calls: latency, errors, fallbacks and cache hits.", files: standard("observability") },
+    { title: "Observability", icon: Activity, about: "Model and tool calls: latency, errors, fallbacks and cache hits.", files: standard("observability"), scoped: true },
     { title: "Cost and model usage", icon: Coins, about: "Spend by agent, tier and provider, and what was sent outside.", files: standard("cost"), needs: "admin_actions" },
   ] },
   { title: "Release evidence", blocks: [
@@ -52,7 +52,7 @@ function ReportBlock({ b, ws }: { b: Block; ws: string }) {
   const Icon = b.icon;
   return (
     <Card className="h-full">
-      <CardHeader className="flex flex-row items-center gap-3">
+      <CardHeader className="flex flex-row items-center justify-start gap-3 text-left">
         <span className="grid size-10 shrink-0 place-items-center rounded-lg bg-primary-soft text-primary"><Icon className="size-5" aria-hidden /></span>
         <CardTitle>{b.title}</CardTitle>
       </CardHeader>
