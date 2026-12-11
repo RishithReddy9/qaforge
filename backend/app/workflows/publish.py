@@ -26,6 +26,15 @@ def configured(project: str) -> list[str]:
     return missing
 
 
+def _pull_request(payload: dict, decision: dict) -> dict:
+    """The pull request a person approved. They may have edited the title and text; branch and base never change."""
+    title = (decision.get("title") or payload["title"]).strip() or payload["title"]
+    body = decision.get("body") or payload["body"]
+    body += (f"\n\n---\nOpened by QAForge after approval by {decision.get('decided_by', 'a reviewer')}. "
+             "Review the change; the release gate still applies before production.")
+    return {"branch": payload["branch"], "title": title, "body": body, "base": payload["base"]}
+
+
 def publish_pr(state: dict, actor: str, branch: str, files: list[str], title: str, body: str, subject_title: str) -> dict:
     """Open the 'publish_pr' gate and, only if approved, push + open the PR. Returns state updates."""
     base = repo_setting("github_branch", "main", key=state["project"])
@@ -35,19 +44,16 @@ def publish_pr(state: dict, actor: str, branch: str, files: list[str], title: st
                                                    "detail": "GitHub is not configured (" + ", ".join(missing) + "); the branch stays local."})
         return {}
     set_step(state["run_id"], "publish_pr")
-    decision, apr_id = gate(state, "publish_pr", subject_title,
-                            {"branch": branch, "files": files, "title": title, "body": body, "base": base,
-                             "repo": repo_setting("github_repo", key=state["project"])}, tools=[TOOL])
+    payload = {"branch": branch, "files": files, "title": title, "body": body, "base": base,
+               "repo": repo_setting("github_repo", key=state["project"])}
+    decision, apr_id = gate(state, "publish_pr", subject_title, payload, tools=[TOOL],
+                            writes=lambda p, d: [(TOOL, _pull_request(p, d))])
     out: dict[str, Any] = {"gate_counts": bump(state, "publish_pr")}
     if not approved(decision):
         save_result(state["run_id"], pull_request={"status": "rejected", "branch": branch})
         audit(actor, "pr_rejected", branch, {"approval": apr_id}, run_id=state["run_id"])
         return out
-    # the human may have edited the title/body in the panel: the decision wins, but the branch and base never change
-    t = (decision.get("title") or title).strip() or title
-    b = (decision.get("body") or body)
-    b += f"\n\n---\nOpened by QAForge after approval by {decision.get('decided_by', 'a reviewer')}. Review the change; the release gate still applies before production."
-    res = mcp_gateway.call(actor, TOOL, {"branch": branch, "title": t, "body": b, "base": base}, approval_id=apr_id, timeout=150)
+    res = mcp_gateway.call(actor, TOOL, _pull_request(payload, decision), approval_id=apr_id, timeout=150)
     if res.get("ok"):
         pr = {"status": "opened" if not res.get("existing") else "existing", "branch": branch, "pr_url": res["pr_url"],
               "pr_number": res["pr_number"], "approval": apr_id}

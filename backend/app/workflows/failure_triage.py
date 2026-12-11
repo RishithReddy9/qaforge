@@ -110,22 +110,26 @@ def _failed(state: TriageState, message: str) -> None:
     raise actions.ActionFailed(message)
 
 
+def _bug_issue(payload: dict, decision: dict) -> dict:
+    """The Jira issue a person approved: the draft they were shown, with their edits."""
+    bug = {**payload["bug"], **(decision.get("edits") or {})}
+    desc = (f"{bug['summary']}\n\nSteps to reproduce:\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(bug['steps_to_reproduce'], 1))
+            + f"\n\nExpected: {bug['expected']}\nActual: {bug['actual']}\nEnvironment: {bug.get('environment', '')}\n"
+            f"Evidence: {', '.join(bug.get('evidence', []))}\nSuspected area: {bug.get('suspected_area', '')}\n"
+            f"{bug.get('duplicate_reason', '')}\n\n(Drafted by QAForge Bug Reporter, approved by {decision.get('decided_by')})")
+    return {"summary": bug["title"], "description": desc, "type": "Bug", "priority": bug["severity"],
+            "module": payload.get("module", ""), "labels": ["qaforge", "ci-failure"]}
+
+
 def bug_gate(state: TriageState) -> dict:
-    bug = state["bug"]
-    decision, apr_id = gate(state, "bug", f"File bug: {bug['title']}", {"bug": bug, "test": state["test"],
-                                                                       "triage": state["triage"]}, tools=["jira.create_issue"])
+    payload = {"bug": state["bug"], "test": state["test"], "triage": state["triage"],
+               "module": module_of_test(state["project"], state["test"])}
+    decision, apr_id = gate(state, "bug", f"File bug: {state['bug']['title']}", payload, tools=["jira.create_issue"],
+                            writes=lambda p, d: [("jira.create_issue", _bug_issue(p, d))])
     out = {"gate_counts": bump(state, "bug")}
     if approved(decision):
-        edits = decision.get("edits") or {}
-        bug = {**bug, **edits}
-        desc = (f"{bug['summary']}\n\nSteps to reproduce:\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(bug['steps_to_reproduce'], 1))
-                + f"\n\nExpected: {bug['expected']}\nActual: {bug['actual']}\nEnvironment: {bug.get('environment', '')}\n"
-                f"Evidence: {', '.join(bug.get('evidence', []))}\nSuspected area: {bug.get('suspected_area', '')}\n"
-                f"{bug.get('duplicate_reason', '')}\n\n(Drafted by QAForge Bug Reporter, approved by {decision.get('decided_by')})")
-        res, error = actions.attempt("bug_reporter", "jira.create_issue",
-                                     {"summary": bug["title"], "description": desc, "type": "Bug", "priority": bug["severity"],
-                                      "module": module_of_test(state["project"], state["test"]), "labels": ["qaforge", "ci-failure"]},
-                                     approval_id=apr_id)
+        bug = {**state["bug"], **(decision.get("edits") or {})}
+        res, error = actions.attempt("bug_reporter", "jira.create_issue", _bug_issue(payload, decision), approval_id=apr_id)
         if error or not res.get("key"):
             _failed(state, f"Jira did not create the bug: {error or 'no issue key came back'}")
         with session_scope() as s:
@@ -181,20 +185,25 @@ def heal(state: TriageState) -> dict:
     return {"heal": {"proposal": prop.model_dump(), "patch": patch}}
 
 
+def _fix_branch(payload: dict) -> dict:
+    """The branch a person approved: this file, with exactly this content."""
+    p, patch = payload["proposal"], payload["patch"]
+    return {"branch": f"qaforge/heal-{payload['test'].replace('_', '-')}"[:80],
+            "files": [{"path": patch["path"], "content": patch["content"]}],
+            "message": f"QAForge self-heal: {p['old_locator']} -> {p['new_locator']}"}
+
+
 def heal_gate(state: TriageState) -> dict:
     h = state["heal"]
     if not h.get("patch"):
         return {"outcome": state.get("outcome") or "No safe patch could be produced; routed to a human"}
-    decision, apr_id = gate(state, "heal", f"Self-healing fix for {state['test']}",
-                            {"proposal": h["proposal"], "patch": h["patch"], "test": state["test"]},
-                            tools=["code.create_branch_with_patch"])
+    payload = {"proposal": h["proposal"], "patch": h["patch"], "test": state["test"]}
+    decision, apr_id = gate(state, "heal", f"Self-healing fix for {state['test']}", payload, tools=["code.create_branch_with_patch"],
+                            writes=lambda p, d: [("code.create_branch_with_patch", _fix_branch(p))])
     out = {"gate_counts": bump(state, "heal")}
     if approved(decision):
-        branch = f"qaforge/heal-{state['test'].replace('_', '-')}"[:80]
-        res = mcp_gateway.call("self_healing", "code.create_branch_with_patch",
-                               {"branch": branch, "files": [{"path": h["patch"]["path"], "content": h["patch"]["content"]}],
-                                "message": f"QAForge self-heal: {h['proposal']['old_locator']} -> {h['proposal']['new_locator']}"},
-                               approval_id=apr_id)
+        branch = _fix_branch(payload)["branch"]
+        res = mcp_gateway.call("self_healing", "code.create_branch_with_patch", _fix_branch(payload), approval_id=apr_id)
         with session_scope() as s:
             s.add(Script(run_id=state["run_id"], path=h["patch"]["path"], content=h["patch"]["content"], branch=branch,
                          status="proposed", validation=h["patch"]["checks"], last_healed_at=utcnow()))

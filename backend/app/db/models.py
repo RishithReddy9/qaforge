@@ -672,3 +672,12 @@ class WorkspaceSettings(Base):
     workspace_key: Mapped[str] = mapped_column(String(20), primary_key=True)
     app_url: Mapped[str] = mapped_column(String(500), default="")          # where the application under test runs
     critical_modules: Mapped[list] = mapped_column(JSON, default=list)     # names or globs from qaforge_map.yaml
+
+
+class ApprovalContent(Base):
+    """What an approval allows: this tool, with exactly this content, once."""
+    __tablename__ = "approval_content"
+    approval_id: Mapped[str] = mapped_column(String(120), primary_key=True)
+    tool: Mapped[str] = mapped_column(String(80), primary_key=True)
+    content_hash: Mapped[str] = mapped_column(String(64))
+    used_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)

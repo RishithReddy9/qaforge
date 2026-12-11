@@ -75,18 +75,23 @@ def write_scripts(state: AutomationState) -> dict:
     return {"cases": cases, "gate_counts": {}, "scripts": {"files": files, "validations": validations, "covers": covers}}
 
 
+def _tests_branch(payload: dict) -> dict:
+    """The branch a person approved: these files, with exactly this content."""
+    return {"branch": f"qaforge/{payload['story_key'].lower()}-tests",
+            "files": [{"path": f["path"], "content": f["content"]} for f in payload["files"]],
+            "message": f"QAForge: automation for {payload['story_key']} ({len(payload['covers'])} cases)"}
+
+
 def automation_gate(state: AutomationState) -> dict:
     sc = state["scripts"]
-    decision, apr_id = gate(state, "automation", f"Review generated automation for {state['story_key']}",
-                            {"files": sc["files"], "validations": sc["validations"], "covers": sc["covers"]},
-                            tools=["code.create_branch_with_patch"])
+    payload = {"story_key": state["story_key"], "files": sc["files"], "validations": sc["validations"], "covers": sc["covers"]}
+    decision, apr_id = gate(state, "automation", f"Review generated automation for {state['story_key']}", payload,
+                            tools=["code.create_branch_with_patch"],
+                            writes=lambda p, d: [("code.create_branch_with_patch", _tests_branch(p))])
     out: dict[str, Any] = {"gate_counts": bump(state, "automation")}
     if approved(decision):
-        branch = f"qaforge/{state['story_key'].lower()}-tests"
-        res = mcp_gateway.call("automation_engineer", "code.create_branch_with_patch",
-                               {"branch": branch, "files": [{"path": f["path"], "content": f["content"]} for f in sc["files"]],
-                                "message": f"QAForge: automation for {state['story_key']} ({len(sc['covers'])} cases)"},
-                               approval_id=apr_id)
+        branch = _tests_branch(payload)["branch"]
+        res = mcp_gateway.call("automation_engineer", "code.create_branch_with_patch", _tests_branch(payload), approval_id=apr_id)
         with session_scope() as s:
             for scr in s.scalars(select(Script).where(Script.run_id == state["run_id"])):
                 scr.branch, scr.status = branch, "proposed" if res.get("ok") else scr.status

@@ -56,6 +56,8 @@ def test_a_refused_quarantine_is_shown_as_failed(monkeypatch):
 
 def test_a_bug_jira_refuses_is_not_recorded_as_filed(monkeypatch):
     seen = refuse(monkeypatch, "jira.create_issue")
+    with session_scope() as s:
+        earlier = set(s.scalars(select(Defect.id)))                      # other tests draft bugs for the same failure
     rid = triage("test_partial_refund_rounding")
     with session_scope() as s:
         apr = s.scalar(select(Approval.id).where(Approval.run_id == rid, Approval.status == "pending"))
@@ -63,8 +65,8 @@ def test_a_bug_jira_refuses_is_not_recorded_as_filed(monkeypatch):
     status, error, failure_status, _ = state_of(rid)
     assert status == "failed" and "Jira did not create the bug" in error and failure_status == "failed"
     with session_scope() as s:
-        failure_id = s.scalar(select(Failure.id).where(Failure.workflow_run_id == rid))
-        assert [d.status for d in s.scalars(select(Defect).where(Defect.failure_id == failure_id))] == ["draft"]
+        mine = [d.status for d in s.scalars(select(Defect)) if d.id not in earlier]
+        assert mine == ["draft"]
     assert seen[0]["module"] == "payments.refunds"          # from the sample repository's module map, not a constant
 
 

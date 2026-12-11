@@ -16,6 +16,7 @@ from app.core.observability import RunContext, audit, run_context, span
 from app.db.base import utcnow
 from app.db.models import Approval, WorkflowRun
 from app.db.session import session_scope
+from app.governance import approvals
 
 log = logging.getLogger("qaforge.workflow")
 
@@ -48,9 +49,13 @@ def graph(name: str):
 
 
 # ------------------------------------------------------------------------------- gates
-def gate(state: dict, gate_type: str, title: str, payload: dict, tools: Optional[list[str]] = None) -> tuple[Any, str]:
+def gate(state: dict, gate_type: str, title: str, payload: dict, tools: Optional[list[str]] = None,
+         writes: Optional[Callable[[dict, dict], list[tuple[str, dict]]]] = None) -> tuple[Any, str]:
     """Pause the workflow for a human decision. Idempotent across LangGraph's node re-execution on resume:
-    the approval id is derived from the node's input state."""
+    the approval id is derived from the node's input state.
+
+    `writes(payload, decision)` gives the outside writes that a yes allows, as (tool, args). The approval covers exactly
+    those, built from what the person was shown plus their edits, and each can happen once."""
     seq = (state.get("gate_counts") or {}).get(gate_type, 0)
     apr_id = f"apr_{state['run_id']}_{gate_type}_{seq}"
     with session_scope() as s:
@@ -61,6 +66,11 @@ def gate(state: dict, gate_type: str, title: str, payload: dict, tools: Optional
             if wr:
                 wr.status, wr.current_step = "waiting_approval", f"gate:{gate_type}"
     decision = interrupt({"approval_id": apr_id, "gate": gate_type})
+    if writes is not None and decision.get("status") in ("approved", "answered"):
+        with session_scope() as s:
+            shown = dict(s.get(Approval, apr_id).payload or {})
+        for tool, args in writes({**payload, **shown}, decision):      # what was shown wins over anything newer
+            approvals.bind(apr_id, tool, args)
     return decision, apr_id
 
 

@@ -26,6 +26,7 @@ import yaml
 
 from app.core.config import ROOT_DIR, settings
 from app.core.observability import audit, guardrail_event, span
+from app.governance import approvals
 
 log = logging.getLogger("qaforge.mcp")
 REGISTRY_FILE = Path(__file__).with_name("servers.yaml")
@@ -217,7 +218,7 @@ class MCPGateway:
         spec = get_spec(actor)
         return spec.mcp_tools if spec else []
 
-    def check_policy(self, actor: str, logical: str, approval_id: Optional[str]) -> None:
+    def check_policy(self, actor: str, logical: str, approval_id: Optional[str], args: Optional[dict] = None) -> None:
         from app.db.models import AgentSetting, Approval, WorkflowRun
         from app.db.session import session_scope
         from app.workspaces.context import active_key
@@ -237,14 +238,17 @@ class MCPGateway:
                 raise ApprovalRequired(f"'{logical}' is a write action and needs a human approval")
             with session_scope() as s:
                 a = s.get(Approval, approval_id)
-                ok = a is not None and a.status == "approved" and (
-                    logical in (a.payload or {}).get("tools", []))
+                said_yes = a is not None and (a.status == "approved" or (a.gate == "clarify" and a.status == "answered"))
+                ok = said_yes and logical in (a.payload or {}).get("tools", [])
                 run = s.get(WorkflowRun, a.run_id) if a is not None else None
                 if run is not None and run.project != active_key():
                     ok = False          # an approval given in one workspace authorises nothing in another
             if not ok:
                 guardrail_event("action", "write_approval", "blocked", {"tool": logical, "approval": approval_id})
                 raise ApprovalRequired(f"Approval {approval_id} does not authorise '{logical}'")
+            if args is not None and (why := approvals.problem(approval_id, logical, args)):
+                guardrail_event("action", "write_approval", "blocked", {"tool": logical, "approval": approval_id, "why": why})
+                raise ApprovalRequired(why)
 
     # ---------------------------------------------------------------------------- calls
     def call(self, actor: str, logical: str, args: Optional[dict] = None, approval_id: Optional[str] = None,
@@ -253,8 +257,10 @@ class MCPGateway:
 
         args = dict(args or {})
         args.pop("ws_context", None)                      # only the gateway decides which workspace a call is for
-        self.check_policy(actor, logical, approval_id)
+        self.check_policy(actor, logical, approval_id, args)
         server, real = resolve(logical)
+        if needs_approval(logical) and not approvals.use(approval_id, logical):
+            raise ApprovalRequired(f"Approval {approval_id} has already been used for '{logical}'")
         ws_map = workspace_mapping()
         run_id = args.get("run_id")
         if logical.startswith("ci.") and isinstance(run_id, str) and run_id.startswith(f"{ws_map['key']}/"):
