@@ -65,7 +65,7 @@ export function ReleaseSignoff({ ready, onSigned }: { ready: boolean; onSigned: 
         </div>
       </fieldset>
       <p className="mt-2 text-xs text-muted-foreground">
-        {!canSign ? "Only a lead or admin can sign off a release." : !ready ? "Approval is blocked until every readiness blocker below is fixed. You can still reject." : "The evidence is frozen with your decision and cannot be edited later."}
+        {!canSign ? "Only a lead or admin can sign off a release." : !ready ? "Approval waits until every system check that blocks it is fixed. You can still reject." : "The evidence is frozen with your decision and cannot be edited later."}
       </p>
 
       <div className="mt-4">

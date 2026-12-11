@@ -1,5 +1,5 @@
 "use client";
-// Is it fit to release, what is stopping it, and what to do about each item.
+// Does the AI system pass its own checks, what does not, and what to do about each item.
 import { ArrowRight, CheckCircle2, OctagonX, TriangleAlert } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -16,7 +16,7 @@ export function Overview({ data }: { data: any }) {
         aside={<><Stat label="Blockers" value={r.blockers.length} tone={r.blockers.length ? "rose" : "teal"} />
           <Stat label="Warnings" value={r.warnings.length} tone={r.warnings.length ? "amber" : "teal"} />
           <Stat label="Checks passing" value={`${s.passed}/${s.checks}`} /></>}>
-        {r.ready ? "Nothing blocks a release" : "A release is blocked"} in the <b>{r.environment}</b> environment.
+        The AI system {r.ready ? "passes its checks" : "does not pass its checks"} in the <b>{r.environment}</b> environment.
       </Verdict>
 
       <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
