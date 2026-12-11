@@ -1,26 +1,20 @@
 "use client";
-import { PageHeader } from "../components/qf";
-import { Reports } from "../components/admin/sections";
+// The reports testers use. Safety, evals, governance, cost and the audit log are in AI oversight.
+import { CoverageCard } from "../components/CoverageCard";
 import { DetailReport } from "../components/DetailReport";
-import { Tabs, TabDef } from "../components/Tabs";
-import { useMay } from "../lib/auth";
+import { PageHeader } from "../components/qf";
+import { Tabs } from "../components/Tabs";
+import { TestCoverageReport } from "../components/TestCoverageReport";
 
 export default function ReportsPage() {
-  const admin = useMay("admin_actions");
-  const detail = (id: string, label: string): TabDef => ({ id, label, render: () => <DetailReport name={id} /> });
-  const tabs: TabDef[] = [
-    { id: "overview", label: "Overview", render: () => <Reports /> },
-    detail("traceability", "Traceability"),
-    detail("triage", "Failure triage"),
-    detail("evals", "Eval trend"),
-    detail("safety", "Safety"),
-    ...(admin ? [detail("security", "Security"), detail("cost", "Cost & models")] : []),
-  ];
   return (
     <div>
-      <PageHeader eyebrow="Trust · Reports" title="Reports" kicker="Test coverage, traceability, triage, evals, safety, security and cost. Every report can be exported as a PDF." />
-      {/* remounted when the admin tabs appear, so a link such as /reports#cost still opens the right one */}
-      <Tabs key={tabs.length} tabs={tabs} />
+      <PageHeader title="Reports" kicker="What is covered, what each story was tested with, and what failed. Every report can be saved as a PDF." />
+      <Tabs tabs={[
+        { id: "coverage", label: "Coverage", render: () => <div className="space-y-5"><TestCoverageReport /><CoverageCard /></div> },
+        { id: "traceability", label: "Traceability", render: () => <DetailReport name="traceability" /> },
+        { id: "triage", label: "Failures", render: () => <DetailReport name="triage" /> },
+      ]} />
     </div>
   );
 }

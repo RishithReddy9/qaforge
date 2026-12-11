@@ -14,7 +14,7 @@ export default function GovernancePage() {
   const { data, error, load } = useLoad<any>("/api/governance/dashboard");
   return (
     <div>
-      <PageHeader eyebrow="Trust · Governance & security" title="Governance & security" kicker="Whether it is fit to release, who may approve what, and a record of everything that happened.">
+      <PageHeader eyebrow="AI oversight · Governance" title="Governance & security" kicker="Whether it is fit to release, who may approve what, and a record of everything that happened.">
         <Link href="/users" className="text-sm font-semibold text-primary hover:underline">Manage users and MFA →</Link>
       </PageHeader>
       <ErrorNote error={error} />

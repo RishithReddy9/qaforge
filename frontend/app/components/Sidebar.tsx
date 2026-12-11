@@ -2,16 +2,18 @@
 import { ChevronDown, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { get } from "../lib/api";
-import { useAuth } from "../lib/auth";
-import { NAV_GROUPS, navVisible } from "../lib/nav";
+import { useAuth, useMay } from "../lib/auth";
+import { navActive, NAV_GROUPS, navVisible } from "../lib/nav";
+import { useToast } from "../lib/toast";
 
 export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
   const path = usePathname();
   const { me } = useAuth();
+  const admin = useMay("admin_actions");
   const [pending, setPending] = useState(0);
   const [cfg, setCfg] = useState<any>(null);
   const [closed, setClosed] = useState<Record<string, boolean>>({});
@@ -19,13 +21,22 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
   useEffect(() => {
     try { setClosed(JSON.parse(localStorage.getItem("qaforge.nav.closed") || "{}")); } catch { /* ignore */ }
   }, []);
+  // the number on "My work", and a notice when something new starts waiting
+  const { toast } = useToast();
+  const seen = useRef<Set<string> | null>(null);
   useEffect(() => {
-    const load = () => get("/api/approvals").then((a: any[]) => setPending(a.length)).catch(() => {});
+    const load = () => get("/api/my-work").then((items: any[]) => {
+      setPending(items.length);
+      const keys = items.map((i) => `${i.kind}-${i.href}`);
+      const fresh = seen.current ? items.filter((_, n) => !seen.current!.has(keys[n])) : [];
+      if (fresh.length) toast(fresh.length === 1 ? `Waiting for you: ${fresh[0].title.toLowerCase()}, ${fresh[0].detail}` : `${fresh.length} new things are waiting for you`, "info");
+      seen.current = new Set(keys);
+    }).catch(() => {});
     load();
     get("/api/config").then(setCfg).catch(() => {});
-    const t = setInterval(load, 5000);
+    const t = setInterval(load, 10000);
     return () => clearInterval(t);
-  }, []);
+  }, [toast]);
   useEffect(() => { onClose(); /* close the drawer after navigating */ }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const toggle = (id: string) => setClosed((c) => {
@@ -53,8 +64,8 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           {NAV_GROUPS.map((g) => {
             const items = g.items.filter((n) => navVisible(n, me));
             if (!items.length) return null;
-            const hide = closed[g.id] && !items.some((n) => (n.href === "/" ? path === "/" : path.startsWith(n.href)));
-            const trust = g.id === "trust";
+            const hide = closed[g.id] && !items.some((n) => navActive(n, path));
+            const trust = g.id === "admin";
             return (
               <div key={g.id} className={cn(trust && "rounded-xl bg-sidebar-accent/50 p-1.5 ring-1 ring-sidebar-border")}>
                 <button onClick={() => toggle(g.id)} aria-expanded={!hide}
@@ -65,7 +76,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
                 {!hide && (
                   <div className="mt-0.5 space-y-0.5">
                     {items.map((n) => {
-                      const active = n.href === "/" ? path === "/" : path.startsWith(n.href);
+                      const active = navActive(n, path);
                       const Icon = n.icon;
                       return (
                         <Link key={n.href} href={n.href} title={n.hint} data-tour={n.tour} aria-current={active ? "page" : undefined}
@@ -88,7 +99,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
           {cfg ? (
             <>
               <div>Project: <span className="text-sidebar-foreground/90">{cfg.project || "none yet"}</span></div>
-              <div>Models: GenAI Lab {cfg.providers.genailab ? "✓" : "✗"} · Azure {cfg.providers.azure ? "✓" : "✗"} · Groq {cfg.providers.groq ? "✓" : "✗"} · Gemini {cfg.providers.gemini ? "✓" : "✗"}</div>
+              {admin && <div>Models: GenAI Lab {cfg.providers.genailab ? "✓" : "✗"} · Azure {cfg.providers.azure ? "✓" : "✗"} · Groq {cfg.providers.groq ? "✓" : "✗"} · Gemini {cfg.providers.gemini ? "✓" : "✗"}</div>}
               <div>Jira: {cfg.jira_connected ? "connected" : "not connected"}</div>
             </>
           ) : <div>API offline</div>}

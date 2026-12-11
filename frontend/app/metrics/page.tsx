@@ -88,7 +88,7 @@ export default function MetricsPage() {
   ] : [];
   return (
     <div>
-      <PageHeader eyebrow="Trust · Metrics" title="Metrics" kicker="What the AI costs, what the guardrails stopped, and how well it scores.">
+      <PageHeader eyebrow="AI oversight · Metrics" title="Metrics" kicker="What the AI costs, what the guardrails stopped, and how well it scores.">
         <NativeSelect aria-label="Period" value={String(days)} onChange={(e) => setDays(Number(e.target.value))}>
           <option value="7">Last 7 days</option>
           <option value="30">Last 30 days</option>

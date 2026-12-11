@@ -1,7 +1,6 @@
 "use client";
 // Sections shared by the Operations, Safety, Security, Evals, Governance and Reports pages.
 import { NativeSelect } from "@/components/ui/native-select";
-import { FileText } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { API, fmtDate, get, send } from "../../lib/api";
@@ -12,7 +11,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Empty, ErrorNote, Meter, Sparkline, Stat, Status, Verdict } from "../qf";
-import { PackLinks } from "./ReleaseSignoff";
 import { TestCoverageReport } from "../TestCoverageReport";
 
 export function Agents() {
@@ -319,37 +317,10 @@ export function Safety() {
   );
 }
 
-export function Reports() {
-  const admin = useMay("admin_actions");
-  // [title, what it is, page to view, file downloads]
-  const reports: [string, string, string, [string, string][]][] = [
-    ["Release readiness report", "Checks, eval scores and activity", "/api/reports/readiness.html", [["Export PDF", "/api/reports/readiness.pdf"]]],
-    ["AI system card", "What the agents do and how they are controlled", "/api/reports/system-card.html", [["Export PDF", "/api/reports/system-card.pdf"]]],
-    ...(admin ? [["Audit log, last 30 days", "Who did what, and when", "", [["Export PDF", "/api/reports/audit.pdf"], ["CSV", "/api/reports/audit.csv"]]] as [string, string, string, [string, string][]]] : []),
-  ];
+export function RunReports() {
   const runs = useLoad<any[]>("/api/runs?limit=25");
   const link = "text-xs font-semibold text-primary underline underline-offset-2";
   return (
-    <div className="space-y-6">
-      <TestCoverageReport />
-      <Card><CardHeader><CardTitle>Release evidence pack</CardTitle><CardAction><PackLinks query="days=30" label="Download the evidence pack" /></CardAction></CardHeader><CardContent>
-        <p className="text-sm text-muted-foreground">Readiness, evals, red-team, approvals and the audit export in one file, built from the last 30 days.
-          For the frozen copy of a signed-off release, use the links in <Link className="text-primary underline" href="/governance">Governance → Release sign-off</Link>.</p>
-      </CardContent></Card>
-      <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
-        {reports.map(([title, about, view, files]) => (
-          <div key={title} className="flex min-h-36 flex-col justify-between gap-4 rounded-xl bg-card p-4 shadow-xs ring-1 ring-foreground/10">
-            <div className="flex items-start gap-3">
-              <FileText className="size-5 shrink-0 text-primary" aria-hidden />
-              <div><div className="text-sm font-extrabold leading-snug text-heading">{title}</div><div className="mt-1 text-xs text-muted-foreground">{about}</div></div>
-            </div>
-            <div className="flex flex-wrap gap-4">
-              {view && <a className={link} href={`${API}${view}`} target="_blank" rel="noreferrer" aria-label={`View ${title}`}>View</a>}
-              {files.map(([label, href]) => <a key={href} className={link} href={`${API}${href}`} aria-label={`${label}: ${title}`}>{label}</a>)}
-            </div>
-          </div>
-        ))}
-      </div>
       <Card><CardHeader><CardTitle>Per-run reports</CardTitle></CardHeader><CardContent>
         {!runs.data?.length ? <Empty>No runs yet.</Empty> : (
           <Table><TableHeader><TableRow><TableHead>Run</TableHead><TableHead>Workflow</TableHead><TableHead>Subject</TableHead><TableHead>Status</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
@@ -360,7 +331,5 @@ export function Reports() {
           </TableBody></Table>
         )}
       </CardContent></Card>
-    </div>
   );
 }
-

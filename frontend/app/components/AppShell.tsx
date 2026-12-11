@@ -13,6 +13,7 @@ import { useAuth } from "../lib/auth";
 import { useTheme } from "../lib/theme";
 import { ToastProvider } from "../lib/toast";
 import CommandPalette from "./CommandPalette";
+import OversightNav from "./OversightNav";
 import PageReveal from "./PageReveal";
 import Sidebar from "./Sidebar";
 import WorkspaceSwitcher from "./WorkspaceSwitcher";
@@ -110,6 +111,7 @@ function Frame({ children }: { children: ReactNode }) {
           <UserMenu />
         </header>
         <main id="main" className="mx-auto w-full max-w-[1400px] min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-9 lg:px-8">
+          <OversightNav />
           <PageReveal key={path}>
             {hasWorkspace || WITHOUT_WORKSPACE.includes(path) ? children
               : hasWorkspace === null ? <Skeleton className="h-40 w-full" />

@@ -3,7 +3,7 @@
 // in from CI.
 import { ChevronRight } from "lucide-react";
 import Link from "next/link";
-import { Fragment, useState } from "react";
+import { Fragment, useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
@@ -40,6 +40,7 @@ export default function TestCases() {
   const [picked, setPicked] = useState<string[]>([]);
   const [note, setNote] = useState("");
   const [busy, setBusy] = useState(false);
+  useEffect(() => { setSearch(new URLSearchParams(window.location.search).get("story") || ""); }, []);
 
   const record = async (ids: string[], status: string) => {
     if (status !== "passed" && note.trim().length < 5) {

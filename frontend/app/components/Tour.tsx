@@ -7,15 +7,14 @@ import { useAuth } from "../lib/auth";
 type Step = { target?: string; route?: string; title: string; body: string };
 export const TOURS: Record<string, { label: string; steps: Step[] }> = {
   main: { label: "Welcome tour", steps: [
-    { title: "Welcome to QAForge", body: "QAForge turns Jira stories into tests, runs them, triages failures and checks a change before release. A person approves every step that matters. This tour takes about a minute, and you can skip it any time." },
-    { target: "sidebar", route: "/", title: "Your journey, left to right", body: "The menu follows the work: Plan, Test & triage, Release, then Admin. Hover any item for a one-line description." },
-    { target: "needs-you", route: "/", title: "Needs you", body: "Anything waiting for a person shows up here first: approvals, failed tests and setup that isn't finished." },
-    { target: "checklist", route: "/", title: "Getting started", body: "Four steps from a fresh install to your first approved change. Each one links to the right page." },
-    { target: "nav-review", title: "Review queue", body: "Agents never act alone. Generated tests, patches and pull requests wait here until you approve or reject them. Press J and K to move, A to approve, R to reject." },
-    { target: "nav-gate", title: "Release gate", body: "Before a change goes to production QAForge gives it a score and lists blockers. Leads and admins can override with a written reason, and a second person has to agree." },
+    { title: "Welcome to QAForge", body: "QAForge helps you turn Jira stories into test cases, run them and deal with failures. Nothing is changed in Jira or GitHub until a person approves it. This tour takes about a minute." },
+    { target: "my-work", route: "/", title: "My work", body: "Everything waiting for you, oldest first. Each line has one button that takes you to the next thing to do." },
+    { target: "nav-stories", title: "Stories", body: "Your Jira stories. Open one to see where it stands: questions, test cases, review, automation and results." },
+    { target: "nav-triage", title: "Failures", body: "Failed tests from CI, with the likely reason. Bug reports and fixes wait for your approval." },
+    { target: "nav-gate", title: "Test evidence", body: "What has been tested for a change before it goes out." },
     { target: "user-menu", title: "Your account", body: "Your role decides which approvals you can give. Set up MFA, change your password and replay this tour from here. Press Ctrl+K anywhere to search." },
   ] },
-  gate: { label: "Release gate tour", steps: [
+  gate: { label: "Test evidence tour", steps: [
     { target: "gate-form", route: "/release-gate", title: "Pick a change", body: "Choose the repository and the commit or branch you want to ship." },
     { target: "gate-score", title: "The score", body: "Higher is safer. The ring shows your score and the pass mark. The score is computed by rules, not guessed." },
     { target: "gate-factors", title: "Why that score", body: "Each bar is one factor: what changed, how risky those areas are, test coverage and history." },

@@ -25,7 +25,7 @@ function Limits() {
 export default function SafetyPage() {
   return (
     <div>
-      <PageHeader eyebrow="Trust · Safety" title="Safety & guardrails" kicker="Prompt injection, personal data, secrets, content safety and red-teaming" />
+      <PageHeader eyebrow="AI oversight · Safety" title="Safety & guardrails" kicker="Prompt injection, personal data, secrets, content safety and red-teaming" />
       <Limits />
       <Tabs tabs={[
         { id: "controls", label: "Kill switch & budgets", render: () => <AgentControls /> },

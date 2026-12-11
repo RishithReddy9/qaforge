@@ -8,7 +8,7 @@ import { Agents, Knowledge, Llm, Memory, ProjectContext, Runs } from "../compone
 export default function Operations() {
   return (
     <div>
-      <PageHeader title="Operations" kicker="Agents, observability, models, runs and the knowledge they use" />
+      <PageHeader eyebrow="AI oversight · Operations" title="Operations" kicker="Agents, observability, models, runs and the knowledge they use" />
       <Tabs tabs={[
         { id: "agents", label: "Agents", render: () => <Agents /> },
         { id: "observability", label: "Observability", render: () => <ObservabilityPanel /> },
