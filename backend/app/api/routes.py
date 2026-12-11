@@ -1,4 +1,4 @@
-"""REST API used by the web app, the IDE plugin / QAForge MCP server and CI webhooks."""
+"""REST API used by the web app."""
 from __future__ import annotations
 
 import base64
@@ -403,40 +403,6 @@ def triage(body: TriageReq, user: str = "", project: str = "") -> dict:
     ids = [engine.start("failure_triage", project, t, {"ci_run_id": body.ci_run_id, "test": t}, user=user or body.user)
            for t in tests]
     return {"run_ids": ids}
-
-
-def _webhook_workspace(candidate: str) -> str:
-    """Webhooks are authenticated by their own token; they may name a workspace that exists, else the default one."""
-    from app.workspaces import service as workspaces
-    key = (candidate or "").strip().upper()
-    return key if key in workspaces.all_keys() else settings.default_project
-
-
-@router.post("/webhooks/ci")
-def ci_webhook(body: dict) -> dict:
-    """CI calls this when a pipeline finishes: sync results and triage every failure automatically."""
-    project = _webhook_workspace(str(body.get("project", "")))
-    ops.sync_ci(project)
-    run_id = body.get("run_id")
-    if body.get("status") == "failed" and run_id:
-        return triage(TriageReq(ci_run_id=run_id, user="ci-webhook"), project=project)
-    return {"ok": True}
-
-
-@router.post("/webhooks/jira")
-def jira_webhook(body: dict) -> dict:
-    """Jira calls this on issue updates: re-index the issue; start test design when a story is Ready for QA."""
-    from app.rag.ingest import ingest_issue
-    key = body.get("issue_key") or body.get("key")
-    if not key:
-        raise HTTPException(400, "issue_key required")
-    project = _webhook_workspace(str(key).split("-")[0])
-    res = ingest_issue(project, key)
-    started = None
-    if body.get("status") == "Ready for QA":
-        started = engine.start("story_to_tests", project, key, {"story_key": key}, user="jira-webhook",
-                               trigger="webhook")
-    return {"reindexed": res, "run_id": started}
 
 
 # ------------------------------------------------------------------- impact / insights / ask

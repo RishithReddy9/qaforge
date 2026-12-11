@@ -21,11 +21,8 @@ def access_for(request: Request, requested: str) -> context.Access:
     from app.governance.roles import resolve_user, role_of
 
     user = resolve_user(request)
-    machine = getattr(request.state, "machine", "")
-    if not settings.auth_enabled or machine in ("ci", "webhook"):
+    if not settings.auth_enabled:
         everything, keys = True, set()
-    elif machine == "service":
-        everything, keys = False, {settings.default_project}      # the IDE token sees the default workspace only
     elif role_of(user) == "admin":
         everything, keys = True, set()
     else:

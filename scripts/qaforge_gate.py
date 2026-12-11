@@ -1,32 +1,17 @@
-#!/usr/bin/env python3
-"""QAForge release gate: collector and CI client (standard library only, Python 3.9+).
+"""What a change touches, read from git. The release gate page uses this (app/gate/service.collect_local).
 
-Run it inside a CI job on the checked-out repository (use `fetch-depth: 0`). It reads ONLY git data and source
-files, collects facts about a change, sends them to QAForge, prints the verdict and exits non-zero when the
-change must not go to production.
-
-    python qaforge_gate.py --base origin/main --head HEAD --url https://qaforge.example.com
-
-Facts collected (nothing is executed, no network except the one POST to QAForge):
+It reads ONLY git data and source files; nothing is executed and nothing is sent anywhere:
   * files changed with lines added/deleted and a kind (source, test, deps, ci, config, migration, docs)
   * who depends on the changed files: a reverse import graph of the committed code (Python, JS/TS)
   * files that historically change together with these files but are NOT in this change
   * hotspots: churn and bug-fix commits in the last 90 days on the changed files
-
-Exit codes: 0 pass (or overridden), 1 blocked, 2 could not evaluate (blocked unless --fail-open).
-Environment: QAFORGE_URL, QAFORGE_GATE_TOKEN, QAFORGE_PROJECT, QAFORGE_USER, PR_NUMBER.
 """
 from __future__ import annotations
 
-import argparse
 import ast
-import json
 import os
 import re
 import subprocess
-import sys
-import urllib.error
-import urllib.request
 from collections import defaultdict, deque
 from pathlib import PurePosixPath
 
@@ -255,60 +240,3 @@ def collect(repo: str, base: str, head: str) -> dict:
                   "unsupported_languages": langs_unsupported},
         "cochange": cochange(repo, mb, changed, set(all_files)), "hotspots": hotspots(repo, head_sha, changed),
     }
-
-
-# --------------------------------------------------------------------------------------------- CI client
-def post(url: str, token: str, payload: dict, timeout: int) -> dict:
-    req = urllib.request.Request(url.rstrip("/") + "/api/gate/evaluate", data=json.dumps(payload).encode("utf-8"), method="POST",
-                                 headers={"Content-Type": "application/json", "X-QAForge-User": os.getenv("QAFORGE_USER", "ci"),
-                                          **({"Authorization": f"Bearer {token}"} if token else {})})
-    with urllib.request.urlopen(req, timeout=timeout) as r:                       # noqa: S310 (URL is set by the pipeline owner)
-        return json.loads(r.read().decode("utf-8"))
-
-
-def main(argv: list[str] | None = None) -> int:
-    ap = argparse.ArgumentParser(description="QAForge release gate")
-    ap.add_argument("--repo", default=".")
-    ap.add_argument("--base", default=os.getenv("QAFORGE_BASE", "origin/main"))
-    ap.add_argument("--head", default=os.getenv("QAFORGE_HEAD", "HEAD"))
-    ap.add_argument("--url", default=os.getenv("QAFORGE_URL", ""))
-    ap.add_argument("--token", default=os.getenv("QAFORGE_GATE_TOKEN", ""))
-    ap.add_argument("--project", default=os.getenv("QAFORGE_PROJECT", ""))
-    ap.add_argument("--pr", default=os.getenv("PR_NUMBER", ""))
-    ap.add_argument("--timeout", type=int, default=90)
-    ap.add_argument("--fail-open", action="store_true", help="let the job pass if QAForge cannot be reached (default: fail closed)")
-    ap.add_argument("--dry-run", action="store_true", help="print the collected facts as JSON and stop")
-    ap.add_argument("--out", default="qaforge-gate.md", help="write the summary here (also added to the job summary on GitHub)")
-    a = ap.parse_args(argv)
-    try:
-        facts = collect(a.repo, a.base, a.head)
-    except Exception as e:                                              # noqa: BLE001
-        print(f"QAForge gate: could not read git data: {e}", file=sys.stderr)
-        return 0 if a.fail_open else 2
-    if a.dry_run:
-        print(json.dumps(facts, indent=1))
-        return 0
-    if not a.url:
-        print("QAForge gate: set --url or QAFORGE_URL", file=sys.stderr)
-        return 2
-    try:
-        res = post(a.url, a.token, {"facts": facts, "project": a.project or None, "pr": a.pr, "base_ref": a.base, "head_ref": a.head}, a.timeout)
-    except (urllib.error.URLError, TimeoutError, ValueError) as e:
-        msg = e.read().decode("utf-8", "replace")[:300] if isinstance(e, urllib.error.HTTPError) else str(e)
-        print(f"QAForge gate: QAForge did not answer ({msg}). {'Passing (fail-open).' if a.fail_open else 'Blocking (fail-closed).'}", file=sys.stderr)
-        return 0 if a.fail_open else 2
-    md = res.get("markdown", "")
-    print(md or json.dumps(res, indent=1))
-    try:
-        with open(a.out, "w", encoding="utf-8") as fh:
-            fh.write(md)
-        if os.getenv("GITHUB_STEP_SUMMARY"):
-            with open(os.environ["GITHUB_STEP_SUMMARY"], "a", encoding="utf-8") as fh:
-                fh.write(md + "\n")
-    except OSError:
-        pass
-    return 0 if res.get("verdict") in ("PASS", "OVERRIDDEN") else 1
-
-
-if __name__ == "__main__":
-    sys.exit(main())

@@ -11,6 +11,8 @@ SKIP = {"__pycache__", "node_modules", ".next"}
 
 REMOVED = {
     "Jenkins": r"jenkins",
+    "the IDE server": r"qaforge_mcp|setup_claude_code|CLAUDE_CODE_START|\bIDE\b",
+    "machine tokens and webhooks": r"QAFORGE_(API|GATE|WEBHOOK)_TOKEN|/webhooks?/|webhook_token",
 }
 
 

@@ -21,7 +21,7 @@ RANK = {"tester": 1, "lead": 2, "admin": 3}
 
 
 def person(name: str) -> str:
-    """The human behind a machine label ('service:asha' -> 'asha'), so a token cannot be used to get round four-eyes."""
+    """The human behind a prefixed name in an older record ('service:asha' -> 'asha'), so four-eyes still sees one person."""
     return (name or "").removeprefix("service:").removeprefix("ci:")
 
 

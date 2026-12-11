@@ -15,6 +15,8 @@ from sqlalchemy import delete, select
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import qaforge_gate  # noqa: E402
 
+from app.gate import service as gate_service  # noqa: E402
+
 from app.core.config import settings  # noqa: E402
 from app.db.models import TestExecution, TestResult, TestRun  # noqa: E402
 from app.testing import library  # noqa: E402
@@ -96,7 +98,7 @@ def add_ci(sha: str, results: dict) -> None:
 
 def evaluate(repo: Path, **kw):
     facts = qaforge_gate.collect(str(repo), "main", "HEAD")
-    return facts, client.post("/api/gate/evaluate", json={"facts": facts, **kw}, headers={"X-QAForge-User": "ci"}).json()
+    return facts, gate_service.evaluate(settings.default_project, facts, "ci", **kw)
 
 
 def test_collector_finds_dependents_kinds_and_cochange(repo):
@@ -185,7 +187,6 @@ def test_override_rules_and_it_sticks_for_the_same_commit(repo):
     assert ok.status_code == 200 and ok.json()["verdict"] == "OVERRIDDEN"
     _, again = evaluate(repo)
     assert again["verdict"] == "OVERRIDDEN" and "Override by" in again["markdown"]
-    assert client.get(f"/api/gate/check?head={facts['head_sha'][:8]}").json()["verdict"] == "OVERRIDDEN"
 
 
 def test_override_needs_the_release_approver_role_when_roles_are_enforced(repo, monkeypatch):
@@ -197,34 +198,6 @@ def test_override_needs_the_release_approver_role_when_roles_are_enforced(repo, 
     assert resp.status_code == 403
 
 
-def test_pipeline_token_is_required_when_configured(repo, monkeypatch):
-    monkeypatch.setenv("QAFORGE_GATE_TOKEN", "s3cret")
-    facts = qaforge_gate.collect(str(repo), "main", "HEAD")
-    assert client.post("/api/gate/evaluate", json={"facts": facts}).status_code == 401
-    assert client.post("/api/gate/evaluate", json={"facts": facts}, headers={"Authorization": "Bearer s3cret"}).status_code == 200
-
-
 def test_bad_facts_are_rejected():
-    assert client.post("/api/gate/evaluate", json={"facts": {"nope": 1}}).status_code == 422
-
-
-def test_ci_client_exit_codes(repo, monkeypatch, capsys, tmp_path):
-    out = str(tmp_path / "o.md")
-    base = ["--repo", str(repo), "--base", "main", "--head", "HEAD", "--url", "http://x", "--out", out]
-    monkeypatch.setattr(qaforge_gate, "post", lambda *a, **k: {"verdict": "PASS", "markdown": "ok"})
-    assert qaforge_gate.main(base) == 0
-    monkeypatch.setattr(qaforge_gate, "post", lambda *a, **k: {"verdict": "BLOCK", "markdown": "no"})
-    assert qaforge_gate.main(base) == 1
-    monkeypatch.setattr(qaforge_gate, "post", lambda *a, **k: {"verdict": "OVERRIDDEN", "markdown": "ok"})
-    assert qaforge_gate.main(base) == 0
-
-    def boom(*a, **k):
-        raise qaforge_gate.urllib.error.URLError("down")
-    monkeypatch.setattr(qaforge_gate, "post", boom)
-    assert qaforge_gate.main(base) == 2                                     # fail closed
-    assert qaforge_gate.main(base + ["--fail-open"]) == 0
-
-
-def test_script_copy_in_sample_app_is_identical():
-    root = Path(__file__).resolve().parents[2]
-    assert (root / "scripts" / "qaforge_gate.py").read_text(encoding="utf-8") == (root / "sample-app" / "qaforge_gate.py").read_text(encoding="utf-8")
+    with pytest.raises(gate_service.GateError):
+        gate_service.evaluate(settings.default_project, {"nope": 1}, "ci")

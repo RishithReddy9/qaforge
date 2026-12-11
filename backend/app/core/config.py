@@ -135,8 +135,6 @@ class Settings:
     cookie_secure: bool = field(default_factory=lambda: _bool("QAFORGE_COOKIE_SECURE", False))    # true when served over HTTPS
     cookie_samesite: str = field(default_factory=lambda: os.getenv("QAFORGE_COOKIE_SAMESITE", "lax").lower())   # lax | none (cross-site hosting, needs HTTPS)
     bootstrap_token: str = field(default_factory=lambda: os.getenv("QAFORGE_BOOTSTRAP_TOKEN", ""))  # needed to create the first admin from a non-local machine
-    api_token: str = field(default_factory=lambda: os.getenv("QAFORGE_API_TOKEN", ""))            # service token (IDE plugin / scripts)
-    webhook_token: str = field(default_factory=lambda: os.getenv("QAFORGE_WEBHOOK_TOKEN", ""))    # CI webhooks from other machines
 
     # --- observability ------------------------------------------------------------------
     log_level: str = field(default_factory=lambda: os.getenv("LOG_LEVEL", "INFO"))

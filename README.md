@@ -11,7 +11,6 @@ This repository implements the design in `docs/QAForge_Solution_Design.pdf` end 
 | Multi-agent orchestration (supervisor, parallel fan-out, reflection loop, HITL interrupts, budgets) | `backend/app/workflows/` (LangGraph), `backend/app/agents/` |
 | 15 agents with declarative contracts | `backend/app/agents/specs/*.yaml`, `prompts/*.md` |
 | Model Context Protocol: 7 MCP servers + gateway with allowlists, approvals, audit | `mcp-servers/`, `backend/app/mcp_client/` |
-| QAForge published as an MCP server (for IDE assistants) | `backend/app/qaforge_mcp/server.py`, `.mcp.json` |
 | RAG: type-aware chunking, hybrid vector + BM25, RRF, re-rank, ACL, citations, traceability graph | `backend/app/rag/` |
 | Memory: working (checkpoints), episodic, team memory learned from tester edits | `backend/app/memory/`, `data/checkpoints.db` |
 | LLM gateway: tiers, **TCS GenAI Lab → Azure AI Foundry → Groq → Gemini** fallback, caching, cost metering | `backend/app/llm/` (`models.yaml`) |
@@ -133,12 +132,6 @@ python scripts/dev.py context-draft   # draft project_context.yaml facts from yo
 labelled assumptions you can confirm later from the story page. The shipped file holds *sample* rules for the demo
 project: replace them with your own.
 
-## 6. Use QAForge from your IDE (Claude Code, Copilot, Cursor…)
-
-QAForge publishes its own MCP server with `generate_tests`, `triage_failure`, `ask_qa`, `release_readiness`.
-The repo's `.mcp.json` registers it for Claude Code automatically (approve it when prompted, check with `/mcp`).
-Keep `dev.py dev` running, then ask your assistant e.g. *"Use qaforge to generate tests for PAY-412"*.
-
 ## 7. Connect real tools (Jira, Confluence, GitHub Actions, real browser)
 
 Follow **[docs/REAL_TOOLS_SETUP.md](docs/REAL_TOOLS_SETUP.md)**: free Atlassian Cloud (Jira + Confluence),
@@ -218,7 +211,6 @@ backend/app/
   memory/        episodic + team memory
   guardrails/    input / output guards (action guards live in the MCP gateway and agent base)
   services/      CI sync, impact analysis, metrics, insights, retest-on-fix
-  qaforge_mcp/   QAForge's own MCP server
   api/routes.py  REST API
 mcp-servers/     mocks + REAL servers (atlassian_cloud, github_actions_ci); local code host (git)
 sample-app/      ShopPay refund app under test + Playwright tests + module map

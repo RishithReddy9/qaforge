@@ -59,7 +59,7 @@ retention_days:            # null = keep forever. The audit log is never purged 
   audit_events: null
 retention_autorun: false   # true = purge once a day in the background; otherwise run it from Admin -> Governance
 
-# Release gate (Release gate page, scripts/qaforge_gate.py). A change may go to production only when ALL of these hold.
+# Release gate (Release gate page). A change may go to production only when ALL of these hold.
 # Editing this section is a governed change like any other policy edit: it is diffed and needs an approval.
 release_gate:
   min_score: 90                  # release confidence (0-100) must be at least this

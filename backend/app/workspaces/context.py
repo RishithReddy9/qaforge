@@ -22,7 +22,7 @@ MAPPING_FIELDS = ("confluence_space", "github_repo", "github_workflow", "github_
 
 @dataclass(frozen=True)
 class Access:
-    """What the current request may see. `everything` = admin, trusted machine caller, or sign-in off."""
+    """What the current request may see. `everything` = admin, or sign-in off."""
     user: str
     keys: frozenset
     everything: bool

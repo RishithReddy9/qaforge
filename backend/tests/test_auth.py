@@ -306,22 +306,15 @@ def test_admin_guards(monkeypatch):
     assert "temporary_password" in bob.post("/api/auth/users/ada/reset-password", headers=H).json()
 
 
-# ------------------------------------------------------------------------------- machine callers and other modes
-def test_ci_tokens_and_webhooks(monkeypatch):
+# ------------------------------------------------------------------------------- only people get in
+def test_no_token_gets_a_machine_in(monkeypatch):
+    for name in ("QAFORGE_API_TOKEN", "QAFORGE_GATE_TOKEN", "QAFORGE_WEBHOOK_TOKEN"):
+        monkeypatch.setenv(name, "secret")
     anon = TestClient(app)
-    monkeypatch.setenv("QAFORGE_GATE_TOKEN", "gate-secret")
-    assert anon.post("/api/gate/evaluate", json={"facts": {}}).status_code == 401
-    r = anon.post("/api/gate/evaluate", json={"facts": {"nope": 1}}, headers={"Authorization": "Bearer gate-secret"})
-    assert r.status_code == 422                                                  # authenticated, then the facts are rejected
-    assert anon.get("/api/insights", headers={"Authorization": "Bearer gate-secret"}).status_code == 401      # token is only for the gate
-    monkeypatch.setattr(settings, "api_token", "svc-secret")
-    assert anon.get("/api/insights", headers={"Authorization": "Bearer svc-secret"}).status_code == 200
-    # webhooks: local machines pass; other machines need QAFORGE_WEBHOOK_TOKEN
-    remote = TestClient(app, client=("203.0.113.9", 5000))
-    assert remote.post("/api/webhooks/ci", json={}).status_code == 401
-    monkeypatch.setattr(settings, "webhook_token", "hook-secret")
-    assert remote.post("/api/webhooks/ci", json={}, headers={"X-QAForge-Webhook-Token": "hook-secret"}).status_code == 200
-    assert anon.post("/api/webhooks/ci", json={}).status_code == 401           # a token is configured now: even local calls need it
+    with_token = {"Authorization": "Bearer secret", "X-QAForge-Webhook-Token": "secret", "X-QAForge-Gate-Token": "secret"}
+    for method, path in (("get", "/api/insights"), ("post", "/api/gate/evaluate"), ("get", "/api/gate/check?head=abcdef1"),
+                         ("post", "/api/webhooks/ci"), ("post", "/api/webhooks/jira")):
+        assert getattr(anon, method)(path, headers=with_token).status_code == 401, path
 
 
 def test_sso_proxy_identity_when_trusted(monkeypatch):

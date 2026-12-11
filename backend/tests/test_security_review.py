@@ -5,7 +5,6 @@ import pytest
 from fastapi.testclient import TestClient
 
 from app.api.routes import Decision
-from app.core.config import settings
 from app.main import app
 from tests.test_auth import H, PW, _client_for, _pending_gate, code_now, enrol, login, no_mfa, on, post, setup_admin  # noqa: F401
 
@@ -43,19 +42,6 @@ def test_signing_in_again_does_not_reset_wrong_code_count():
     assert login("ada")[1].status_code == 423          # locked
 
 
-def test_service_token_cannot_borrow_a_role_or_decide(monkeypatch):
-    no_mfa(monkeypatch)
-    setup_admin(TestClient(app))
-    monkeypatch.setattr(settings, "api_token", "svc-secret")
-    bot = TestClient(app)
-    as_admin = {"Authorization": "Bearer svc-secret", "X-QAForge-User": "ada"}
-    assert bot.get("/api/auth/me", headers=as_admin).json()["role"] == "tester"
-    assert bot.post("/api/safety/agents/all", json={"enabled": False}, headers=as_admin).status_code == 403
-    apr = _pending_gate("review", "someone")
-    r = bot.post(f"/api/approvals/{apr}/decide", json={"status": "approved"}, headers=as_admin)
-    assert r.status_code == 403 and r.json()["code"] == "person_required"
-
-
 def test_four_eyes_sees_through_the_machine_prefix():
     from app.governance.roles import authorize_gate
     assert authorize_gate("lena", "publish_pr", "service:lena")[0] is False
@@ -79,13 +65,6 @@ def test_unknown_status_and_answered_outside_clarify_are_refused(monkeypatch):
     apr = _pending_gate("review", "someone")
     for status in ("answered", "whatever"):
         assert lead.post(f"/api/approvals/{apr}/decide", json={"status": status}, headers=H).status_code == 422
-
-
-@pytest.mark.parametrize("head", ["", "%", "abc", "abcdef%"])
-def test_gate_check_needs_a_real_commit_id(monkeypatch, head):
-    monkeypatch.setattr(settings, "auth_enabled", False)
-    monkeypatch.delenv("QAFORGE_GATE_TOKEN", raising=False)
-    assert TestClient(app).get("/api/gate/check", params={"head": head}).status_code == 422
 
 
 def test_git_refs_cannot_smuggle_options(tmp_path):

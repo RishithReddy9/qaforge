@@ -8,7 +8,6 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
-from app.core.config import settings
 from app.db.base import utcnow
 from app.db.models import (Approval, AuditEvent, CaseAutomation, TestCase, TestExecution, TestResult, TestRun, Workspace,
                            WorkspaceMember)
@@ -151,7 +150,7 @@ def test_readiness_drops_while_tests_are_pending():
 
 
 # ------------------------------------------------------------------------------------------------ API
-def test_members_record_results_under_their_own_name_and_machines_cannot(monkeypatch):
+def test_members_record_results_under_their_own_name(monkeypatch):
     no_mfa(monkeypatch)
     setup_admin(TestClient(app))
     tester = _client_for("tess", "tester", monkeypatch)
@@ -166,7 +165,3 @@ def test_members_record_results_under_their_own_name_and_machines_cannot(monkeyp
     assert tester.post("/api/tests/results", json=body, headers=head).status_code == 200
     listed = tester.get("/api/tests", headers=head).json()
     assert listed["cases"][0]["last"]["by"] == "tess" and listed["summary"]["passed"] == 1     # not the name in the body
-
-    monkeypatch.setattr(settings, "api_token", "svc-secret")
-    r = TestClient(app).post("/api/tests/results", json=body, headers={"Authorization": "Bearer svc-secret"})
-    assert r.status_code == 403 and r.json()["code"] == "person_required"

@@ -61,24 +61,3 @@ jobs:
       - name: npm run build (also type-checks; downloads the Google fonts)
         working-directory: frontend
         run: npm ci && npm run build
-
-  release-gate:
-    # QAForge checking its own pull requests with its own release gate. Only runs once a QAForge URL is configured.
-    name: QAForge release gate
-    if: github.event_name == 'pull_request' && vars.QAFORGE_URL != '' && github.event.pull_request.head.repo.full_name == github.repository
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    permissions:
-      contents: read
-    steps:
-      - uses: actions/checkout@v4
-        with: { fetch-depth: 0 }
-      - uses: actions/setup-python@v5
-        with: { python-version: "3.12" }
-      - name: Run the gate
-        env:
-          QAFORGE_URL: ${{ vars.QAFORGE_URL }}
-          QAFORGE_GATE_TOKEN: ${{ secrets.QAFORGE_GATE_TOKEN }}
-          QAFORGE_BASE: origin/${{ github.base_ref }}
-          PR_NUMBER: ${{ github.event.pull_request.number }}
-        run: python scripts/qaforge_gate.py

@@ -1,6 +1,6 @@
 """Ingestion: pulls one workspace's knowledge through MCP (as the 'ingestion' actor), keeps the domain tables in
 sync with the source systems, builds the traceability graph and indexes everything for RAG.
-Run by the background sync (app/sync/service.py), by webhooks for single issues, and by `dev.py ingest` for developers."""
+Run by the background sync (app/sync/service.py), and by `dev.py ingest` for developers."""
 from __future__ import annotations
 
 import logging
@@ -133,15 +133,6 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
     stats["errors"] = errors
     log.info("ingestion done %s %s", project, stats)
     return stats
-
-
-def ingest_issue(project: str, key: str) -> dict:
-    """Incremental re-index of one issue (called by the Jira webhook)."""
-    with wsx.use(project):
-        issue = mcp_gateway.call(ACTOR, "jira.get_issue", {"key": key})
-        if "error" in issue:
-            return {"error": issue["error"]}
-        return retriever.upsert(project, sync_issue(project, issue))
 
 
 def _seed_conventions(project: str, page: dict) -> None:

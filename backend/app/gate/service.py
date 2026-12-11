@@ -70,7 +70,7 @@ def _override_for(project: str, head_sha: str) -> Optional[GateOverride]:
 
 def evaluate(project: str, facts: dict, user: str, pr: str = "", base_ref: str = "", head_ref: str = "") -> dict:
     if not isinstance(facts, dict) or "files" not in facts or "head_sha" not in facts:
-        raise GateError("facts must come from scripts/qaforge_gate.py (missing files or head_sha)")
+        raise GateError("these are not the facts of a change (missing files or head_sha)")
     pol = gate_policy()
     a = analyzer.assess(facts, pol, _context(project, facts["head_sha"]))
     ov = _override_for(project, facts["head_sha"]) if a["verdict"] == "BLOCK" and pol["allow_override"] else None
@@ -142,13 +142,6 @@ def get(run_id: str) -> dict:
         d["overrides"] = [{"user": o.user, "reason": o.reason, "at": o.created_at.isoformat() + "Z"}
                           for o in s.scalars(select(GateOverride).where(GateOverride.run_id == run_id))]
         return d
-
-
-def check(project: str, head_sha: str) -> dict:
-    """Latest verdict for a commit, for a pipeline that only wants to ask."""
-    with session_scope() as s:
-        r = s.scalar(select(GateRun).where(GateRun.project == project, GateRun.head_sha.like(head_sha + "%")).order_by(GateRun.created_at.desc()))
-        return row_dict(r) if r else {"verdict": "NONE", "head_sha": head_sha}
 
 
 def collect_local(repo: str, base: str, head: str) -> dict:
