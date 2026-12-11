@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import logging
+import os
 import socket
 import subprocess
 import sys
@@ -27,9 +28,16 @@ from app.main import app as api_app  # noqa: E402
 from app.mcp_client.gateway import mcp_gateway  # noqa: E402
 from app.testing import library  # noqa: E402
 from app.workflows import automation, engine, story_to_tests, failure_triage  # noqa: E402,F401
+from tests.support import sample_repo  # noqa: E402
 
 TOKEN = "ghp_SECRETTOKEN1234567890abcdef"
 SLUG = "demo/shoppay-ui-tests"
+
+
+def test_the_code_tools_work_in_a_throwaway_repository():
+    """On a fresh clone they used to climb up from sample-app and make branches in the QAForge repository."""
+    repo = Path(os.environ.get("CODE_REPO_PATH") or ROOT / "sample-app").resolve()
+    assert ROOT not in repo.parents and (repo / ".git").is_dir()
 
 
 def sh(cwd: Path, *args: str) -> str:
@@ -286,14 +294,11 @@ def test_failed_push_is_reported_in_the_result(env, gateway_on_env):
 
 @pytest.fixture()
 def sample_env(env, tmp_path):
-    """The bundled sample app (a git repo with test code) cloned next to a bare remote, for the two complete workflows."""
-    import shutil
-    w = tmp_path / "sample"
-    shutil.copytree(ROOT / "sample-app", w, ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".pytest_cache", "reports"))
-    cur = sh(w, "branch", "--show-current")
+    """The sample app (a git repo with test code) next to a bare remote, for the two complete workflows."""
+    w = sample_repo.make(tmp_path / "sample")
+    cur = sample_repo.BRANCH
     sh(w, "remote", "add", "origin", str(env.remote))
     sh(w, "push", "-q", "origin", f"{cur}:{cur}")
-    import os
     os.environ["CODE_REPO_PATH"] = str(w)
     os.environ["GITHUB_BRANCH"] = cur
     code_local.REPO = w

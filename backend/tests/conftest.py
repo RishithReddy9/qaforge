@@ -21,8 +21,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest  # noqa: E402
 
-from tests.support import fake_llm  # noqa: E402
+from tests.support import fake_llm, sample_repo  # noqa: E402
 
+# The code tools commit to this repository, so it must never be a folder of the developer's.
+os.environ["CODE_REPO_PATH"] = str(sample_repo.make(Path(_tmp) / "sample-repo"))
 fake_llm.install()                                # the application itself has no mock mode; tests swap the provider
 
 
