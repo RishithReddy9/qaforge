@@ -757,6 +757,21 @@ class StoryCode(Base):
     chosen_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class PullRequestCheck(Base):
+    """The latest automatic test-evidence check of a pull request."""
+    __tablename__ = "pull_request_checks"
+    project: Mapped[str] = mapped_column(String(20), primary_key=True)
+    number: Mapped[int] = mapped_column(Integer, primary_key=True)
+    title: Mapped[str] = mapped_column(String(300), default="")
+    ref: Mapped[str] = mapped_column(String(200), default="")
+    head_sha: Mapped[str] = mapped_column(String(64), default="")
+    run_id: Mapped[str] = mapped_column(String(60), default="")
+    headline: Mapped[str] = mapped_column(String(80), default="")
+    had_ci: Mapped[bool] = mapped_column(Boolean, default=False)
+    open: Mapped[bool] = mapped_column(Boolean, default=True)
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
 class WorkspaceDataPolicy(Base):
     __tablename__ = "workspace_data_policy"
     workspace_key: Mapped[str] = mapped_column(String(20), primary_key=True)

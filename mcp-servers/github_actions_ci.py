@@ -190,6 +190,21 @@ def ci_get_run(run_id: str) -> dict:
         return {"error": str(e)}
 
 
+@app.tool()
+def ci_get_commit_results(sha: str) -> dict:
+    """Test results of the newest finished run of one commit, whatever branch it is on. {results: null} until it finishes."""
+    if not re.match(r"^[0-9a-f]{7,40}$", sha or ""):
+        return {"error": "not a commit id", "results": None}
+    try:
+        found = gh(f"/actions/workflows/{workflow_file()}/runs", params={"head_sha": sha, "per_page": 5}).get("workflow_runs", [])
+        for r in found:
+            if r.get("head_sha", "").startswith(sha) and (res := _results(r)):
+                return {"results": {t["test"]: t["status"] for t in res}}
+        return {"results": None}
+    except ApiError as e:
+        return {"error": str(e), "results": None}
+
+
 def _history(test: str, upto: int, limit: int = 6) -> list[str]:
     hist = []
     for r in sorted(runs(20), key=lambda x: x["run_number"]):

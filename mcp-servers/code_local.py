@@ -177,6 +177,24 @@ def code_find_story_changes(story_key: str) -> dict:
 
 
 @app.tool()
+def code_list_pull_requests() -> dict:
+    """The open pull requests of the workspace's repository. Reads only."""
+    try:
+        gh = _github()
+        if not gh:
+            return {"pulls": []}
+        api, slug, hdr = gh
+        out = []
+        for pr in api.request("GET", f"/repos/{slug}/pulls", params={"state": "open", "per_page": 50, "sort": "updated", "direction": "desc"}, headers=hdr) or []:
+            head, base = pr.get("head") or {}, pr.get("base") or {}
+            out.append({"number": pr["number"], "title": pr.get("title", ""), "ref": head.get("ref", ""), "commit": head.get("sha", ""),
+                        "base": base.get("ref", "main"), "fork": ((head.get("repo") or {}).get("full_name") or slug).lower() != slug.lower()})
+        return {"pulls": out}
+    except Exception as e:  # noqa: BLE001
+        return {"pulls": [], "error": _scrub(explain(e))}
+
+
+@app.tool()
 def code_read_change(commit: str) -> dict:
     """The files a commit changes compared with the workspace's main branch, with their new content. Reads only: nothing is
     checked out and nothing is run."""

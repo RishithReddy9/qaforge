@@ -5,7 +5,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
-from app.gate import service
+from app.gate import releases, service
 from app.governance.roles import require_role
 from app.workspaces import context as wsx
 
@@ -43,6 +43,12 @@ def evaluate_local(body: LocalIn, request: Request) -> dict:
         raise HTTPException(422, "This workspace has no source folder yet.")
     facts = _wrap(service.collect_local, repo, body.base, body.head)
     return _wrap(service.evaluate, project, facts, user, "", body.base, body.head)
+
+
+@router.get("/releases")
+def release_overview() -> list[dict]:
+    """Each release with its test cycles, what did not pass, sign-offs and open P1 bugs."""
+    return releases.overview(wsx.current())
 
 
 @router.get("/runs")

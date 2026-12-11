@@ -111,6 +111,8 @@ def auto_triage_new_failures(project: str, max_new: int = 10) -> list[str]:
 def poll_ci_once(project: str) -> dict:
     res = sync_ci(project)
     res["triage_started"] = len(auto_triage_new_failures(project))
+    from app.services import pr_checks
+    res["pull_requests_checked"] = pr_checks.check(project)
     return res
 
 

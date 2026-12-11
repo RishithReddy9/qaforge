@@ -5,6 +5,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from typing import Optional
 
 import yaml
 from sqlalchemy import select
@@ -60,10 +61,14 @@ def _context(project: str, head_sha: str) -> dict:
             "quarantined": quarantined, "bug_modules": bug_modules, "open_p1": open_p1}
 
 
-def evaluate(project: str, facts: dict, user: str, pr: str = "", base_ref: str = "", head_ref: str = "", title: str = "") -> dict:
+def evaluate(project: str, facts: dict, user: str, pr: str = "", base_ref: str = "", head_ref: str = "", title: str = "",
+             ci: Optional[dict] = None) -> dict:
+    """`ci` is the test results of this commit when the caller has them (a pull request's run is not in the main branch's)."""
     if not isinstance(facts, dict) or "files" not in facts or "head_sha" not in facts:
         raise GateError("these are not the facts of a change (missing files or head_sha)")
     ctx = _context(project, facts["head_sha"])
+    if ci:
+        ctx["ci"] = ci
     ctx["names"] = [*facts.get("messages", []), head_ref or facts.get("head", ""), title]
     a = analyzer.assess(facts, gate_policy(project), ctx)
     with session_scope() as s:
@@ -110,15 +115,33 @@ def get(run_id: str) -> dict:
         return row_dict(r, full=True)
 
 
-def collect_local(repo: str, base: str, head: str) -> dict:
-    """Run the collector on a repository that lives on this server (a workspace's source folder). The folder must be allowed."""
-    from app.onboarding.service import check_path
-    root = check_path(repo)
+def collect(project: str, base: str, commit: str) -> dict:
+    """The facts of one commit of a workspace's repository, compared with its base branch."""
+    root = wsx.source_dir(project)
+    if not root:
+        raise GateError("this workspace has no source folder yet")
+    exists = lambda ref: subprocess.run(["git", "rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}"], cwd=root,  # noqa: E731
+                                        capture_output=True).returncode == 0
+    if base.startswith("-") or not exists(commit):
+        raise GateError(f"commit {commit[:8]} is not in the copy of the repository")
+    ref = next((r for r in (f"origin/{base}", base) if exists(r)), "")
+    if not ref:
+        raise GateError(f"base branch {base} was not found")
+    return _facts(str(root), ref, commit)
+
+
+def _facts(root: str, base: str, head: str) -> dict:
     sys.path.insert(0, str(ROOT_DIR / "scripts"))
     try:
         import qaforge_gate
-        return qaforge_gate.collect(str(root), base, head)
+        return qaforge_gate.collect(root, base, head)
     except subprocess.TimeoutExpired as e:
         raise GateError("git took too long") from e
     except RuntimeError as e:
         raise GateError(str(e)) from e
+
+
+def collect_local(repo: str, base: str, head: str) -> dict:
+    """Run the collector on a repository that lives on this server (a workspace's source folder). The folder must be allowed."""
+    from app.onboarding.service import check_path
+    return _facts(str(check_path(repo)), base, head)

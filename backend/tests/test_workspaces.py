@@ -116,7 +116,7 @@ def test_nothing_in_another_workspace_can_be_changed(people):
 def test_a_signed_in_person_with_no_workspace_gets_nothing(people):
     with session_scope() as s:
         s.execute(delete(WorkspaceMember).where(WorkspaceMember.username == "tess"))
-    for path in ("/api/stories", "/api/runs", "/api/approvals", "/api/insights", "/api/code-coverage"):
+    for path in ("/api/stories", "/api/runs", "/api/approvals", "/api/insights", "/api/code-coverage", "/api/gate/releases"):
         assert people.tester.get(path).status_code == 403, path
 
 

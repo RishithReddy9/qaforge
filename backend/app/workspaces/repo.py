@@ -90,6 +90,18 @@ def _remove(path: Path) -> None:
     shutil.rmtree(path, onerror=writable)
 
 
+def fetch(key: str) -> None:
+    """Get new commits into QAForge's own copy without moving any branch. A folder a person chose is left alone."""
+    from app.workspaces import context as wsx
+
+    m = wsx.mapping(key)
+    if not m["github_repo"] or not m["managed_source"]:
+        return
+    target = managed_dir(key, m["github_repo"])
+    if (target / ".git").is_dir():
+        _git(["fetch", "--prune", "origin"], clone_url(m["github_repo"]), target)
+
+
 def ensure(key: str) -> dict:
     """Clone or update the workspace's repository. Returns {managed, path, detail}; raises RepoError when it cannot."""
     from app.workspaces import context as wsx

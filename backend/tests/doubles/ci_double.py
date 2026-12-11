@@ -98,5 +98,11 @@ def ci_get_coverage(run_id: str) -> dict:
     return {"format": "cobertura", "content": (SEED_DIR / "coverage_demo.xml").read_text(encoding="utf-8"), "demo": True}
 
 
+@app.tool()
+def ci_get_commit_results(sha: str) -> dict:
+    """The stand-in has no pull request runs."""
+    return {"results": None}
+
+
 if __name__ == "__main__":
     app.run()

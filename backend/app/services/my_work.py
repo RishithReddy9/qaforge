@@ -9,7 +9,7 @@ from sqlalchemy import func, select
 from app.db.models import Approval, CaseReview, Requirement, TestCase, WorkflowRun
 from app.db.session import session_scope
 from app.governance.roles import can_decide, enforced, role_of
-from app.services import assignments
+from app.services import assignments, pr_checks
 from app.testing import cycles, library
 
 # what an approval asks the person to do, in plain words
@@ -103,6 +103,13 @@ def items(project: str, user: str) -> list[dict]:
                              f"/tests?cycle={c['id']}#cycles", since))
         if lead and c["total"] and not c["counts"]["not_run"]:
             out.append(_item("sign_off", f"Sign off {c['name']}", label, "Review", f"/tests?cycle={c['id']}#cycles", since))
+
+    for change in pr_checks.waiting(project):
+        story = pr_checks.story_of(change, titles)
+        who = assigned.get(story, {}).get("assignee", "")
+        if who == user or (not who and lead):
+            out.append(_item("pull_request", f"Pull request #{change['number']}: {change['headline'].lower()}", change["title"], "See the evidence",
+                             f"/release-gate?check={change['run_id']}", change["checked_at"]))
 
     if lead:
         for key, since in ready.items():
