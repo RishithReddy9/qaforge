@@ -14,7 +14,7 @@ from app.core.observability import audit
 from app.db.models import Script, TestCase, TestDataSet, WorkflowRun
 from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
-from app.testing import library
+from app.testing import library, script_runner
 from app.workflows.engine import approved, bump, gate, register, save_result, set_step, start
 from app.workflows.publish import publish_pr
 
@@ -96,7 +96,9 @@ def write_scripts(state: AutomationState) -> dict:
         for f, v in zip(files, validations):
             s.add(Script(run_id=state["run_id"], test_case_keys=covers, path=f["path"], content=f["content"],
                          status="validated" if v["ok"] else "draft", validation=v))
-    return {"cases": cases, "gate_counts": {}, "scripts": {"files": files, "validations": validations, "covers": covers}}
+    set_step(state["run_id"], "automation_run")
+    run = script_runner.run(state["project"], files, validations)        # only ever inside an isolated container
+    return {"cases": cases, "gate_counts": {}, "scripts": {"files": files, "validations": validations, "covers": covers, "run": run}}
 
 
 def _tests_branch(payload: dict) -> dict:
@@ -108,7 +110,8 @@ def _tests_branch(payload: dict) -> dict:
 
 def automation_gate(state: AutomationState) -> dict:
     sc = state["scripts"]
-    payload = {"story_key": state["story_key"], "files": sc["files"], "validations": sc["validations"], "covers": sc["covers"]}
+    payload = {"story_key": state["story_key"], "files": sc["files"], "validations": sc["validations"], "covers": sc["covers"],
+               "run": sc.get("run") or {"status": "not_run", "detail": "Not run."}}
     decision, apr_id = gate(state, "automation", f"Review generated automation for {state['story_key']}", payload,
                             tools=["code.create_branch_with_patch"],
                             writes=lambda p, d: [("code.create_branch_with_patch", _tests_branch(p))])

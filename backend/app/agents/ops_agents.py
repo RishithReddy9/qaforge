@@ -51,8 +51,9 @@ class AutomationEngineer(BaseAgent):
     def validate(self, path: str, content: str) -> dict:
         """Static checks only: syntax, secrets, forbidden calls and the file path.
 
-        The code is never imported or run here (even `pytest --collect-only` executes it): nobody has seen it yet.
-        It first runs in CI, after a person has approved it."""
+        The code is never imported or run on this server (even `pytest --collect-only` executes it): nobody has seen it
+        yet. It runs only in an isolated container when one is set up (app/testing/script_runner.py), and in CI after a
+        person has approved it."""
         with span("sandbox_validate", "guardrail", file=path) as sp:
             res = check_generated_python(content, path, app_url=wsx.mapping()["app_url"])
             p = PurePosixPath(path.replace("\\", "/"))

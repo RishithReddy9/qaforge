@@ -18,6 +18,7 @@ from app.governance import audit_seal, registry
 from app.mcp_client.gateway import registry as tool_registry
 from app.governance.policy import policy
 from app.governance.readiness import release_readiness
+from app.testing import script_runner
 
 CSS = ("body{font:14px/1.5 system-ui,Segoe UI,sans-serif;margin:32px;color:#1b2430;max-width:1000px}"
        "h1{margin:0 0 4px}h2{margin-top:28px;border-bottom:1px solid #d9dee5;padding-bottom:4px}"
@@ -162,7 +163,9 @@ def system_card_data() -> dict:
         "Ticket, document, code and log text is marked as data that must not be followed as instructions.",
         "Known prompt-injection phrasings are flagged. This cannot catch every wording.",
         "Answers, bug drafts and Jira comments are checked for leaked instructions, personal data and secrets.",
-        "Generated test code is checked before review: only listed imports, no file or network access. It is not run.",
+        "Generated test code is checked before review: only listed imports, no file or network access. "
+        + ("It is run in an isolated container that can reach only the application under test."
+           if script_runner.available() else "It is not run: no isolated runner is set up."),
         "Every write to Jira or GitHub needs a person; an approval covers exactly that content, once. Re-running a CI job is the one exception.",
         "Each run has a token and step budget. An admin can switch off any model caller or give it a daily token budget.",
         "The red-team suite attacks these guardrails; attacks on the live model run with the evals.",

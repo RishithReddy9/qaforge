@@ -286,11 +286,16 @@ function Review({ a, busy, decide }: GP) {
 function Automation({ a, busy, decide }: GP) {
   return (
     <div className="space-y-3 text-sm">
+      {a.payload.run && (
+        <div className={`rounded-lg px-3 py-2 ${a.payload.run.status === "passed" ? "bg-teal-soft text-teal" : a.payload.run.status === "failed" ? "bg-rose-soft text-rose" : "bg-amber-soft text-amber"}`}>
+          <b>{a.payload.run.detail}</b>{a.payload.run.status === "not_run" && " CI runs them after the pull request is opened."}
+          {a.payload.run.output && <details className="mt-1"><summary className="cursor-pointer text-xs">Output</summary><pre className="max-h-48 overflow-auto whitespace-pre-wrap text-[11px]">{a.payload.run.output}</pre></details>}
+        </div>
+      )}
       {a.payload.files.map((f: any, i: number) => (
         <div key={f.path}>
           <div className="flex items-center gap-2 mb-1"><code className="text-xs">{f.path}</code>
             <Badge variant={a.payload.validations[i]?.ok ? "teal" : "rose"}>{a.payload.validations[i]?.ok ? "static checks passed" : "issues"}</Badge>
-            <span className="text-xs text-muted-foreground">not run yet: CI runs it after approval</span>
           </div>
           {a.payload.validations[i]?.issues?.length > 0 && <div className="text-rose text-xs">{a.payload.validations[i].issues.join("; ")}</div>}
           <DiffView diff={f.content} path={f.path} />
