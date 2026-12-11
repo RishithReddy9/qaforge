@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "mcp-servers"))
-from _common import workspace_tools, ws, ws_is_default, ws_value  # noqa: E402
+from _common import workspace_tools, ws, ws_value  # noqa: E402
 from _state import contains, load_state, save_state  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 
@@ -134,7 +134,7 @@ def confluence_get_page(page_id: str) -> dict:
 def confluence_search(query: str = "", updated_since_minutes: int = 0) -> dict:
     """Search Confluence pages. updated_since_minutes > 0 returns only recently changed pages."""
     pages = load_state(NAME)["confluence"].values()
-    if not ws_is_default() and not _space():
+    if ws() is not None and not _space():
         return {"pages": []}
     return {"pages": [p for p in pages if _page_visible(p) and _since(p, updated_since_minutes)
                       and (not query or contains(p["title"] + " " + p["body"], query))]}

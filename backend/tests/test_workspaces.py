@@ -5,7 +5,6 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
-from app.core.config import settings
 from app.db.models import (Approval, AuditEvent, Defect, Requirement, SyncRun, Workspace, WorkspaceMember, WorkflowRun)
 from app.db.session import session_scope
 from app.main import app
@@ -14,6 +13,7 @@ from app.sync import service as sync
 from app.testing import library
 from app.workspaces import context as wsx
 from app.workspaces import service as workspaces
+from tests.support import workspace
 from tests.test_auth import H, _client_for, no_mfa, on, post, setup_admin  # noqa: F401  (`on` switches sign-in on)
 
 OTHER = "SHOPB"
@@ -35,6 +35,7 @@ def _wipe():
 @pytest.fixture(autouse=True)
 def clean():
     _wipe()
+    workspace.standard()
     yield
     _wipe()
 
@@ -45,7 +46,6 @@ def people(monkeypatch):
     no_mfa(monkeypatch)
     admin = TestClient(app)
     setup_admin(admin)
-    workspaces.ensure_default()
     tester = _client_for("tess", "tester", monkeypatch)
     lead = _client_for("lena", "lead", monkeypatch)
     workspaces.create(OTHER, "Shop B", {}, "ada")
@@ -155,12 +155,40 @@ def test_suggestions_match_by_key_or_name():
     assert workspaces.best_match([{"key": "Zebra", "name": "Zebra"}], "PAY", "ShopPay") is None
 
 
-def test_upgrade_creates_the_default_workspace_with_existing_users(monkeypatch):
+def test_a_new_installation_has_no_workspace_until_an_admin_creates_one(monkeypatch):
     no_mfa(monkeypatch)
-    setup_admin(TestClient(app))
-    assert workspaces.ensure_default() == "PAY"
-    assert workspaces.get("PAY")["members"] == ["ada"]
-    assert workspaces.ensure_default() is None
+    admin = TestClient(app)
+    setup_admin(admin)
+    with session_scope() as s:
+        s.execute(delete(Workspace))
+    assert admin.get("/api/workspaces").json()["workspaces"] == []
+    r = admin.get("/api/stories")
+    assert r.status_code == 409 and "Setup" in r.json()["detail"]
+    assert admin.get("/api/config").json()["project"] == ""
+
+
+def test_nothing_is_borrowed_from_env(monkeypatch):
+    monkeypatch.setenv("GITHUB_REPO", "someone/else")
+    monkeypatch.setenv("CONFLUENCE_SPACE_KEY", "ELSE")
+    workspaces.create(OTHER, "Shop B", {}, "ada")
+    for key in ("PAY", OTHER):
+        assert wsx.mapping(key)["github_repo"] == "" and wsx.mapping(key)["confluence_space"] != "ELSE"
+    assert wsx.source_dir(OTHER) is None
+
+
+def test_upgrade_copies_the_old_default_workspaces_settings_from_env_once(monkeypatch, tmp_path):
+    with session_scope() as s:
+        s.add(Workspace(key="UPG", name="UPG (default)", created_by="system", github_branch="release"))
+    for name, value in (("QAFORGE_DEFAULT_PROJECT", "UPG"), ("GITHUB_REPO", "acme/shop"), ("CONFLUENCE_SPACE_KEY", "SHOP"),
+                        ("GITHUB_BRANCH", "main"), ("CODE_REPO_PATH", str(tmp_path))):
+        monkeypatch.setenv(name, value)
+    assert workspaces.adopt_env_settings() == "UPG"
+    w = workspaces.get("UPG")
+    assert (w["github_repo"], w["confluence_space"], w["github_branch"], w["name"]) == ("acme/shop", "SHOP", "release", "UPG")
+    assert w["source_path"] == str(tmp_path.resolve())
+    with session_scope() as s:
+        s.get(Workspace, "UPG").github_repo = ""            # someone clears it later: it stays cleared
+    assert workspaces.adopt_env_settings() is None and workspaces.get("UPG")["github_repo"] == ""
 
 
 # ------------------------------------------------------------------------------------------------ the tool layer
@@ -179,7 +207,7 @@ def test_tools_receive_the_active_workspace_on_every_call(people):
 
 def test_a_caller_cannot_choose_the_mapping_itself(people):
     with wsx.use(OTHER):
-        res = mcp_gateway.call("api", "jira.get_issue", {"key": "PAY-412", "ws_context": {"jira_project": "PAY", "is_default": True}})
+        res = mcp_gateway.call("api", "jira.get_issue", {"key": "PAY-412", "ws_context": {"jira_project": "PAY"}})
     assert "error" in res
 
 
@@ -272,7 +300,7 @@ def test_sync_panel_and_button_are_for_leads_and_admins(people, monkeypatch):
 
 
 def test_incremental_fetch_returns_only_recent_changes():
-    with wsx.use(settings.default_project):
+    with wsx.use("PAY"):
         mcp_gateway.call("orchestrator", "jira.add_comment", {"key": "PAY-460", "body": "changed just now"})
         recent = mcp_gateway.call("ingestion", "jira.list_all", {"project": "PAY", "updated_since_minutes": 5})["issues"]
         every = mcp_gateway.call("ingestion", "jira.list_all", {"project": "PAY"})["issues"]

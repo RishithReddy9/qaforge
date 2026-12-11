@@ -1,6 +1,6 @@
 """Local code-host MCP server (stand-in for GitHub/GitLab while QAForge runs without them).
 
-Reads the app-under-test repository (sample-app/ by default, or CODE_REPO_PATH) and proposes changes as
+Reads the repository of the workspace each call is for, and proposes changes as
 *branches + patch files* without touching the working tree. Writing requires human approval, enforced by
 the QAForge MCP gateway.
 
@@ -18,24 +18,24 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _common import ROOT, STATE_DIR, workspace_tools, ws, ws_is_default, ws_value  # noqa: E402
+from _common import STATE_DIR, workspace_tools, ws, ws_value  # noqa: E402
 from _http import Api, ApiError, explain  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 app = MCPServer("code-local")
 workspace_tools(app)
-REPO = Path(os.getenv("CODE_REPO_PATH", ROOT / "sample-app")).resolve()      # the default workspace's repository
+REPO = Path(os.environ["CODE_REPO_PATH"]).resolve() if os.getenv("CODE_REPO_PATH") else None      # direct calls only
 SKIP = {".git", "__pycache__", "node_modules", ".pytest_cache", "_history", ".venv", "venv", ".next", "dist", "build"}
 TEXT_EXT = {".py", ".js", ".ts", ".tsx", ".html", ".css", ".yaml", ".yml", ".json", ".md", ".ini", ".txt", ".java", ".cs", ".go"}
 
 
 def repo_dir() -> Path:
-    """The repository of the workspace this call is for. A non-default workspace without a source folder has none."""
+    """The repository of the workspace this call is for. A tool function called directly (tests) uses CODE_REPO_PATH."""
     c = ws()
+    if c is None and REPO:
+        return REPO
     if c and c.get("source_path"):
         return Path(c["source_path"]).resolve()
-    if ws_is_default():
-        return REPO
     raise ValueError("this workspace has no source folder")
 
 

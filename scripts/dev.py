@@ -127,8 +127,8 @@ def cmd_reset() -> None:
 def cmd_ingest() -> None:
     run([PY, "-c", "from app.core.observability import setup_logging; setup_logging();"
                    "from app.db.session import init_db; init_db();"
-                   "from app.rag.ingest import ingest_all; from app.services.ops import sync_ci;"
-                   "print(ingest_all()); print(sync_ci('PAY'));"
+                   "from app.sync import service as sync; from app.workspaces import service as workspaces;"
+                   "print({k: sync.run_sync(k, full=True)['status'] for k in workspaces.all_keys()} or 'No workspace yet: create one on the Setup page.');"
                    "from app.mcp_client.gateway import mcp_gateway; mcp_gateway.shutdown()"], BACKEND)
 
 

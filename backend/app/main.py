@@ -74,7 +74,7 @@ async def lifespan(_: FastAPI):
     setup_logging()
     init_db()
     bootstrap_from_env()
-    workspaces.ensure_default()
+    workspaces.adopt_env_settings()
     pricing.backfill()
     sync.recover_interrupted()
     log.info("QAForge starting")

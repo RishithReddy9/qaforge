@@ -12,6 +12,7 @@ from app.db.models import (Approval, Assumption, AuditEvent, Defect, EvalResult,
                            TestCase, TestRun, Workspace, WorkspaceMember, WorkflowRun)
 from app.db.session import session_scope
 from app.main import app
+from tests.support import workspace
 from app.reporting import detail
 from app.testing import library
 from app.workspaces import service as workspaces
@@ -36,6 +37,7 @@ def _wipe():
 @pytest.fixture(autouse=True)
 def clean():
     _wipe()
+    workspace.standard()
     yield
     _wipe()
 
@@ -156,7 +158,7 @@ def test_who_may_see_which_report(monkeypatch):
     no_mfa(monkeypatch)
     admin = TestClient(app)
     setup_admin(admin)
-    workspaces.ensure_default()
+    workspace.standard()
     tester = _client_for("tess", "tester", monkeypatch)
     workspaces.create(WS, "Detail", {}, "ada")
     for name in ("security", "cost"):

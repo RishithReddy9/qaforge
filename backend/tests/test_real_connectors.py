@@ -51,7 +51,12 @@ FLOW = textwrap.dedent('''
     from app.workflows import engine, story_to_tests, failure_triage
     from app.db.models import Approval, TestCase, Failure, Defect, Requirement
     from sqlalchemy import select
+    from tests.support import sample_repo, workspace
+    import os
     init_db()
+    code = sample_repo.make(Path(os.environ["QAFORGE_DATA_DIR"]) / "repos" / "sample")
+    workspace.ensure("PAY", confluence_space="QA", github_repo="demo/shoppay-ui-tests", github_workflow="ui-tests.yml",
+                     github_branch="main", source_path=str(code))
     st = ingest_all("PAY"); print("INGEST", st)
     assert st["issues"] == 20 and st["pages"] == 3 and st["test_cases"] == 0      # a real project starts with an empty library
     ci = sync_ci("PAY"); print("CI", ci)
@@ -132,7 +137,11 @@ GH_FLOW = textwrap.dedent('''
     from app.mcp_client.gateway import mcp_gateway
     from app.db.models import Failure, TestRun
     from sqlalchemy import select
+    from app.workspaces import context
+    from tests.support import workspace
     init_db()
+    workspace.ensure("PAY", github_repo="demo/shoppay-ui-tests", github_workflow="ui-tests.yml", github_branch="main")
+    entered = context.use("PAY"); entered.__enter__()
     ci = sync_ci("PAY"); print("CI", ci)
     with session_scope() as s:
         ids = sorted(r.external_id for r in s.scalars(select(TestRun)))
@@ -179,6 +188,10 @@ def test_network_failures_name_the_cause(tmp_path):
         from app.db.session import init_db
         init_db()
         from app.mcp_client.gateway import mcp_gateway
+        from app.workspaces import context
+        from tests.support import workspace
+        workspace.ensure("PAY", github_repo="o/r")
+        entered = context.use("PAY"); entered.__enter__()
         r = mcp_gateway.call("connect_check", "ci.list_runs", {})
         print("RESULT", r)
         assert "error" in r and "cannot connect" in r["error"], r

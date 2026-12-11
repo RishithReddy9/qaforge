@@ -30,11 +30,9 @@ def access_for(request: Request, requested: str) -> context.Access:
 
     if requested and (everything or requested in keys):
         active = requested
-    elif settings.default_project in keys or everything:
-        active = settings.default_project
+    elif everything:
         known = service.all_keys()
-        if known and active not in known:
-            active = known[0]
+        active = known[0] if known else None
     else:
         active = min(keys) if keys else None
     return context.Access(user=user, keys=frozenset(keys), everything=everything, active=active)

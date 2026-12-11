@@ -55,7 +55,7 @@ def workspaces(request: Request) -> dict:
     acc = wsx.access()
     rows = service.list_workspaces(None if acc is None or acc.everything else set(acc.keys))
     user = resolve_user(request)
-    return {"workspaces": [{k: r[k] for k in ("key", "name", "is_default")} for r in rows], "active": acc.active if acc else None,
+    return {"workspaces": [{k: r[k] for k in ("key", "name")} for r in rows], "active": acc.active if acc else None,
             "can_manage": role_of(user) == "admin" or not enforced()}
 
 

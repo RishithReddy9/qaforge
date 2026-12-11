@@ -83,9 +83,8 @@ def deterministic_profile(app_key: str, sc: dict, name: str = "", repo_url: str 
 def _refine(profile: dict, sc: dict, user: str) -> dict:
     """The AI may only improve DESCRIPTIVE fields. Commands, paths and URLs always come from the scan or the human."""
     try:
-        from app.core.config import settings
         from app.onboarding.agent import AppOnboarder
-        res = AppOnboarder(settings.default_project).describe(profile, sc)
+        res = AppOnboarder(profile["app_key"]).describe(profile, sc)
     except Exception as e:  # noqa: BLE001
         profile["open_questions"].append(f"AI description step was skipped ({type(e).__name__}); fill the descriptions by hand.")
         return profile

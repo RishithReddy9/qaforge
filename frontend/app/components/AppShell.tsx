@@ -1,11 +1,14 @@
 "use client";
 import { LogOut, Menu, Moon, Search, ShieldCheck, Sparkles, Sun } from "lucide-react";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
+import { get } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { useTheme } from "../lib/theme";
 import { ToastProvider } from "../lib/toast";
@@ -55,8 +58,35 @@ function UserMenu() {
   );
 }
 
+// these pages work before there is a workspace
+const WITHOUT_WORKSPACE = ["/connections", "/users", "/account"];
+
+function NoWorkspace({ admin }: { admin: boolean }) {
+  return (
+    <Card className="mx-auto max-w-xl">
+      <CardHeader><CardTitle className="font-display text-3xl font-extralight">{admin ? "Set up your first workspace" : "No workspace yet"}</CardTitle></CardHeader>
+      <CardContent className="space-y-4 text-sm text-muted-foreground">
+        {!admin ? <p>You have not been added to a workspace. Ask an admin to add you.</p> : (
+          <>
+            <p>A workspace is one Jira project and its repository. Nothing is set up yet.</p>
+            <ol className="list-decimal space-y-1 pl-5">
+              <li>Connect Jira, Confluence and GitHub.</li>
+              <li>Create a workspace from a Jira project and choose its repository.</li>
+              <li>Add the people who will test it.</li>
+            </ol>
+            <Link href="/connections"><Button>Open Setup</Button></Link>
+          </>
+        )}
+      </CardContent>
+    </Card>
+  );
+}
+
 function Frame({ children }: { children: ReactNode }) {
   const path = usePathname();
+  const { me, status } = useAuth();
+  const [hasWorkspace, setHasWorkspace] = useState(true);
+  useEffect(() => { get("/api/workspaces").then((r) => setHasWorkspace(r.workspaces.length > 0)).catch(() => {}); }, [path]);
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
   useEffect(() => {
@@ -80,7 +110,9 @@ function Frame({ children }: { children: ReactNode }) {
           <UserMenu />
         </header>
         <main id="main" className="mx-auto w-full max-w-[1400px] min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-9 lg:px-8">
-          <PageReveal key={path}>{children}</PageReveal>
+          <PageReveal key={path}>
+            {hasWorkspace || WITHOUT_WORKSPACE.includes(path) ? children : <NoWorkspace admin={!status?.auth_enabled || me?.role === "admin"} />}
+          </PageReveal>
         </main>
       </div>
       <CommandPalette open={palette} onClose={() => setPalette(false)} />

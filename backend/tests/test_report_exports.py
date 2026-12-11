@@ -8,6 +8,7 @@ from sqlalchemy import delete
 from app.db.models import Requirement, TestCase, TestExecution, Workspace, WorkspaceMember, WorkflowRun
 from app.db.session import session_scope
 from app.main import app
+from tests.support import workspace
 from app.reporting import coverage_report
 from app.testing import library
 from app.workspaces import service as workspaces
@@ -76,7 +77,7 @@ def test_html_reports_open_and_escape_what_they_show(monkeypatch, path):
 def test_reports_respect_membership_and_roles(monkeypatch):
     no_mfa(monkeypatch)
     setup_admin(TestClient(app))
-    workspaces.ensure_default()
+    workspace.standard()
     tester = _client_for("tess", "tester", monkeypatch)
     workspaces.create(WS, "Reports", {}, "ada")
     for path in ("/api/reports/test-coverage?ws=REPX", "/api/reports/test-coverage.pdf?ws=REPX", "/api/reports/run/run_report_x.pdf"):

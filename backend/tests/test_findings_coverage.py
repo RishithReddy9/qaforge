@@ -15,6 +15,7 @@ from app.gate import analyzer
 from app.rag import chunking
 from app.workflows import engine
 from app.workspaces import service as workspaces
+from tests.support import workspace
 from tests.test_auth import H, _client_for, no_mfa, on, post, setup_admin  # noqa: F401  (`on` switches sign-in on)
 
 WS = "SECX"
@@ -31,6 +32,7 @@ def _wipe():
 @pytest.fixture(autouse=True)
 def clean():
     _wipe()
+    workspace.standard()
     yield
     _wipe()
 

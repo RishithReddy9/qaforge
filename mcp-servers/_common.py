@@ -50,15 +50,10 @@ def ws() -> Optional[dict]:
     return _ws.get()
 
 
-def ws_is_default() -> bool:
-    c = _ws.get()
-    return c is None or bool(c.get("is_default"))
-
-
 def ws_value(field: str, env: str, default: str = "") -> str:
-    """The workspace's value. Only the default workspace falls back to .env: any other workspace with a blank field gets
-    '' so it can never reach another workspace's project or repository."""
+    """The value of the workspace this call is for; blank stays blank, so a call can never reach another workspace's
+    project or repository. A tool function called directly (scripts, tests) has no workspace and reads the environment."""
     c = _ws.get()
-    if c is not None and c.get(field):
-        return str(c[field])
-    return os.getenv(env, default) if ws_is_default() else ""
+    if c is None:
+        return os.getenv(env, default)
+    return str(c.get(field) or "")

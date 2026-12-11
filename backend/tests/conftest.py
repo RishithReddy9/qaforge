@@ -21,10 +21,10 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 import pytest  # noqa: E402
 
-from tests.support import doubles, fake_llm, sample_repo  # noqa: E402
+from tests.support import doubles, fake_llm, sample_repo, workspace  # noqa: E402
 
 # The code tools commit to this repository, so it must never be a folder of the developer's.
-os.environ["CODE_REPO_PATH"] = str(sample_repo.make(Path(_tmp) / "sample-repo"))
+os.environ["CODE_REPO_PATH"] = str(sample_repo.make(Path(_tmp) / "repos" / "sample"))
 fake_llm.install()                                # the application itself has no mock mode; tests swap the provider
 doubles.install()                                 # ... and Jira, Confluence and CI
 
@@ -35,9 +35,19 @@ def seeded():
     from app.rag.ingest import ingest_all
     from app.services.ops import sync_ci
     init_db()
+    workspace.standard()
     doubles.seed_library("PAY")
     ingest_all("PAY")
     sync_ci("PAY")
     yield
     from app.mcp_client.gateway import mcp_gateway
     mcp_gateway.shutdown()
+
+
+@pytest.fixture(autouse=True)
+def in_the_sample_workspace(seeded):
+    """Many tests call the code directly rather than through a request: they work in the PAY workspace."""
+    from app.workspaces import context
+    workspace.standard()
+    with context.use("PAY"):
+        yield

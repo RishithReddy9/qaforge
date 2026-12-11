@@ -15,6 +15,7 @@ from app.db.models import AuditEvent, AuthSession, User, WorkflowRun
 from app.db.session import session_scope
 from app.governance.policy import policy as real_policy
 from app.main import app
+from tests.support import workspace
 
 H = {"X-QAForge-CSRF": "1"}
 PW = "Correct-Horse-91"
@@ -59,9 +60,10 @@ def enrol(c):
     return secret, r.json()["recovery_codes"]
 
 
-def join_default_workspace(*usernames):
+def join_workspace(*usernames):
     """Testers and leads only see workspaces they belong to; admins see all."""
     from app.db.models import WorkspaceMember
+    workspace.ensure("PAY")
     with session_scope() as s:
         for u in usernames:
             if not s.get(WorkspaceMember, ("PAY", u)):
@@ -71,7 +73,7 @@ def join_default_workspace(*usernames):
 def add_user(admin_client, username, role="tester", password=PW):
     r = post(admin_client, "/api/auth/users", username=username, role=role, password=password)
     assert r.status_code == 200, r.text
-    join_default_workspace(username)
+    join_workspace(username)
     with session_scope() as s:                                  # skip the forced first-login password change (tested separately)
         s.scalar(select(User).where(User.username == username)).must_change_password = False
     return r.json()
@@ -260,7 +262,7 @@ def test_new_users_must_change_the_temporary_password_and_roles_follow_governanc
     assert blocked.status_code == 403 and blocked.json()["code"] == "must_change_password"
     assert post(c, "/api/auth/password", current=temp, new=PW).status_code == 200
     assert c.get("/api/insights").status_code == 403                            # signed in, but not in any workspace yet
-    join_default_workspace("lena")
+    join_workspace("lena")
     assert c.get("/api/insights").status_code == 200
     me = c.get("/api/auth/me").json()
     assert me["role"] == "lead" and me["permissions"]["gates"]["heal"] and not me["permissions"]["manage_users"]
@@ -322,7 +324,7 @@ def test_sso_proxy_identity_when_trusted(monkeypatch):
     assert c.get("/api/auth/me", headers={"X-Forwarded-User": "priya"}).status_code == 401
     monkeypatch.setattr(settings, "gov_trust_proxy_user", True)
     assert c.get("/api/insights", headers={"X-Forwarded-User": "priya"}).status_code == 403     # known, but in no workspace
-    join_default_workspace("priya")
+    join_workspace("priya")
     assert c.get("/api/insights", headers={"X-Forwarded-User": "priya"}).status_code == 200
     assert c.get("/api/auth/me", headers={"X-Forwarded-User": "priya"}).json()["username"] == "priya"
 
@@ -345,7 +347,7 @@ def test_readiness_reports_sign_in_and_mfa():
 # ------------------------------------------------------------------ ask a lead to approve a code gate
 def _client_for(username, role, monkeypatch):
     service.create_user(username, PW, username.title(), "", role, created_by="test", must_change=False)
-    join_default_workspace(username)
+    join_workspace(username)
     c = TestClient(app)
     r = post(c, "/api/auth/login", username=username, password=PW)
     assert r.status_code == 200 and r.json()["stage"] == "active", r.text

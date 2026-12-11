@@ -145,7 +145,7 @@ def get(run_id: str) -> dict:
 
 
 def collect_local(repo: str, base: str, head: str) -> dict:
-    """Run the collector on a repository that lives on this server (sample app by default). The folder must be allowed."""
+    """Run the collector on a repository that lives on this server (a workspace's source folder). The folder must be allowed."""
     from app.onboarding.service import check_path
     root = check_path(repo)
     sys.path.insert(0, str(ROOT_DIR / "scripts"))

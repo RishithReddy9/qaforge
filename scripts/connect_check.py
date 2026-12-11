@@ -10,19 +10,27 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "backend"))
 
 from app.connections.store import github_connected, jira_connected  # noqa: E402
 from app.core.config import settings  # noqa: E402
+from app.db.session import init_db  # noqa: E402
 from app.mcp_client.gateway import mcp_gateway  # noqa: E402
+from app.workspaces import context, service as workspaces  # noqa: E402
 
 if os.name == "nt":
     os.system("")
 G, R, Y, E = "\033[32m", "\033[31m", "\033[33m", "\033[0m"
+init_db()
+WORKSPACE = sys.argv[1] if len(sys.argv) > 1 else next(iter(workspaces.all_keys()), "")
 
 
 def check(name: str, enabled: bool, tool: str, args: dict, ok_fn, hint: str) -> bool:
     if not enabled:
         print(f"{Y}SKIP{E}  {name:22} (not configured)")
         return True
+    if not WORKSPACE and not tool.startswith("browser."):
+        print(f"{Y}SKIP{E}  {name:22} (no workspace yet: create one on the Setup page)")
+        return True
     try:
-        res = mcp_gateway.call("connect_check", tool, args, timeout=120)
+        with context.use(WORKSPACE):
+            res = mcp_gateway.call("connect_check", tool, args, timeout=120)
         if isinstance(res, dict) and res.get("error"):
             raise RuntimeError(res["error"])
         print(f"{G}PASS{E}  {name:22} {ok_fn(res)}")
@@ -70,14 +78,14 @@ def azure_check() -> bool:
 results = [
     azure_check(),
     check("Jira (Atlassian Cloud)", jira_connected(), "jira.search", {"limit": 5},
-          lambda r: f"{r.get('total', 0)} issues visible in {os.getenv('JIRA_PROJECT_KEY', 'PAY')}",
+          lambda r: f"{r.get('total', 0)} issues visible in {WORKSPACE}",
           "check ATLASSIAN_SITE_URL / ATLASSIAN_EMAIL / ATLASSIAN_API_TOKEN and that project key exists"),
     check("Confluence", jira_connected(), "confluence.search", {"query": ""},
-          lambda r: f"{len(r.get('pages', []))} pages in space {os.getenv('CONFLUENCE_SPACE_KEY', 'QA')}",
-          "create the space (key QA) or run: python scripts/dev.py seed-real confluence"),
+          lambda r: f"{len(r.get('pages', []))} pages in the Confluence space of {WORKSPACE}",
+          "pick a Confluence space on the workspace (Setup, step 2)"),
     check("GitHub Actions", github_connected(), "ci.list_runs", {},
-          lambda r: f"{len(r.get('runs', []))} runs of {os.getenv('GITHUB_WORKFLOW', 'ui-tests.yml')} in {os.getenv('GITHUB_REPO')}",
-          "check GITHUB_REPO (owner/name) and GITHUB_ACTIONS_TOKEN (Actions + Contents read/write); run: dev.py seed-real github"),
+          lambda r: f"{len(r.get('runs', []))} runs for {WORKSPACE}",
+          "check the repository on the workspace and the GitHub token (Actions + Contents read/write)"),
     check("Browser (Playwright MCP)", settings.playwright_mcp_enabled, "browser.browser_navigate",
           {"url": settings.app_under_test_url}, lambda r: f"opened {settings.app_under_test_url}",
           "needs Node.js + Google Chrome; start the sample app (dev.py dev) or set APP_UNDER_TEST_URL"),

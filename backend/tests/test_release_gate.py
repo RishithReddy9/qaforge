@@ -75,9 +75,9 @@ def library_cases_have_been_run():
     """These tests are about code changes, so the team's test cases have all been run and passed."""
     with session_scope() as s:
         before = set(s.scalars(select(TestExecution.id)))
-    ids = [c["case_id"] for c in library.cases(settings.default_project)]
+    ids = [c["case_id"] for c in library.cases("PAY")]
     if ids:
-        library.record(settings.default_project, ids, "passed", "", "tester")
+        library.record("PAY", ids, "passed", "", "tester")
     yield
     with session_scope() as s:
         s.execute(delete(TestExecution).where(TestExecution.id.not_in(before)))
@@ -90,7 +90,7 @@ def commit(repo: Path, msg: str) -> str:
 
 def add_ci(sha: str, results: dict) -> None:
     with session_scope() as s:
-        run = TestRun(project=settings.default_project, external_id="gate-" + uuid.uuid4().hex[:8], pipeline="ui", status="failed" if "failed" in results.values() else "passed", commit=sha[:7])
+        run = TestRun(project="PAY", external_id="gate-" + uuid.uuid4().hex[:8], pipeline="ui", status="failed" if "failed" in results.values() else "passed", commit=sha[:7])
         s.add(run); s.flush()
         for t, st in results.items():
             s.add(TestResult(test_run_id=run.id, test_name=t, status=st))
@@ -98,7 +98,7 @@ def add_ci(sha: str, results: dict) -> None:
 
 def evaluate(repo: Path, **kw):
     facts = qaforge_gate.collect(str(repo), "main", "HEAD")
-    return facts, gate_service.evaluate(settings.default_project, facts, "ci", **kw)
+    return facts, gate_service.evaluate("PAY", facts, "ci", **kw)
 
 
 def test_collector_finds_dependents_kinds_and_cochange(repo):
@@ -200,4 +200,4 @@ def test_override_needs_the_release_approver_role_when_roles_are_enforced(repo, 
 
 def test_bad_facts_are_rejected():
     with pytest.raises(gate_service.GateError):
-        gate_service.evaluate(settings.default_project, {"nope": 1}, "ci")
+        gate_service.evaluate("PAY", {"nope": 1}, "ci")

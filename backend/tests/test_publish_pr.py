@@ -28,7 +28,7 @@ from app.main import app as api_app  # noqa: E402
 from app.mcp_client.gateway import mcp_gateway  # noqa: E402
 from app.testing import library  # noqa: E402
 from app.workflows import automation, engine, story_to_tests, failure_triage  # noqa: E402,F401
-from tests.support import sample_repo  # noqa: E402
+from tests.support import sample_repo, workspace  # noqa: E402
 
 TOKEN = "ghp_SECRETTOKEN1234567890abcdef"
 SLUG = "demo/shoppay-ui-tests"
@@ -77,6 +77,7 @@ def env(tmp_path, fake_url, monkeypatch):
     monkeypatch.setenv("GITHUB_ACTIONS_TOKEN", TOKEN)
     monkeypatch.setenv("GITHUB_API_URL", fake_url)
     monkeypatch.setenv("CODE_REPO_PATH", str(work))
+    workspace.ensure("PAY", source_path=str(work), github_repo=SLUG, github_branch="main")
     fake_real_tools.PRS.update(list=[], seen_auth=[], fail_create=0)
     return type("E", (), {"work": work, "remote": remote})
 
@@ -301,6 +302,7 @@ def sample_env(env, tmp_path):
     sh(w, "push", "-q", "origin", f"{cur}:{cur}")
     os.environ["CODE_REPO_PATH"] = str(w)
     os.environ["GITHUB_BRANCH"] = cur
+    workspace.ensure("PAY", source_path=str(w), github_branch=cur)
     code_local.REPO = w
     yield type("S", (), {"work": w, "remote": env.remote, "base": cur})
     os.environ.pop("GITHUB_BRANCH", None)

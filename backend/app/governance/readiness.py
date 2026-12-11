@@ -85,8 +85,10 @@ def compliance_checks() -> list[dict]:
     checks.append(_chk("redteam_guard", "Red-team guard attacks all blocked", guard == 1.0,
                        "no red-team result recorded" if guard is None else f"block rate {guard}"))
     from app.onboarding import service as onboarding
-    act = onboarding.active(settings.default_project)
-    checks.append(_chk("app_onboarded", f"Application {settings.default_project} is onboarded (profile confirmed by a person)", bool(act),
+    from app.workspaces import context
+    project = context.active_key()
+    act = onboarding.active(project) if project else None
+    checks.append(_chk("app_onboarded", f"Application {project or '(no workspace yet)'} is onboarded (profile confirmed by a person)", bool(act),
                        f"confirmed by {act['confirmed_by']} (v{act['version']})" if act else "no confirmed application profile (Setup, step 4)",
                        warn_only=True))
     return checks

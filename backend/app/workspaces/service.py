@@ -9,9 +9,9 @@ from typing import Optional
 
 from sqlalchemy import delete, select
 
-from app.core.config import settings
+from app.core.config import ROOT_DIR, settings
 from app.core.observability import audit
-from app.db.models import AppProfile, SyncRun, User, Workspace, WorkspaceMember
+from app.db.models import AppProfile, AuditEvent, SyncRun, User, Workspace, WorkspaceMember
 from app.db.session import session_scope
 from app.workspaces.context import MAPPING_FIELDS, mapping
 
@@ -28,7 +28,7 @@ class WorkspaceError(Exception):
 
 
 def to_dict(w: Workspace, members: Optional[list[str]] = None) -> dict:
-    d = {"key": w.key, "name": w.name, "jira_project": w.key, "is_default": w.key == settings.default_project,
+    d = {"key": w.key, "name": w.name, "jira_project": w.key,
          **{f: getattr(w, f) or "" for f in MAPPING_FIELDS}, "created_by": w.created_by, "created_at": w.created_at.isoformat() + "Z"}
     if members is not None:
         d["members"] = members
@@ -152,19 +152,32 @@ def set_members(key: str, usernames: list[str], user: str) -> list[str]:
     return wanted
 
 
-def ensure_default() -> Optional[str]:
-    """First start (or first start after upgrading): the default project becomes a workspace and everyone who already has
-    an account is added to it, so nobody loses access. Later users are added by an admin."""
-    key = settings.default_project
+COPIED = "workspace_settings_copied_from_env"
+_OLD_ENV = {"confluence_space": "CONFLUENCE_SPACE_KEY", "github_repo": "GITHUB_REPO", "github_workflow": "GITHUB_WORKFLOW",
+            "github_branch": "GITHUB_BRANCH", "source_path": "CODE_REPO_PATH"}
+
+
+def adopt_env_settings() -> Optional[str]:
+    """One-time upgrade. There used to be a default workspace that read its repository settings from .env: copy them
+    onto it, so it keeps working now that every workspace holds its own. Returns the workspace it changed."""
+    key = (os.getenv("QAFORGE_DEFAULT_PROJECT") or os.getenv("JIRA_PROJECT_KEY") or "").strip().upper()
+    copied: dict = {}
     with session_scope() as s:
-        if s.scalar(select(Workspace.key).limit(1)):
+        w = s.get(Workspace, key) if key else None
+        if w is None or s.scalar(select(AuditEvent.id).where(AuditEvent.action == COPIED, AuditEvent.target == key).limit(1)):
             return None
-        s.add(Workspace(key=key, name=f"{key} (default)", created_by="system"))
-        users = list(s.scalars(select(User.username)))
-        for u in users:
-            s.add(WorkspaceMember(workspace_key=key, username=u, added_by="upgrade"))
-    audit("system", "workspace_created", key, {"default": True, "members_added": users})
-    return key
+        for field, name in _OLD_ENV.items():
+            value = os.getenv(name, "").strip()
+            if value and field == "source_path":
+                folder = (ROOT_DIR / value).resolve()           # an absolute value stays as it is
+                value = str(folder) if folder.is_dir() else ""
+            if value and not getattr(w, field):
+                setattr(w, field, value)
+                copied[field] = value
+        if w.name == f"{key} (default)":
+            w.name = key
+    audit("system", COPIED, key, copied)
+    return key if copied else None
 
 
 # ------------------------------------------------------------------------------------------------ suggestions
@@ -245,13 +258,12 @@ def health() -> dict:
     with session_scope() as s:
         for w in spaces:
             k = w["key"]
-            if not w["is_default"]:
-                wanted = [("confluence_space", "Confluence space", store.jira_connected()),
-                          ("github_repo", "repository", store.github_connected())]
-                gaps = [label for f, label, needed in wanted if needed and not w[f]]
-                if not w["github_repo"] and not w["source_path"]:
-                    gaps.append("repository (or source folder)")
-                add(f"mapping:{k}", f"{k}: mapping is complete", not gaps, "complete" if not gaps else f"not set: {', '.join(gaps)}", 2)
+            wanted = [("confluence_space", "Confluence space", store.jira_connected()),
+                      ("github_repo", "repository", store.github_connected())]
+            gaps = [label for f, label, needed in wanted if needed and not w[f]]
+            if not w["github_repo"] and not w["source_path"]:
+                gaps.append("repository (or source folder)")
+            add(f"mapping:{k}", f"{k}: mapping is complete", not gaps, "complete" if not gaps else f"not set: {', '.join(gaps)}", 2)
             m = mapping(k)
             if m["managed_source"]:
                 have = Path(m["source_path"], ".git").is_dir()

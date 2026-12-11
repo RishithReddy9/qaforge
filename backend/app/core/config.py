@@ -53,7 +53,6 @@ def _int(name: str, default: int) -> int:
 class Settings:
     # --- general ---------------------------------------------------------------------------
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("QAFORGE_DATA_DIR", ROOT_DIR / "data")))
-    default_project: str = field(default_factory=lambda: os.getenv("QAFORGE_DEFAULT_PROJECT", "PAY"))
     api_port: int = field(default_factory=lambda: _int("QAFORGE_API_PORT", 8000))
     sample_app_port: int = field(default_factory=lambda: _int("SAMPLE_APP_PORT", 8100))
     frontend_origin: str = field(default_factory=lambda: os.getenv("FRONTEND_ORIGIN", "http://localhost:3000"))
@@ -145,10 +144,6 @@ class Settings:
     @property
     def evidence_dir(self) -> Path:
         return self.data_dir / "evidence"
-
-    @property
-    def sample_app_dir(self) -> Path:
-        return ROOT_DIR / "sample-app"
 
 
 settings = Settings()

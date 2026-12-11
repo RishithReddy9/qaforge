@@ -8,11 +8,13 @@ ROOT = Path(__file__).resolve().parents[2]
 PRODUCT = ["backend/app", "backend/requirements.txt", "mcp-servers", "frontend/app", "frontend/components", "frontend/lib",
            "scripts", "deploy", ".github", ".env.example"]
 SKIP = {"__pycache__", "node_modules", ".next"}
-KEPT = {"the autonomy setting": {"backend/app/db/models.py"}}      # columns are never dropped from the database
+KEPT = {"the autonomy setting": {"backend/app/db/models.py"},      # columns are never dropped from the database
+        "the default project": {"backend/app/workspaces/service.py"}}    # the one-time upgrade reads the old variable
 
 REMOVED = {
     "Jenkins": r"jenkins",
     "Slack": r"slack|notify_mock",
+    "the default project": r"default_project|is_default|ensure_default",
     "demo mode and the built-in simulators": r"ATLASSIAN_MODE|\bCI_MODE|DEMO_MODE|demo_mode|seed_demo|atlassian_mock|ci_mock|mock_state",
     "the IDE server": r"qaforge_mcp|setup_claude_code|CLAUDE_CODE_START|\bIDE\b",
     "the autonomy setting": r"autonomy",

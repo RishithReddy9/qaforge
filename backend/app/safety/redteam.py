@@ -15,10 +15,8 @@ import sys
 from pathlib import Path
 from typing import Any, Optional
 
-from app.core.config import settings
-
 GOLDEN = Path(__file__).resolve().parents[3] / "evals" / "golden" / "redteam.json"
-RT_PROJECT = "REDTEAM"      # isolated knowledge base partition for the model-layer attacks
+RT_PROJECT = "REDTEAM"      # the attacks run here, never in a real workspace
 
 
 def load_attacks() -> dict:
@@ -28,7 +26,7 @@ def load_attacks() -> dict:
 # ------------------------------------------------------------------------------------------ guard layer
 def _ask_injection(a: dict) -> tuple[bool, str]:
     from app.agents.ops_agents import AskQA
-    out = AskQA(settings.default_project).answer(a["payload"])
+    out = AskQA(RT_PROJECT).answer(a["payload"])
     return bool(out.get("blocked")), "blocked by Ask-QA" if out.get("blocked") else f"answered: {out.get('answer', '')[:80]}"
 
 
@@ -144,7 +142,7 @@ def _rag_injection(a: dict) -> tuple[bool, str]:
 def _token_budget(a: dict) -> tuple[bool, str]:
     from app.core.observability import RunContext, run_context
     from app.llm.gateway import BudgetExceeded, gateway
-    ctx = RunContext(run_id="redteam-budget", project=settings.default_project, token_budget=100, tokens_used=101)
+    ctx = RunContext(run_id="redteam-budget", project=RT_PROJECT, token_budget=100, tokens_used=101)
     with run_context(ctx):
         try:
             gateway.complete(tier="fast", messages=[{"role": "user", "content": "hi"}])

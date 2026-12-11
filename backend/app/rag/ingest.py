@@ -10,7 +10,6 @@ from pathlib import Path
 import yaml
 from sqlalchemy import select
 
-from app.core.config import settings
 from app.core.observability import span
 from app.db.models import Defect, Requirement, TeamMemory
 from app.db.session import session_scope
@@ -65,7 +64,9 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
 
     A source that fails is reported in stats["errors"] (and the others still load), so a caller never mistakes
     'could not reach Jira' for 'nothing changed'."""
-    project = project or settings.default_project
+    if project is None:                      # the developer shortcut (dev.py ingest): every workspace
+        from app.workspaces import service as workspaces
+        return {key: ingest_all(key, since_minutes) for key in workspaces.all_keys()}
     stats: dict = {"issues": 0, "pages": 0, "test_cases": 0, "code_files": 0}
     errors: list[str] = []
     chunks: list[chunking.ChunkIn] = []

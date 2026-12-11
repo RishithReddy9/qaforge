@@ -67,7 +67,7 @@ def config() -> dict:
     from app.connections import store as connections
     cfg = load_config()
     acc = wsx.access()
-    return {"project": (acc.active if acc else settings.default_project) or "",
+    return {"project": (acc.active if acc else "") or "",
             "allow_external_fallback": settings.allow_external_fallback,
             "jira_connected": connections.jira_connected(), "github_connected": connections.github_connected(),
             "providers": {p: get_provider(p).configured for p in ("genailab", "azure", "groq", "gemini")},
@@ -394,8 +394,7 @@ def triage_endpoint(body: TriageReq, request: Request) -> dict:
     return triage(body, resolve_user(request, body.user), wsx.current())
 
 
-def triage(body: TriageReq, user: str = "", project: str = "") -> dict:
-    project = project or settings.default_project
+def triage(body: TriageReq, user: str, project: str) -> dict:
     if body.test:
         tests = [body.test]
     else:

@@ -23,18 +23,18 @@ def use_own_data_folder() -> None:
     shutil.rmtree(work, ignore_errors=True)
     work.mkdir(parents=True)
     from tests.support import sample_repo
-    os.environ.update({"QAFORGE_DATA_DIR": str(work), "QAFORGE_SCORES_DIR": str(real), "QAFORGE_DEFAULT_PROJECT": SAMPLE_PROJECT,
-                       "CODE_REPO_PATH": str(sample_repo.make(work / "sample-repo")), "JIRA_PROJECT_KEY": SAMPLE_PROJECT,
-                       "CONFLUENCE_SPACE_KEY": "QA"})
+    os.environ.update({"QAFORGE_DATA_DIR": str(work), "QAFORGE_SCORES_DIR": str(real),
+                       "CODE_REPO_PATH": str(sample_repo.make(work / "repos" / "sample"))})
 
 
 def load_sample_project() -> None:
     from app.db.session import init_db
     from app.rag.ingest import ingest_all
     from app.services.ops import sync_ci
-    from tests.support import doubles
+    from tests.support import doubles, workspace
     init_db()
     doubles.install()
+    workspace.standard()
     doubles.seed_library(SAMPLE_PROJECT)
     ingest_all(SAMPLE_PROJECT)
     sync_ci(SAMPLE_PROJECT)
