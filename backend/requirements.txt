@@ -15,7 +15,7 @@ requests==2.34.2
 pytest==9.1.1
 cryptography>=43            # encrypts MFA secrets at rest
 reportlab>=4.2,<5            # release evidence pack as PDF
-segno>=1.6                 # draws the MFA QR code (optional: without it the manual key is shown)
+segno>=1.6.6                 # draws the MFA QR code (optional: without it the manual key is shown)
 
 # tracing to Azure Application Insights (used only when APPLICATIONINSIGHTS_CONNECTION_STRING is set)
 # pinned together: newer opentelemetry-sdk releases removed names the exporter still imports
