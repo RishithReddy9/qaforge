@@ -18,12 +18,23 @@ for _k in list(os.environ):
                       "GUARDRAIL_", "GENAILAB_", "GROQ_", "GEMINI_", "CI_", "JIRA_", "CONFLUENCE_")):
         del os.environ[_k]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+os.environ["QAFORGE_DEFAULT_PROJECT"] = "PAY"
+os.environ["CODE_REPO_PATH"] = str(Path(__file__).resolve().parents[2] / "sample-app")
 
 import pytest  # noqa: E402
 
 from tests.support import fake_llm  # noqa: E402
 
 fake_llm.install()                                # the application itself has no mock mode; tests swap the provider
+
+# The product only talks to real Jira and GitHub. Tests swap in the simulators in tests/doubles/.
+from app.mcp_client import gateway as _gateway  # noqa: E402
+
+_servers = _gateway.registry()["servers"]
+for _name in ("atlassian", "atlassian_cloud", "ci", "github_actions"):
+    _servers.pop(_name, None)
+for _name, _file, _ns in (("atlassian", "atlassian_mock.py", ["jira", "confluence"]), ("ci", "ci_mock.py", ["ci"])):
+    _servers[_name] = {"transport": "stdio", "command": "python", "args": [f"backend/tests/doubles/{_file}"], "namespaces": _ns}
 
 
 @pytest.fixture(scope="session", autouse=True)

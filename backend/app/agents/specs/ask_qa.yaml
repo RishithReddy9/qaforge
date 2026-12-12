@@ -14,10 +14,6 @@ rag_scopes:
 mcp_tools:
 - confluence.search
 - jira.search
-limits:
-  max_steps: 3
-  max_tokens: 20000
-  timeout_s: 60
 guardrails:
 - scope_check
 - pii_redact
@@ -25,4 +21,3 @@ guardrails:
 - citations_required
 evals:
 - answer_faithfulness
-autonomy: L1

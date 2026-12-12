@@ -2,10 +2,10 @@
 
 Talks to the Jira Cloud REST API (issues, enhanced JQL search /search/jql, comments, transitions) and the
 Confluence Cloud REST API v2 (spaces, pages) with an Atlassian account email + API token.
-Exposes the SAME tool names and shapes as atlassian_mock.py, so QAForge agents work unchanged.
+
 
 Env: ATLASSIAN_SITE_URL (https://<you>.atlassian.net), ATLASSIAN_EMAIL, ATLASSIAN_API_TOKEN,
-     JIRA_PROJECT_KEY (default PAY), CONFLUENCE_SPACE_KEY (default QA)
+     JIRA_PROJECT_KEY, CONFLUENCE_SPACE_KEY (default workspace only)
 """
 from __future__ import annotations
 
@@ -24,7 +24,7 @@ app = MCPServer("atlassian-cloud")
 safe_tools(app)
 workspace_tools(app)
 SITE = os.getenv("ATLASSIAN_SITE_URL", "").rstrip("/")
-FIELDS = ["summary", "description", "issuetype", "status", "priority", "labels", "components", "project", "comment"]
+FIELDS = ["assignee", "duedate", "summary", "description", "issuetype", "status", "priority", "labels", "components", "project", "comment"]
 PRIO_TO_P = {"highest": "P1", "high": "P2", "medium": "P3", "low": "P4", "lowest": "P4"}
 P_TO_PRIO = {"P1": "Highest", "P2": "High", "P3": "Medium", "P4": "Low"}
 _api: Api | None = None
@@ -38,14 +38,14 @@ def api() -> Api:
 
 
 def jira_project() -> str:
-    key = ws_value("jira_project", "JIRA_PROJECT_KEY", "PAY")
+    key = ws_value("jira_project", "JIRA_PROJECT_KEY")
     if not re.match(r"^[A-Za-z][A-Za-z0-9_]*$", key or ""):
         raise ApiError("this workspace has no valid Jira project")
     return key
 
 
 def space_key() -> str:
-    return ws_value("confluence_space", "CONFLUENCE_SPACE_KEY", "QA")
+    return ws_value("confluence_space", "CONFLUENCE_SPACE_KEY")
 
 
 def _own(key: str) -> str:
@@ -76,7 +76,10 @@ def normalize(issue: dict, with_comments: bool = True) -> dict:
     figma = re.search(r"Figma:\s*(\S+)", desc)
     out = {"key": issue["key"], "type": kind, "summary": f.get("summary", ""),
            "description": strip_ac_block(re.sub(r"\n?Figma:\s*\S+", "", desc)),
+           "due_date": f.get("duedate") or "",
            "acceptance_criteria": parse_acceptance_criteria(desc), "status": status,
+           "done": (((f.get("status") or {}).get("statusCategory") or {}).get("key") == "done"),
+           "assignee_email": (f.get("assignee") or {}).get("emailAddress", ""),
            "priority": PRIO_TO_P.get(((f.get("priority") or {}).get("name") or "").lower(), "P3"),
            "module": _module(f), "labels": labels, "project": (f.get("project") or {}).get("key", ""),
            "links": {"figma": figma.group(1)} if figma else {}, "comments": []}

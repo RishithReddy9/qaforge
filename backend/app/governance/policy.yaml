@@ -16,12 +16,11 @@ approvals:
   must_require_approval:
     - jira.create_issue
     - jira.transition
+    - jira.add_comment                    # the analysis comment on a story
+    - ci.quarantine_test                  # commits to the repository
     - code.create_branch_with_patch
     - code.publish_branch_pr
 
-autonomy:
-  max_level: L3            # L1 suggest, L2 acts after approval, L3 acts alone on reversible actions
-  overrides: {}            # e.g.  bug_reporter: L2
 
 roles:
   default_role: tester     # anyone not listed below. Order: tester < lead < admin
@@ -29,16 +28,18 @@ roles:
   gate_permissions:
     clarify: [tester, lead, admin]
     review: [tester, lead, admin]
+    analysis_comment: [tester, lead, admin]   # posting the analysis comment on the Jira story
+    quarantine: [lead, admin]                 # commits to the repository
     bug: [tester, lead, admin]
     low_confidence: [tester, lead, admin]
     heal: [lead, admin]
     automation: [lead, admin]
     publish_pr: [lead, admin]            # push the branch to GitHub and open the pull request
-  admin_actions: [admin]                 # agent kill switch / autonomy, team-memory edits, retention, sealing
+  admin_actions: [admin]                 # agent kill switch / budgets, team-memory edits, retention, sealing
   governance_approvers: [lead, admin]    # approve or reject registry changes
   onboarding_approvers: [lead, admin]    # confirm an application profile (one-time onboarding)
   release_approvers: [lead, admin]       # override a blocked release gate (needs a written reason)
-  four_eyes_gates: [heal, automation, publish_pr]    # the decider must not be the person who started the run
+  four_eyes_gates: [heal, automation, publish_pr, quarantine]    # the decider must not be the person who started the run
 
 # Sign-in (app/auth, QAFORGE_AUTH=on). Roles themselves are in the roles section above.
 auth:
@@ -56,17 +57,18 @@ retention_days:            # null = keep forever. The audit log is never purged 
   llm_cache: 30
   spans: 30
   guardrail_events: 180
+  ask_evaluations: 90
   audit_events: null
-retention_autorun: false   # true = purge once a day in the background; otherwise run it from Admin -> Governance
+retention_autorun: true    # purge old traces and model records once a day; the audit log is never purged
 
-# Release gate (Release gate page, scripts/qaforge_gate.py). A change may go to production only when ALL of these hold.
+# Test evidence (Test evidence page). It warns about a change; it never blocks it.
 # Editing this section is a governed change like any other policy edit: it is diffed and needs an approval.
 release_gate:
   min_score: 90                  # release confidence (0-100) must be at least this
   max_impact_penalty: 12         # impact points allowed: size + blast radius + critical areas + risky files + coupling + hotspots
   require_ci_evidence: true      # a finished CI run for this exact commit is mandatory
   max_open_p1: 0                 # open P1 defects allowed in the project
-  critical_modules: ["payments.refunds"]     # module names or globs from qaforge_map.yaml
+  critical_modules: []           # set per workspace on the web (Setup)
   critical_paths: []             # file globs, for example "app/billing/*"
   min_source_lines_for_tests: 30 # a source change this big must include a test change
   allow_override: true           # a lead or admin may override a block with a written reason

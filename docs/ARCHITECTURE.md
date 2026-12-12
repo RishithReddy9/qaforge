@@ -1,86 +1,52 @@
-# QAForge architecture (as built)
+# QAForge architecture
 
-## Layers (PDF figure 2)
+A web app for testers and leads, working against Jira/Confluence Cloud, GitHub and GitHub Actions.
 
 ```mermaid
 flowchart TB
-  subgraph L1[1 Experience]
-    WEB[Next.js web app] --- IDE[IDE assistants via QAForge MCP server] --- CI[CI / Jira webhooks]
-  end
-  subgraph L2[2 API]
-    API[FastAPI /api/*]
-  end
-  subgraph L3[3 Orchestration - LangGraph]
-    ORCH[Orchestrator: plan, route, budgets, HITL gates]
-    A1[Requirements Analyst] & A2[Test Designer] & A3[Test Data] & A4[Critic]
-    A5[Automation Engineer] & A6[Self-Healing] & A7[Failure Triage] & A8[Bug Reporter]
-    A9[Impact Analyzer] & A10[Insights] & A11[Ask-QA]
-  end
-  subgraph L4[4 AI platform]
-    GW[LLM gateway: tiers, GenAI Lab -> Azure -> Groq -> Gemini, cache, cost]
-    RAG[RAG: hybrid vector+BM25, RRF, re-rank, ACL, citations]
-    MEM[Memory: checkpoints, episodes, team memory]
-    GR[Guardrails: input / action / output]
-    EV[Evals]
-  end
-  subgraph L5[5 MCP tool layer - MCP gateway: allowlist, approvals, audit]
-    JIRA[Jira+Confluence: mock or Atlassian Cloud] & CIM[CI: mock or Jenkins] & DB[Test DB] & CODE[Local git code host] & DES[Figma+OpenAPI] & SL[Slack mock] & PW[Playwright MCP]
-  end
-  subgraph L6[6 Data]
-    SQL[(SQLite: domain, runs, spans, audit)] & VEC[(Vectors in SQLite + FTS5)] & CK[(LangGraph checkpoints)] & FS[(mock_state, patches, evidence)]
-  end
-  OBS[[Observability & audit: spans, LLM calls, guardrail events, cost, OTLP export]]
-  L1 --> L2 --> L3 --> L4 --> L5 --> L6
-  L3 -.-> OBS
+  WEB[Next.js web app] --> API[FastAPI /api/*]
+  API --> WF[LangGraph workflows: story to tests, automation, failure sorting]
+  WF --> AG[Agents: specs + prompts]
+  AG --> GW[LLM gateway: tiers, fallback, redaction, budgets, cost]
+  AG --> RAG[Retrieval: vectors + keyword search, citations]
+  AG --> MCP[Internal MCP client: allowlists, approvals, audit]
+  MCP --> JIRA[Jira and Confluence Cloud]
+  MCP --> GH[GitHub code and GitHub Actions]
+  MCP --> BR[Playwright browser, optional]
+  API --> DB[(SQLite: domain, runs, audit, vectors, checkpoints)]
+  GW -.-> OBS[Traces: database, optionally Azure Application Insights]
 ```
 
-## Story → tests workflow (PDF figure 4)
+Nothing calls into QAForge from outside: there are no webhooks, no machine tokens and no MCP server of its own. CI results,
+Jira changes and bug status arrive by polling and sync.
 
+## Workflows
 ```mermaid
 flowchart LR
-  P[plan] --> G[gather context: MCP + RAG + code] --> AN[analyse] --> C1{{clarify gate}}
-  C1 --> CO[conditions]
-  CO --> DC[design cases]
-  CO --> TD[test data]
-  DC --> CR[critic]
-  TD --> CR
-  CR -- revise, max 2 --> DC
-  CR -- pass --> SD[save drafts] --> R{{review gate}}
-  R -- more cases --> DC
-  R -- decisions --> AR[apply review] --> PUB[add to test library + Jira comment] --> L[learn: team memory + episode]
-  L -- automate --> AU[automation: generate + sandbox] --> AG{{automation gate}} --> BR[branch + patch]
+  A[analyse story] --> Q{{questions}} --> C[cases] --> D[test data] --> CR[critic] --> R{{review}} --> L[test library]
+  L -- a person starts it --> AU[automation] --> G{{lead, second person}} --> PR[pull request]
+  CI[CI results] --> S[sort failure] --> B{{bug / fix / quarantine approval}}
 ```
 
-The `analyse` step is context-first: the analyst's raw questions go through `agents/clarification.py` (project context
-file → remembered PO decisions → knowledge base → cap of 3), so the clarify gate only shows what the project cannot
-answer. Everything else becomes a sourced assumption that the designer tags on the cases that depend on it. See
-[PROJECT_CONTEXT.md](PROJECT_CONTEXT.md).
+## Controls
+- **Approvals live in the MCP gateway**, not in agent code. An agent cannot write without an approval that names the tool; an
+  approval is tied to the exact content and used once. Rerunning a CI job is the only write without one.
+- **Roles:** tester, lead, admin. Code approvals need a lead or admin who did not start the work.
+- **Workspaces** isolate teams: the server decides the workspace, checks membership, and sends its mapping with each tool call.
+- **Models are chosen by tier** (`backend/app/llm/models.yaml`). No mock model mode; tests use a fake in `backend/tests/`, and
+  the Jira/CI simulators are test doubles under `backend/tests/doubles/`.
+- **Untrusted text** (tickets, documents, code, logs) is wrapped before a model sees it. Secrets are redacted; names and
+  addresses only when Azure PII detection is configured. Injection detection reduces risk but is not complete.
+- **Kill switch and budgets** per agent. **Audit log** is hash-chained and never purged; old traces and model records are.
+- **Evals** run on real models; thresholds are provisional.
+- **Test evidence** is advice. It warns and never blocks.
 
-## Failure triage workflow (PDF figure 5)
-
-```mermaid
-flowchart LR
-  E[collect evidence: logs, history, DOM, diff] --> C[classify + confidence]
-  C --> Q{{low-confidence gate if < 0.7}}
-  Q -->|product_bug| B[bug draft + duplicate/regression check] --> BG{{bug gate}} --> J[Jira issue]
-  Q -->|script_locator| H[self-heal proposal + diff] --> HG{{heal gate}} --> FB[fix branch]
-  Q -->|flaky| QU[quarantine L3 + Slack]
-  Q -->|environment / data| N[notify DevOps + rerun L3]
+## Layout
 ```
-
-## Key design decisions
-
-- **Workspaces isolate teams.** One set of tool-server processes serves all of them: the MCP gateway sends the active
-  workspace's mapping with every call. `WorkspaceMiddleware` enforces membership. See [WORKSPACES.md](WORKSPACES.md).
-- **Coverage comes from CI.** QAForge does not compute it.
-
-- **Agents request tiers, not models.** Models live only in `backend/app/llm/models.yaml`.
-- **Writes are approval-gated in the MCP gateway**, not in agent code: an agent can't write without an
-  `Approval` that names the tool. L3 tools (comments, quarantine, rerun, Slack) are allowed but audited.
-- **Gates are idempotent**: approval ids derive from the node's input state, so LangGraph re-execution on
-  resume never creates duplicates.
-- **Critic = deterministic checks + LLM review.** Coverage gaps, duplicates against the existing suite and
-  grounding are computed in code and merged into the model's critique so they can't be dropped.
-- **Ticket, document, code and log text is always wrapped as `<untrusted_data>`**, and every system prompt
-  tells the model never to follow instructions inside it.
-- **No mock model mode.** The application always calls real models. The test suite swaps the providers for a test-only fake (`backend/tests/support/fake_llm.py`), so tests run offline while production code has no test branches.
+backend/app/    agents, workflows, llm, mcp_client, rag, guardrails, safety, governance, reporting, testing, workspaces, api
+mcp-servers/    atlassian_cloud, github_actions_ci, code_local
+frontend/       Next.js
+evals/          golden sets, thresholds, run_evals.py
+scripts/        task runner and helpers
+sample-app/     optional demo material
+```

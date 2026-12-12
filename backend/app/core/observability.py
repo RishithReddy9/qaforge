@@ -1,11 +1,11 @@
 """Tracing, audit and guardrail events.
 
 Every workflow run produces a tree of spans (workflow → agent → llm / tool / retrieval / guardrail / gate).
-Spans are stored in SQLite for Operations → Observability and, when APPLICATIONINSIGHTS_CONNECTION_STRING is set,
-sent to Azure Application Insights through OpenTelemetry.
+Spans are stored in SQLite and sent to configured Langfuse and Azure Application Insights OpenTelemetry exporters.
 """
 from __future__ import annotations
 
+import base64
 import contextvars
 import json
 import os
@@ -15,6 +15,8 @@ import time
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 from typing import Any, Iterator, Optional
+from threading import Lock
+from urllib.parse import urlsplit
 
 from app.core.config import settings
 from app.db.base import new_id, utcnow
@@ -44,8 +46,16 @@ def setup_logging() -> None:
     h.setFormatter(JsonFormatter())
     h._qaforge = True  # type: ignore[attr-defined]
     root.addHandler(h)
+    try:                                            # the same lines to a file that rotates itself
+        from logging.handlers import RotatingFileHandler
+        (settings.data_dir / "logs").mkdir(parents=True, exist_ok=True)
+        f = RotatingFileHandler(settings.data_dir / "logs" / "qaforge.log", maxBytes=5_000_000, backupCount=5, encoding="utf-8")
+        f.setFormatter(JsonFormatter())
+        root.addHandler(f)
+    except OSError as e:
+        root.warning("no log file: %s", e)
     root.setLevel(settings.log_level)
-    for noisy in ("httpx", "httpcore", "openai", "mcp", "uvicorn.access"):
+    for noisy in ("httpx", "httpx2", "httpcore", "openai", "mcp", "uvicorn.access"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
 
 
@@ -135,28 +145,74 @@ def _appinsights_exporter(**kw: Any):
 
 # whether export actually started, for Operations → Observability: "configured" and "exporting" are not the same thing
 export_state: dict[str, str] = {}
+_otel_lock = Lock()
+_LANGFUSE_ENV = ("LANGFUSE_BASE_URL", "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY")
+
+
+def langfuse_status() -> str:
+    if status := export_state.get("langfuse"):
+        return status
+    configured = sum(bool(os.getenv(key, "").strip()) for key in _LANGFUSE_ENV)
+    return "configured" if configured == len(_LANGFUSE_ENV) else "incomplete setup" if configured else "not configured"
+
+
+def langfuse_connection() -> tuple[str, str, str]:
+    base, public, secret = (os.environ[k].strip() for k in _LANGFUSE_ENV)
+    url = urlsplit(base)
+    if url.scheme != "https" or not url.hostname or url.username or url.password or url.query or url.fragment:
+        raise ValueError("LANGFUSE_BASE_URL must be an HTTPS base URL")
+    return base.rstrip("/"), public, secret
+
+
+def _langfuse_exporter():
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import OTLPSpanExporter
+
+    base, public, secret = langfuse_connection()
+    authorization = base64.b64encode(f"{public}:{secret}".encode()).decode()
+    return OTLPSpanExporter(endpoint=f"{base}/api/public/otel/v1/traces",
+                            headers={"Authorization": f"Basic {authorization}", "x-langfuse-ingestion-version": "4"},
+                            timeout=10)
+
+
+def langfuse_workspace_tag(project: str) -> str:
+    return f"qaforge-workspace:{project}"
 
 
 def _get_otel():
     global _otel_tracer
-    if _otel_tracer is not None or not appinsights_connection():
+    if _otel_tracer is not None:
         return _otel_tracer
-    try:  # optional dependency
-        from opentelemetry import trace
-        from opentelemetry.sdk.resources import Resource
-        from opentelemetry.sdk.trace import TracerProvider
-        from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    exporters = {}
+    if appinsights_connection():
+        exporters["appinsights"] = _appinsights_exporter
+    if any(os.getenv(k, "").strip() for k in _LANGFUSE_ENV):
+        exporters["langfuse"] = _langfuse_exporter
+    if not exporters:
+        return None
+    with _otel_lock:
+        if _otel_tracer is not None:
+            return _otel_tracer
+        try:
+            from opentelemetry.sdk.resources import Resource
+            from opentelemetry.sdk.trace import TracerProvider
+            from opentelemetry.sdk.trace.export import BatchSpanProcessor
 
-        provider = TracerProvider(resource=Resource.create({"service.name": "qaforge"}))
-        provider.add_span_processor(BatchSpanProcessor(_appinsights_exporter()))
-        trace.set_tracer_provider(provider)
-        export_state["appinsights"] = "exporting"
-        _otel_tracer = trace.get_tracer("qaforge")
-    except Exception as e:  # noqa: BLE001
-        # the type only: an exporter's message can repeat the connection string
-        export_state["appinsights"] = f"failed to start ({type(e).__name__})"
-        log.warning("Application Insights export disabled: %s", type(e).__name__)
-        _otel_tracer = False
+            provider = TracerProvider(resource=Resource.create({"service.name": "qaforge"}))
+            started = False
+            for name, factory in exporters.items():
+                try:
+                    provider.add_span_processor(BatchSpanProcessor(factory()))
+                except Exception as error:  # exporter errors can include credentials
+                    export_state[name] = f"failed to start ({type(error).__name__})"
+                    log.warning("%s trace exporter could not start: %s", name, type(error).__name__)
+                else:
+                    export_state[name] = "exporting"
+                    started = True
+            _otel_tracer = provider.get_tracer("qaforge") if started else False
+        except ImportError as error:
+            for name in exporters:
+                export_state[name] = f"failed to start ({type(error).__name__})"
+            _otel_tracer = False
     return _otel_tracer
 
 
@@ -184,37 +240,59 @@ def test_appinsights() -> dict:
 
 
 # ------------------------------------------------------------------------------- spans
+_OTEL_FIELDS = frozenset({"agent", "tier", "provider", "model", "sensitive", "fallback", "tokens_in", "tokens_out", "cost_usd",
+                          "cache_hit", "write", "ok", "n", "k", "incremental", "resumed"})
+
+
 @contextmanager
 def span(name: str, kind: str, **attributes: Any) -> Iterator[dict]:
     """Record a span. Yields a dict callers can add attributes to."""
     from app.db.models import Span
     from app.db.session import session_scope
+    from app.workspaces.context import active_key
 
     span_id = new_id("sp_")
     parent = _current_span.get()
     tok = _current_span.set(span_id)
     attrs: dict = dict(attributes)
+    if project := active_key():
+        attrs["workspace"] = project
     status = "ok"
     start_wall = utcnow()
     t0 = time.perf_counter()
     otel = _get_otel()
-    otel_cm = otel.start_as_current_span(f"{kind}:{name}") if otel else None
+    if kind == "agent" and name.startswith("agent:"):
+        export_name = name.split(":", 2)[1]
+    else:
+        export_name = name.removeprefix(f"{kind}:")
+    otel_cm = otel.start_as_current_span(f"{kind}:{export_name}", record_exception=False) if otel else None
     otel_span = otel_cm.__enter__() if otel_cm else None
     try:
         yield attrs
     except Exception as e:
         status = "error"
-        attrs["error"] = f"{type(e).__name__}: {e}"[:500]
+        attrs["error_type"] = type(e).__name__
         raise
     finally:
         _current_span.reset(tok)
+        if kind == "workflow" and attrs.get("ok") is False:
+            status = "error"
         dur = int((time.perf_counter() - t0) * 1000)
         if otel_span is not None:
+            if run_id := current_run_id():
+                otel_span.set_attribute("qaforge.run_id", run_id)
+            if project and export_state.get("langfuse") == "exporting":
+                otel_span.set_attribute("langfuse.trace.tags", [langfuse_workspace_tag(project)])
+                attrs["langfuse_trace_id"] = f"{otel_span.get_span_context().trace_id:032x}"
+                if status == "error":
+                    otel_span.set_attribute("langfuse.observation.level", "ERROR")
+            if kind == "llm":
+                otel_span.set_attribute("langfuse.observation.type", "embedding" if name == "embed" else "generation")
+                if attrs.get("model"):
+                    otel_span.set_attribute("langfuse.observation.model.name", attrs["model"])
             for k, v in attrs.items():
-                try:
-                    otel_span.set_attribute(f"qaforge.{k}", v if isinstance(v, (str, int, float, bool)) else json.dumps(v, default=str)[:1000])
-                except Exception:
-                    pass
+                if k in _OTEL_FIELDS and isinstance(v, (str, int, float, bool)):
+                    otel_span.set_attribute(f"qaforge.{k}", v)
             if status == "error":
                 try:
                     from opentelemetry.trace import Status, StatusCode

@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { use, useState } from "react";
 import { fmtDate, get } from "../../lib/api";
+import { useMay } from "../../lib/auth";
 import { usePoll } from "../../lib/usePoll";
 import { AutomateButton } from "../../components/Automation";
 import GatePanel from "../../components/GatePanel";
@@ -21,6 +22,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   const { data, error, reload } = usePoll<any>(`/api/runs/${id}`, 2000, (d) => !d || LIVE.has(d.run.status));
   const [trace, setTrace] = useState<any>(null);
   const [type, setType] = useState<TypeFilter>("all");
+  const admin = useMay("admin_actions");
 
   if (!data) return <div><ErrorNote error={error} />{!error && <SkeletonRows rows={6} />}</div>;
   const r = data.run;
@@ -31,22 +33,24 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
 
   return (
     <div>
-      <PageHeader kicker={r.workflow.replace(/_/g, " ")} title={<>{r.subject} <span className="text-muted-foreground text-base font-normal">· {r.id}</span></>}>
-        {["story_to_tests", "automate_story"].includes(r.workflow) && <Link href={`/stories/${r.subject}`}><Button variant="outline">Story workspace</Button></Link>}
-        <Button variant="outline" onClick={async () => setTrace(await get(`/api/runs/${id}/trace`))}>Show trace</Button>
+      <PageHeader kicker={r.workflow.replace(/_/g, " ").replace("triage", "failure sorting")} title={<>{r.subject} {admin && <span className="text-muted-foreground text-base font-normal">· {r.id}</span>}</>}>
+        {["story_to_tests", "automate_story"].includes(r.workflow) && <Link href={`/stories/${r.subject}`}><Button variant="outline">Back to the story</Button></Link>}
+        {admin && <Button variant="outline" onClick={async () => setTrace(await get(`/api/runs/${id}/trace`))}>Show trace</Button>}
       </PageHeader>
       <ErrorNote error={error} />
       <RunStepper workflow={r.workflow} status={r.status} currentStep={r.current_step} approvals={data.approvals} result={r.result} />
 
       <div className="grid grid-cols-2 md:grid-cols-6 gap-3 mb-5">
-        <Stat label="Status" value={<Status s={r.status} />} hint={r.current_step} />
-        <Stat label="Agent steps" value={r.steps} />
-        <Stat label="Tokens" value={r.tokens.toLocaleString()} />
-        <Stat label="Cost" value={`$${r.cost_usd.toFixed(4)}`} />
-        <Stat label="LLM calls" value={data.llm.calls} hint={`${data.llm.fallbacks} fallback(s)`} tone={data.llm.fallbacks ? "amber" : "navy"} />
+        <Stat label="Status" value={<Status s={r.status} />} hint={admin ? r.current_step : undefined} />
+        {admin && <>
+          <Stat label="Agent steps" value={r.steps} />
+          <Stat label="Tokens" value={r.tokens.toLocaleString()} />
+          <Stat label="Cost" value={`$${r.cost_usd.toFixed(4)}`} />
+          <Stat label="LLM calls" value={data.llm.calls} hint={`${data.llm.fallbacks} fallback(s)`} tone={data.llm.fallbacks ? "amber" : "navy"} />
+        </>}
         <Stat label="Started" value={<span className="text-sm">{fmtDate(r.started_at)}</span>} />
       </div>
-      {r.error && <div className="mb-5 rounded-lg bg-rose-soft text-rose px-4 py-2 text-sm"><b>Run failed:</b> {r.error}</div>}
+      {r.error && <div className="mb-5 rounded-lg bg-rose-soft text-rose px-4 py-2 text-sm"><b>This did not finish:</b> {r.error}</div>}
 
       {pending.map((a: any) => <GatePanel key={a.id} approvalId={a.id} onDone={reload} />)}
       {r.status === "running" && <div className="mb-5 text-sm text-primary animate-pulse">● Working: {r.current_step}…</div>}
@@ -150,7 +154,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
         </div>
 
         <div className="space-y-5">
-          <Card><CardHeader><CardTitle>Agent timeline</CardTitle></CardHeader><CardContent>
+          {admin && <Card><CardHeader><CardTitle>Agent timeline</CardTitle></CardHeader><CardContent>
             <ol className="space-y-2">
               {data.agent_runs.map((a: any) => (
                 <li key={a.id} className="flex items-center gap-2 text-sm">
@@ -160,8 +164,8 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
                 </li>
               ))}
             </ol>
-          </CardContent></Card>
-          {critiques.length > 0 && (
+          </CardContent></Card>}
+          {admin && critiques.length > 0 && (
             <Card><CardHeader><CardTitle>{`Critic reflection (${critiques.length} loop${critiques.length > 1 ? "s" : ""})`}</CardTitle></CardHeader><CardContent>
               {critiques.map((c: any, i: number) => (
                 <div key={i} className="text-sm mb-3">
@@ -172,7 +176,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
             </CardContent></Card>
           )}
           <Card><CardHeader><CardTitle>Approvals</CardTitle></CardHeader><CardContent>
-            {!data.approvals.length ? <Empty>No gates yet.</Empty> : (
+            {!data.approvals.length ? <Empty>No approvals yet.</Empty> : (
               <ul className="space-y-1.5 text-sm">
                 {data.approvals.map((a: any) => (
                   <li key={a.id} className="flex items-center gap-2"><Status s={a.status} /><span className="flex-1">{a.gate}</span>

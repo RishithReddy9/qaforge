@@ -2,17 +2,21 @@
 FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 # git is needed: the code tool creates branches and pushes them
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates && rm -rf /var/lib/apt/lists/*
+RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates nodejs npm && rm -rf /var/lib/apt/lists/*
+RUN npm install --ignore-scripts --prefix /opt/qaforge-validator typescript@5.9.3
+ENV QAFORGE_TYPESCRIPT_COMPILER=/opt/qaforge-validator/node_modules/typescript
 WORKDIR /app
 COPY backend/requirements.txt backend/requirements.txt
-RUN pip install -r backend/requirements.txt
+COPY backend/requirements-safety.txt backend/requirements-safety.txt
+COPY backend/requirements-eval.txt backend/requirements-eval.txt
+RUN pip install -r backend/requirements.txt -r backend/requirements-safety.txt -r backend/requirements-eval.txt \
+    && python -m spacy download en_core_web_lg
 COPY backend backend
 COPY mcp-servers mcp-servers
 COPY seed seed
 COPY scripts scripts
-COPY sample-app sample-app
 COPY project_context.yaml project_context.yaml
-# keep the demo repo's git history if it has one; give git an identity and trust the mounted paths
+# give git an identity and trust the mounted paths
 RUN git config --system user.name "QAForge" && git config --system user.email "qaforge@localhost" && git config --system --add safe.directory '*'
 RUN useradd -m qaforge && mkdir -p /data && chown -R qaforge /app /data
 USER qaforge

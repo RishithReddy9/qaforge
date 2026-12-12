@@ -9,8 +9,8 @@ import { cn } from "@/lib/utils";
 import { send } from "../lib/api";
 import { PageHeader } from "../components/qf";
 
-type Msg = { role: "user" | "assistant"; text: string; citations?: string[]; sources?: any[]; confidence?: number; degraded?: boolean };
-const SUGGESTIONS = ["How do we test refunds?", "What broke in refunds before?", "Which roles can issue a refund?", "What does the refund API return for a cancelled order?"];
+type Msg = { role: "user" | "assistant"; text: string; citations?: string[]; sources?: any[]; confidence?: number; degraded?: boolean; evaluationId?: string; helpful?: boolean; feedbackError?: string };
+const SUGGESTIONS = ["What has broken here before?", "Which stories have no test cases?", "How do we test sign-in?", "What changed recently?"];
 
 export default function Ask() {
   const [msgs, setMsgs] = useState<Msg[]>([]);
@@ -24,10 +24,20 @@ export default function Ask() {
     setBusy(true);
     try {
       const r = await send("/api/ask", { question });
-      setMsgs((m) => [...m, { role: "assistant", text: r.answer, citations: r.citations, sources: r.sources, confidence: r.confidence, degraded: r.degraded }]);
+      setMsgs((m) => [...m, { role: "assistant", text: r.answer, citations: r.citations, sources: r.sources, confidence: r.confidence, degraded: r.degraded, evaluationId: r.evaluation_id }]);
     } catch (e: any) {
       setMsgs((m) => [...m, { role: "assistant", text: `Error: ${e.message}` }]);
     } finally { setBusy(false); }
+  };
+
+  const rate = async (id: string, helpful: boolean) => {
+    try {
+      await send(`/api/ask/${id}/feedback`, { helpful }, "PUT");
+      setMsgs((current) => current.map((m) => m.evaluationId === id ? { ...m, helpful, feedbackError: undefined } : m));
+    } catch (error) {
+      const feedbackError = error instanceof Error ? error.message : "Could not save feedback.";
+      setMsgs((current) => current.map((m) => m.evaluationId === id ? { ...m, feedbackError } : m));
+    }
   };
 
   return (
@@ -50,6 +60,11 @@ export default function Ask() {
                     <div className="mt-2 flex flex-wrap gap-1">{m.citations.map((c) => <Badge key={c} variant="teal">{c}</Badge>)}</div>
                   )}
                   {m.confidence != null && <div className="mt-1 font-mono text-[11px] text-muted-foreground">confidence {Math.round(m.confidence * 100)}%{m.degraded ? " · keyword search only (embeddings unavailable)" : ""}</div>}
+                  {m.evaluationId && <div className="mt-2 flex flex-wrap gap-2">
+                    <Button size="xs" variant="outline" aria-pressed={m.helpful === true} onClick={() => rate(m.evaluationId!, true)}>Helpful</Button>
+                    <Button size="xs" variant="outline" aria-pressed={m.helpful === false} onClick={() => rate(m.evaluationId!, false)}>Unhelpful</Button>
+                    {m.feedbackError && <span role="alert" className="text-sm text-rose">{m.feedbackError}</span>}
+                  </div>}
                 </div>
               </div>
             ))}

@@ -1,5 +1,5 @@
 import {
-  BookOpenText, Bug, Cable, ChartColumn, Wrench, FileText, FlaskConical, Gauge, LayoutDashboard, ListChecks, MessagesSquare, Scale, Settings2, ShieldCheck, TrafficCone, Users,
+  BookOpenText, Bug, Cable, FileText, FlaskConical, ListChecks, MessagesSquare, ShieldCheck, TrafficCone, Users,
   type LucideIcon,
 } from "lucide-react";
 
@@ -12,28 +12,20 @@ export function navVisible(n: NavItem, me: { auth_enabled: boolean; permissions?
 }
 export type NavGroup = { id: string; label: string; items: NavItem[] };
 
-/** Work first, then the things that make the work trustworthy: gate, metrics, safety, evals, governance, reports. */
+/** The tester's daily menu, then the admin pages. */
 export const NAV_GROUPS: NavGroup[] = [
   { id: "work", label: "Work", items: [
-    { href: "/", label: "Dashboard", icon: LayoutDashboard, hint: "What needs you, and how quality looks", tour: "nav-dashboard" },
-    { href: "/stories", label: "Stories", icon: BookOpenText, hint: "Jira stories and generated test cases", tour: "nav-stories" },
+    { href: "/", label: "My work", icon: ListChecks, badge: true, hint: "What is waiting for you", tour: "nav-dashboard" },
+    { href: "/stories", label: "Stories", icon: BookOpenText, hint: "Jira stories and their test cases", tour: "nav-stories" },
     { href: "/tests", label: "Test cases", icon: FlaskConical, hint: "The test library and pass / fail results" },
-    { href: "/review", label: "Review queue", icon: ListChecks, badge: true, hint: "Approvals waiting for a person", tour: "nav-review" },
-    { href: "/triage", label: "Triage board", icon: Bug, hint: "Failed tests, classified and fixed", tour: "nav-triage" },
-    { href: "/ask", label: "Ask-QA", icon: MessagesSquare, hint: "Ask questions about your project" },
+    { href: "/triage", label: "Failures", icon: Bug, hint: "Failed tests, sorted by cause", tour: "nav-triage" },
+    { href: "/release-gate", label: "Test evidence", icon: TrafficCone, hint: "What has been tested for a change or a release", tour: "nav-gate" },
+    { href: "/ask", label: "Ask", icon: MessagesSquare, hint: "Ask questions about your project" },
+    { href: "/reports", label: "Reports", icon: FileText, hint: "Coverage, traceability, failures and sign-off" },
   ] },
-  { id: "trust", label: "Trust", items: [
-    { href: "/release-gate", label: "Release gate", icon: TrafficCone, hint: "Score and impact of a change before production", tour: "nav-gate" },
-    { href: "/metrics", label: "Metrics", icon: ChartColumn, hint: "Cost, guardrails, evals and Azure services" },
-    { href: "/safety", label: "Safety", icon: ShieldCheck, hint: "Guardrails, red-teaming, content safety" },
-    { href: "/evals", label: "Evals", icon: Gauge, hint: "Quality of the AI, measured on real models" },
-    { href: "/governance", label: "Governance & security", icon: Scale, hint: "Release readiness, change control, access and the audit trail" },
-    { href: "/reports", label: "Reports", icon: FileText, hint: "Evidence to email or archive" },
-  ] },
-  { id: "operate", label: "Operate", items: [
+  { id: "admin", label: "Admin", items: [
+    { href: "/oversight", label: "AI oversight", icon: ShieldCheck, hint: "Safety, evals, governance, metrics and operations", adminOnly: true, demoToo: true, leadToo: true },
     { href: "/connections", label: "Setup", icon: Cable, hint: "Connect systems, create workspaces, assign members, describe applications", adminOnly: true, demoToo: true, leadToo: true, tour: "nav-connections" },
-    { href: "/admin", label: "Operations", icon: Settings2, hint: "Agents, models, runs, knowledge" },
-    { href: "/developer-tools", label: "Developer tools", icon: Wrench, hint: "Download every report as a file" },
     { href: "/users", label: "Users", icon: Users, hint: "Accounts, roles and MFA", adminOnly: true },
   ] },
 ];

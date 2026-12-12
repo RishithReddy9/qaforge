@@ -54,10 +54,12 @@ def doc_chunks(page: dict) -> list[ChunkIn]:
 
 def api_chunks(spec: dict) -> list[ChunkIn]:
     out = []
-    for path, ops in spec.get("paths", {}).items():
-        for method, op in ops.items():
+    for path, ops in (spec.get("paths") or {}).items():
+        for method, op in (ops or {}).items():
+            if not isinstance(op, dict):
+                continue
             out.append(ChunkIn("api", f"{method.upper()} {path}", f"{method.upper()} {path} — {op.get('summary', '')}",
-                               json.dumps(op, ensure_ascii=False, indent=1)[:4000], {"path": path, "method": method}))
+                               json.dumps(op, ensure_ascii=False, indent=1, default=str)[:4000], {"path": path, "method": method}))
     return out
 
 

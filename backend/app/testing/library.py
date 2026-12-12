@@ -3,12 +3,11 @@
 A case enters the library when a person approves it at the review gate. Its current result is the newest of:
   * what a person recorded (pass / fail / blocked), and
   * the CI result of an automated test linked to it with @pytest.mark.case("<id>").
-A case is "automated" when such a test exists (in the repository, or in a script a person approved), "awaiting_approval"
-while a generated script is waiting for review, and "manual" otherwise.
+A case is "automated" only when such a test is in the repository (merged) AND has passed in CI at least once,
+"awaiting_approval" while a generated script is waiting for review, and "manual" otherwise.
 A result older than RESULT_MAX_AGE_DAYS counts as not run: last quarter's pass says nothing about this release."""
 from __future__ import annotations
 
-import json
 import os
 import re
 from datetime import timedelta
@@ -16,17 +15,16 @@ from typing import Optional
 
 from sqlalchemy import delete, literal_column, select
 
-from app.core.config import ROOT_DIR, settings
 from app.core.observability import audit
 from app.db.base import utcnow
-from app.db.models import Approval, CaseAutomation, Requirement, Script, TestCase, TestExecution, TestResult, TestRun, WorkflowRun
+from app.db.models import Approval, CIRunDetail, CaseAutomation, Requirement, Script, TestCase, TestExecution, TestResult, TestRun, WorkflowRun
 from app.db.session import session_scope
 
 RESULTS = ("passed", "failed", "blocked")
-DEMO_FILE = ROOT_DIR / "seed" / "test_library.json"
 # two results can carry the same timestamp (Windows clock resolution): the one saved later is the newer one
 _NEWEST_EXECUTION = (TestExecution.executed_at.desc(), literal_column("test_executions.rowid").desc())
 _MARK = re.compile(r"@pytest\.mark\.case\(\s*['\"]([\w.-]+)['\"]\s*\)[^\n]*\n(?:\s*@[^\n]*\n)*\s*(?:async\s+)?def\s+(test_\w+)")
+_JS_MARK = re.compile(r"\[case:([\w.-]+)\]", re.I)
 
 
 class LibraryError(Exception):
@@ -55,23 +53,6 @@ def search(project: str, module: str = "", limit: int = 200) -> list[dict]:
         return [_brief(c) for c in rows[:limit]]
 
 
-def seed_demo(project: str) -> int:
-    """The demo project starts with a hand-written suite, like a team that already has tests. Demo data only."""
-    if project != settings.default_project or settings.atlassian_mode != "mock" or not DEMO_FILE.exists():
-        return 0
-    cases = [c for suite in json.loads(DEMO_FILE.read_text(encoding="utf-8"))["suites"].values() for c in suite]
-    added = 0
-    with session_scope() as s:
-        have = set(s.scalars(select(TestCase.external_id).where(TestCase.project == project)))
-        for c in cases:
-            if c["id"] not in have:
-                s.add(TestCase(project=project, case_key=c["id"], external_id=c["id"], title=c["title"], module=c.get("module", ""),
-                               priority=c.get("priority", "P2"), steps=c.get("steps", []), expected=c.get("expected", ""),
-                               source="human", status="published"))
-                added += 1
-    return added
-
-
 def publish(project: str, run_id: str, case_keys: list[str], approval_id: str) -> list[dict]:
     """Put approved cases of a run into the library. Refused without that run's approved review."""
     with session_scope() as s:
@@ -92,7 +73,14 @@ def publish(project: str, run_id: str, case_keys: list[str], approval_id: str) -
 
 
 def _marked(files: dict[str, str]) -> set[tuple[str, str, str]]:
-    return {(m.group(1), m.group(2), path) for path, content in files.items() for m in _MARK.finditer(content)}
+    found = {(m.group(1), m.group(2), path) for path, content in files.items() if path.endswith(".py") for m in _MARK.finditer(content)}
+    found.update((match[1], match[0], path) for path, content in files.items()
+                 if path.endswith((".js", ".jsx", ".ts", ".tsx")) for match in _JS_MARK.finditer(content))
+    return found
+
+
+def case_markers(files: dict[str, str]) -> set[str]:
+    return {ref for ref, _, _ in _marked(files)}
 
 
 def _add(s, project: str, found: set[tuple[str, str, str]]) -> int:
@@ -112,45 +100,53 @@ def _add(s, project: str, found: set[tuple[str, str, str]]) -> int:
     return added
 
 
-def add_links(project: str, files: dict[str, str]) -> int:
-    """Link the cases named in these test sources, keeping the links that already exist."""
+def link_automation(project: str, files: dict[str, str]) -> int:
+    """Rebuild the case-to-automated-test links from the repository's test sources ({path: content}). Only merged code
+    counts: a script still waiting on its branch is not in these files."""
     with session_scope() as s:
+        s.execute(delete(CaseAutomation).where(CaseAutomation.project == project))
+        s.flush()
         return _add(s, project, _marked(files))
 
 
-def link_automation(project: str, files: dict[str, str]) -> int:
-    """Rebuild the case-to-automated-test links from the repository's test sources ({path: content}), plus the scripts
-    a person approved that are still on their branch (not merged yet, so not in these files)."""
-    with session_scope() as s:
-        approved = s.execute(select(Script.path, Script.content).join(WorkflowRun, WorkflowRun.id == Script.run_id)
-                             .where(WorkflowRun.project == project, Script.status == "proposed")).all()
-        found = _marked(files)
-        for path, content in approved:
-            if path not in files:                       # once merged, the repository's copy is the truth
-                found |= _marked({path: content})
-        s.execute(delete(CaseAutomation).where(CaseAutomation.project == project))
-        s.flush()
-        return _add(s, project, found)
+def _case_ci_results(s, project: str, linked: dict[str, list[CaseAutomation]], refs: dict[str, str]) -> tuple[dict, set[str]]:
+    """Match tagged CI evidence to merged test markers and keep workflow and matrix identities separate."""
+    from app.workspaces.context import repo_setting
 
-
-def _ci_results(s, project: str, names: set[str]) -> dict[str, dict]:
-    """Newest finished CI result of each of these tests. A parametrised run ("test_x[chromium]") counts for "test_x"."""
-    out: dict[str, dict] = {}
-    if not names:
-        return out
-    q = (select(TestResult, TestRun).join(TestRun, TestRun.id == TestResult.test_run_id)
+    branch = repo_setting("github_branch", key=project)
+    by_name: dict = {}
+    for case_id, rows in linked.items():
+        for row in rows:
+            by_name.setdefault(row.test_name, []).append((case_id, row.path))
+    out: dict = {}
+    passed: set[str] = set()
+    if not by_name:
+        return out, passed
+    q = (select(TestResult, TestRun, CIRunDetail).join(TestRun, TestRun.id == TestResult.test_run_id)
+         .outerjoin(CIRunDetail, CIRunDetail.test_run_id == TestRun.id)
          .where(TestRun.project == project, TestResult.status.in_(["passed", "failed"]))
          .order_by(TestRun.started_at.desc(), literal_column("test_runs.rowid").desc()))
-    for result, run in s.execute(q):
-        name = result.test_name.split("[", 1)[0]
-        if name not in names:
+    for result, run, detail in s.execute(q):
+        meta = detail.metadata_json if detail else {}
+        if meta.get("branch") and meta["branch"] != branch:
             continue
-        have = out.get(name)
-        if have is None:
-            out[name] = {"status": result.status, "at": run.started_at, "run": run.external_id, "error": result.error}
-        elif have["run"] == run.external_id and result.status == "failed":     # one failing variant fails the test
-            have.update(status="failed", error=result.error)
-    return out
+        evidence = detail.tests.get(result.test_name, {}) if detail else {}
+        normalized = (evidence.get("name") or result.test_name).split("[", 1)[0].strip()
+        case_ids = {refs[ref] for ref in evidence.get("case_refs", []) if ref in refs and refs[ref] in linked}
+        if not evidence.get("case_refs"):
+            matching = by_name.get(normalized, [])
+            file = evidence.get("file")
+            if file:
+                matching = [(case_id, path) for case_id, path in matching if path == file or path.endswith(f"/{file}")]
+            if len(matching) == 1:
+                case_ids.add(matching[0][0])
+        for case_id in case_ids:
+            if result.status == "passed":
+                passed.add(case_id)
+            identity = (meta.get("workflow_id") or run.pipeline, result.test_name)
+            current = out.setdefault(case_id, {})
+            current.setdefault(identity, {"status": result.status, "at": run.started_at, "run": run.external_id, "error": result.error})
+    return out, passed
 
 
 def _awaiting(s, project: str) -> dict[str, str]:
@@ -167,10 +163,11 @@ def cases(project: str) -> list[dict]:
     with session_scope() as s:
         rows = list(s.scalars(select(TestCase).where(TestCase.project == project, TestCase.status == "published")
                               .order_by(TestCase.priority, TestCase.external_id)))
-        links: dict[str, list[str]] = {}
+        links: dict[str, list[CaseAutomation]] = {}
         for link in s.scalars(select(CaseAutomation).where(CaseAutomation.project == project)):
-            links.setdefault(link.case_id, []).append(link.test_name)
-        ci = _ci_results(s, project, {n for v in links.values() for n in v})
+            links.setdefault(link.case_id, []).append(link)
+        refs = {ref: c.id for c in rows for ref in (c.case_key, c.external_id) if ref}
+        ci, passed = _case_ci_results(s, project, links, refs)
         waiting = _awaiting(s, project)
         stories = {r.id: {"key": r.external_id, "title": r.title}
                    for r in s.scalars(select(Requirement).where(Requirement.project == project))}
@@ -179,8 +176,8 @@ def cases(project: str) -> list[dict]:
             manual.setdefault(e.case_id, e)
         out = []
         for c in rows:
-            automated = sorted(links.get(c.id, []))
-            runs = [ci[n] for n in automated if n in ci]
+            automated = sorted({link.test_name for link in links.get(c.id, [])})
+            runs = list(ci.get(c.id, {}).values())
             candidates = []
             if runs:
                 newest = max(r["at"] for r in runs)
@@ -195,7 +192,7 @@ def cases(project: str) -> list[dict]:
             out.append({"case_id": c.id, "id": c.external_id or c.case_key, "title": c.title, "module": c.module, "priority": c.priority,
                         "technique": c.technique, "preconditions": c.preconditions or [], "steps": c.steps or [], "expected": c.expected,
                         "origin": c.source, "story": stories.get(c.requirement_id), "automated_tests": automated,
-                        "automation": "automated" if automated else "awaiting_approval" if c.external_id in waiting else "manual",
+                        "automation": "automated" if c.id in passed else "awaiting_approval" if c.external_id in waiting else "manual",
                         "automation_run": waiting.get(c.external_id, ""),
                         "result": "not_run" if not last or stale else last["status"], "stale": stale,
                         "last": None if not last else {**last, "at": last["at"].isoformat() + "Z"}})
@@ -206,7 +203,7 @@ def summary(project: str, rows: Optional[list[dict]] = None) -> dict:
     rows = cases(project) if rows is None else rows
     counts = {k: sum(r["result"] == k for r in rows) for k in (*RESULTS, "not_run")}
     p1 = [r for r in rows if r["priority"] == "P1"]
-    return {"total": len(rows), **counts, "automated": sum(bool(r["automated_tests"]) for r in rows), "p1_total": len(p1),
+    return {"total": len(rows), **counts, "automated": sum(r["automation"] == "automated" for r in rows), "p1_total": len(p1),
             "p1_failed": [r["id"] for r in p1 if r["result"] in ("failed", "blocked")],
             "p1_not_run": [r["id"] for r in p1 if r["result"] == "not_run"], "max_age_days": max_age_days()}
 

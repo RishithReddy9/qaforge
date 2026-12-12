@@ -8,13 +8,13 @@ from sqlalchemy import delete, func, select
 
 from app.core.observability import audit
 from app.db.base import utcnow
-from app.db.models import AuditEvent, GuardrailEvent, LLMCacheEntry, LLMCall, Span
+from app.db.models import AskEvaluation, AuditEvent, GuardrailEvent, LLMCacheEntry, LLMCall, Span
 from app.db.session import session_scope
 from app.governance.policy import policy
 
 TABLES = {"llm_calls": (LLMCall, LLMCall.created_at), "llm_cache": (LLMCacheEntry, LLMCacheEntry.created_at),
           "spans": (Span, Span.start), "guardrail_events": (GuardrailEvent, GuardrailEvent.ts),
-          "audit_events": (AuditEvent, AuditEvent.ts)}
+          "ask_evaluations": (AskEvaluation, AskEvaluation.created_at), "audit_events": (AuditEvent, AuditEvent.ts)}
 
 
 def purge(dry_run: bool = True, user: str = "system") -> dict:

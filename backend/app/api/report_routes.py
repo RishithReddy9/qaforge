@@ -3,9 +3,10 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, Response
 
+from app.evaluation import online
 from app.governance import release as releases
 from app.governance.roles import has_permission, require_role
-from app.reporting import coverage_report, detail, evidence_pack, metrics, report_pdfs, reports
+from app.reporting import coverage_report, detail, evidence_pack, metrics, pdf, report_pdfs, reports
 from app.workspaces import context as wsx
 from app.workspaces import service as workspaces
 
@@ -24,6 +25,24 @@ def _pdf(name: str, build, *args) -> Response:
 def _coverage(ws: str) -> dict:
     """A download link cannot send the workspace header, so it names the workspace; membership is checked either way."""
     return coverage_report.data(wsx.check(ws.strip().upper(), "No such workspace") if ws else wsx.current())
+
+
+@router.get("/online-evals.pdf")
+def online_evals_pdf(request: Request, ws: str = "", days: int = 30) -> Response:
+    require_role(request, "admin_actions")
+    project = wsx.check(ws.strip().upper(), "No such workspace") if ws else wsx.current()
+    data = online.summary(project, max(1, min(days, 90)))
+    judge = data["judge"]
+    average = judge["average_relevancy"]
+    sections = [
+        pdf.section("Ask activity", ["Signal", "Count"], [[key.replace("_", " "), value] for key, value in data["ask"].items()], [3, 1]),
+        pdf.section("Sampled quality", ["Status", "Samples"], [[key, value] for key, value in sorted(judge["counts"].items())], [3, 1],
+                    note=f"Average answer relevancy {average:.1%}." if average is not None else "No answers scored for relevancy."),
+        pdf.section("Agent workflows", ["Workflow", "Status", "Runs"],
+                    [[row["workflow"], row["status"], row["count"]] for row in data["workflows"]], [3, 2, 1]),
+        pdf.section("Test case draft decisions", ["Decision", "Count"], [list(row) for row in data["test_case_feedback"].items()], [3, 1]),
+    ]
+    return _pdf(f"qaforge-online-evals-{project}", pdf.render, "Online evaluations", f"Workspace {project} · last {data['days']} days", sections)
 
 
 @router.get("/test-coverage")

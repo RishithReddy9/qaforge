@@ -215,14 +215,9 @@ This is the approval step: the pipeline stops before production until a reviewer
 
 If your VM's compose folder is not `/home/azureuser/qaforge/deploy`, also add a repository variable `VM_DEPLOY_DIR` with the real path (the last folder must be named `deploy`, so Docker keeps using the same data volume).
 
-### Step 11. (Optional) Run QAForge's own release gate on this repository
-Add repository variable `QAFORGE_URL` (your production URL) and a repository **secret** `QAFORGE_GATE_TOKEN` (the same value as in the server's `.env`). Pull requests then also get the QAForge release-gate verdict. Without `QAFORGE_URL` that job is skipped.
-
----
-
 ## Part 4: First run
 
-### Step 12. Try it
+### Step 11. Try it
 1. Make a pull request (any small change). You should see **Static checks**, **Backend tests**, **Frontend build** running under the PR's *Checks* tab.
 2. Change something under `backend/app/agents/` in another PR. **Evals** runs too and posts a scorecard comment. The first one has no "vs main" numbers until a nightly run has finished on `main`: start one now from **Actions → Evals → Run workflow** (branch `main`).
 3. Merge to `main`. Open **Actions → Release** and watch: build → staging → smoke test → it pauses at **production** → click **Review deployments → Approve**.

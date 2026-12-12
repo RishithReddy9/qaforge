@@ -1,0 +1,11 @@
+agent: context_drafter
+version: 1.0.0
+description: Drafts glossary and project facts from documents for a person to review.
+model_tier: fast
+input_schema: Text
+output_schema: ContextDraft
+rag_scopes: []
+mcp_tools: []
+guardrails:
+- pii_redact
+evals: []

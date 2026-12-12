@@ -66,7 +66,7 @@ cp .env.example .env && chmod 600 .env
 python3 -c "import secrets;print(secrets.token_urlsafe(48))"   # run 5 times, one value for each secret
 nano .env
 ```
-Fill in at least: `DOMAIN`, `QAFORGE_SECRET_KEY`, `QAFORGE_BOOTSTRAP_TOKEN`, `QAFORGE_WEBHOOK_TOKEN`, `QAFORGE_GATE_TOKEN`, `QAFORGE_API_TOKEN`, and your model settings (copy the model/Azure keys from your local `.env`, **not** by pasting them into chat). Keep Jira/GitHub in demo mode until the site works; set them later on the Connections page.
+Fill in at least: `DOMAIN`, `QAFORGE_SECRET_KEY`, `QAFORGE_BOOTSTRAP_TOKEN`, and your model settings (copy the model/Azure keys from your local `.env`, **not** by pasting them into chat). Keep Jira/GitHub in demo mode until the site works; set them later on the Connections page.
 
 Do not lose `QAFORGE_SECRET_KEY`: it decrypts the stored MFA secrets.
 

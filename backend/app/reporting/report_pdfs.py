@@ -1,4 +1,4 @@
-"""PDF versions of the readiness report, the AI system card, a run report and the audit export (same data as the HTML)."""
+"""PDF versions of the sign-off checks report, the AI system card, a run report and the audit export (same data as the HTML)."""
 from __future__ import annotations
 
 from app.db.base import utcnow
@@ -16,7 +16,7 @@ def _result(ok: bool) -> str:
 def readiness() -> bytes:
     d = reports.readiness_report()
     rd, q = d["readiness"], d["quality"]
-    return pdf.render("QAForge release readiness report", _meta(), [
+    return pdf.render("QAForge sign-off checks report", _meta(), [
         pdf.section("Compliance checks", ["Check", "Result", "Severity", "Detail"],
                     [[c["title"], _result(c["passed"]), c["severity"], c["detail"]] for c in rd["checks"]], [4, 1, 1, 5],
                     note=f"Verdict: {'READY' if rd['ready'] else 'NOT READY'}"),
@@ -37,8 +37,7 @@ def system_card() -> bytes:
                 [["Second person required", g] for g in d["human_oversight"]["four_eyes_gates"]]
     return pdf.render("QAForge AI system card", _meta(), [
         pdf.section("Purpose", ["", ""], [["What it is for", d["purpose"]]], [2, 8]),
-        pdf.section("Agents and autonomy", ["Agent", "Autonomy", "Policy maximum"],
-                    [[a["agent"], a["autonomy"], a["max_allowed"]] for a in d["agents"]], [4, 2, 2]),
+        pdf.section("Agents", ["Agent", "What it does"], [[a["agent"], a["purpose"]] for a in d["agents"]], [2, 6]),
         pdf.section("Human oversight", ["Control", "Applies to"], oversight, [3, 7]),
         pdf.section("Data handling", ["Item", "Value"], [[k, v] for k, v in d["data_handling"].items()], [3, 7]),
         pdf.section("Safeguards", ["Safeguard"], [[x] for x in d["safeguards"]], [1]),

@@ -12,6 +12,7 @@ import { ConnectStep } from "./ConnectStep";
 import { DescribeStep } from "./DescribeStep";
 import { MembersStep } from "./MembersStep";
 import { WorkspaceStep } from "./WorkspaceStep";
+import { WorkspaceSettings } from "./WorkspaceSettings";
 
 const STEPS = ["Connect and test", "Create a workspace", "Assign members", "Describe the app"];
 
@@ -30,7 +31,15 @@ export default function Setup() {
     get("/api/workspaces").then((r) => setWorkspaces(r.workspaces)).catch((e) => setError(e.message));
   }, [admin]);
   useEffect(() => { if (admin || lead) refresh(); }, [admin, lead, refresh]);
-  useEffect(() => { if (window.location.hash === "#describe") setStep(4); }, []);
+  useEffect(() => {
+    const selectStep = () => {
+      if (window.location.hash === "#workspace") setStep(2);
+      if (window.location.hash === "#describe") setStep(4);
+    };
+    selectStep();
+    window.addEventListener("hashchange", selectStep);
+    return () => window.removeEventListener("hashchange", selectStep);
+  }, []);
 
   if (me && !admin && !lead) return <><PageHeader title="Setup" /><Empty>Only an admin or a lead can use Setup.</Empty></>;
 
@@ -91,9 +100,11 @@ export default function Setup() {
       </ol>
 
       {step === 1 && <ConnectStep onSaved={refresh} />}
-      {step === 2 && <WorkspaceStep workspaces={workspaces} onSaved={(k) => { setCreated(k); refresh(); setStep(3); }} />}
+      {step === 2 && <WorkspaceStep workspaces={workspaces} onSaved={(k) => { setCreated(k); refresh(); window.dispatchEvent(new Event("qaforge:workspaces-changed")); setStep(3); }} />}
       {step === 3 && <MembersStep workspaces={workspaces} selected={created} onSaved={refresh} />}
       {step === 4 && <DescribeStep workspaces={workspaces} selected={created} onSaved={refresh} />}
+
+      {step === 2 && <WorkspaceSettings />}
 
       <div className="flex justify-between">
         <Button variant="outline" disabled={step === 1} onClick={() => setStep(step - 1)}>Back</Button>

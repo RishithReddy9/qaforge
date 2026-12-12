@@ -26,9 +26,11 @@ import yaml
 
 from app.core.config import ROOT_DIR, settings
 from app.core.observability import audit, guardrail_event, span
+from app.mcp_client import approvals
 
 log = logging.getLogger("qaforge.mcp")
-REGISTRY_FILE = Path(__file__).with_name("servers.yaml")
+# QAFORGE_SERVERS_FILE: another registry, e.g. one pointing at the simulators in backend/tests/doubles for offline evals
+REGISTRY_FILE = Path(os.getenv("QAFORGE_SERVERS_FILE") or Path(__file__).with_name("servers.yaml"))
 
 
 class ToolNotAllowed(Exception):
@@ -46,11 +48,10 @@ class ToolError(Exception):
 # System actors that are not LLM agents (ingestion jobs, the REST API)
 SYSTEM_ALLOWLISTS = {
     "ingestion": ["jira.list_all", "jira.get_issue", "jira.search", "confluence.search", "confluence.get_page",
-                  "openapi.get_spec", "code.list_files", "code.read_file", "ci.list_runs",
+                  "code.list_files", "code.read_file", "ci.list_runs",
                   "ci.get_run", "ci.get_coverage"],
     "api": ["jira.get_issue", "jira.search", "ci.list_runs", "ci.get_run", "ci.get_test_evidence", "ci.get_coverage",
-            "slack.list_messages", "code.recent_commits", "code.get_diff",
-            "testdb.describe", "testdb.query"],
+            "code.recent_commits", "code.get_diff"],
     "connect_check": ["jira.search", "confluence.search", "ci.list_runs",
                       "browser.browser_navigate", "browser.browser_snapshot", "browser.browser_close"],
     "evals": ["jira.get_issue", "jira.search", "ci.list_runs", "ci.get_test_evidence", "ci.get_test_history",
@@ -68,7 +69,7 @@ def _enabled(cfg: dict) -> bool:
     cond = cfg.get("enabled_if")
     if not cond:
         return True
-    # "VAR==a" / "VAR!=a" ; several values with | ("CI_MODE!=jenkins|github" = none of them)
+    # "VAR==a" / "VAR!=a" ; several values with | ("X!=a|b" = none of them)
     if "!=" in cond:
         var, val = cond.split("!=")
         return os.getenv(var.strip(), "").lower() not in {v.strip().lower() for v in val.split("|")}
@@ -243,9 +244,11 @@ class MCPGateway:
                 run = s.get(WorkflowRun, a.run_id) if a is not None else None
                 if run is not None and run.project != active_key():
                     ok = False          # an approval given in one workspace authorises nothing in another
-            if not ok:
-                guardrail_event("action", "write_approval", "blocked", {"tool": logical, "approval": approval_id})
-                raise ApprovalRequired(f"Approval {approval_id} does not authorise '{logical}'")
+                payload, decision = (a.payload, a.decision) if a is not None else ({}, {})
+            why = approvals.problem(approval_id, logical, payload, decision) if ok else "it does not name this action"
+            if why:
+                guardrail_event("action", "write_approval", "blocked", {"tool": logical, "approval": approval_id, "reason": why})
+                raise ApprovalRequired(f"Approval {approval_id} does not authorise '{logical}': {why}")
 
     # ---------------------------------------------------------------------------- calls
     def call(self, actor: str, logical: str, args: Optional[dict] = None, approval_id: Optional[str] = None,
@@ -260,14 +263,22 @@ class MCPGateway:
         run_id = args.get("run_id")
         if logical.startswith("ci.") and isinstance(run_id, str) and run_id.startswith(f"{ws_map['key']}/"):
             args["run_id"] = run_id.split("/", 1)[1]      # stored with a workspace prefix when two repos share a run id
-        with span(logical, "tool", agent=actor, server=server, write=is_write(logical), workspace=ws_map["key"]) as sp:
-            fut = self._submit(self._acall(server, real, args, timeout, ws_map))
-            res = fut.result(timeout=timeout + 15)
-            data = _parse_result(res)
-            sp["ok"] = not (isinstance(data, dict) and "error" in data)
+        if needs_approval(logical) and not approvals.consume(approval_id, logical):
+            raise ApprovalRequired(f"Approval {approval_id} has already been used for '{logical}'")
+        data: Any = None
+        try:
+            with span(logical, "tool", agent=actor, server=server, write=is_write(logical), workspace=ws_map["key"]) as sp:
+                fut = self._submit(self._acall(server, real, args, timeout, ws_map))
+                res = fut.result(timeout=timeout + 15)
+                data = _parse_result(res)
+                sp["ok"] = not (isinstance(data, dict) and data.get("error"))
+                if not sp["ok"]:
+                    raise _ReturnedError(_clean(str(data.get("error"))[:400]))     # so the trace shows an error
+        except _ReturnedError:
+            pass
         if is_write(logical) or (isinstance(data, dict) and data.get("error")):
-            audit(actor, "tool_call", logical, {"args": _short(args), "result": _short(data), "approval": approval_id,
-                                                "workspace": ws_map["key"]})
+            audit(actor, "tool_call", logical, {"args": _clean(_short(args)), "result": _clean(_short(data)),
+                                                "approval": approval_id, "workspace": ws_map["key"]})
         return data
 
     async def _acall(self, server: str, tool: str, args: dict, timeout: float, mapping: dict) -> Any:
@@ -335,8 +346,18 @@ def _parse_result(res: Any) -> Any:
         except json.JSONDecodeError:
             data = {"text": raw}
     if is_error:
-        raise ToolError(str(data)[:500])
+        raise ToolError(_clean(str(data)[:500]))
     return data
+
+
+class _ReturnedError(Exception):
+    """A tool answered with an error field: raised inside the span only, to mark it failed."""
+
+
+def _clean(v: Any) -> str:
+    """Redact secrets and personal data before a tool input, result or error text is stored or exported."""
+    from app.guardrails.input_guards import redactor
+    return redactor.redact(v if isinstance(v, str) else json.dumps(v, default=str, ensure_ascii=False), azure=False).text
 
 
 def _short(v: Any, n: int = 600) -> Any:

@@ -27,13 +27,13 @@ export default function GatePanel({ approvalId, onDone }: Props) {
     setBusy(true);
     try {
       await send(`/api/approvals/${approvalId}/decide`, { ...body, user: currentUser() });
-      toast(body.status === "rejected" || body.approve === false ? "Rejected. The agent will not act on it." : "Approved. The run continues.", "success");
+      toast(body.status === "rejected" || body.approve === false ? "Rejected. Nothing will be changed." : "Saved. Work continues.", "success");
       onDone();
     } catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
   };
 
   const readOnly = a.can_decide === false && a.status === "pending";
-  const title = <span className="flex items-center gap-2"><Badge variant="amber">Human gate · {a.gate}</Badge>{a.title}</span>;
+  const title = <span className="flex items-center gap-2"><Badge variant="amber">Approval needed</Badge>{a.title}</span>;
   return (
     <Card className="border-amber/50 ring-2 ring-amber/20 mb-5"><CardHeader><CardTitle>{title}</CardTitle></CardHeader><CardContent>
       {a.request && !readOnly && (
@@ -48,6 +48,8 @@ export default function GatePanel({ approvalId, onDone }: Props) {
       {a.gate === "automation" && <Automation a={a} busy={busy} decide={decide} />}
       {a.gate === "bug" && <Bug a={a} busy={busy} decide={decide} />}
       {a.gate === "heal" && <Heal a={a} busy={busy} decide={decide} />}
+      {a.gate === "quarantine" && <Quarantine a={a} busy={busy} decide={decide} />}
+      {a.gate === "analysis_comment" && <AnalysisComment a={a} busy={busy} decide={decide} />}
       {a.gate === "publish_pr" && <PublishPr a={a} busy={busy} decide={decide} />}
       {a.gate === "low_confidence" && <LowConfidence a={a} busy={busy} decide={decide} />}
       </fieldset>
@@ -60,6 +62,7 @@ type GP = { a: any; busy: boolean; decide: (b: any) => void };
 function Clarify({ a, busy, decide }: GP) {
   const p = a.payload;
   const [ans, setAns] = useState<Record<string, string>>({});
+  const questions: any[] = p.questions || [];
   const st = p.question_stats || {};
   const assumptions: any[] = p.assumptions || [];
   const open = assumptions.filter((x) => x.status === "open");
@@ -74,13 +77,18 @@ function Clarify({ a, busy, decide }: GP) {
         </div>
       )}
       <div className="text-muted-foreground">
-        Ambiguity score <b className="text-heading">{p.ambiguity_score}</b>.
+        How unclear the story is (0 to 1): <b className="text-heading">{p.ambiguity_score}</b>.
         {st.raised != null && (
           <> QAForge considered <b className="text-heading">{st.raised}</b> questions and only needs you for <b className="text-heading">{st.asked}</b>:{" "}
             {st.from_context + st.from_decisions + st.from_knowledge_base} were answered from the project context, earlier decisions or documents
-            {st.demoted ? `, ${st.demoted} assumed` : ""}. Also posted on the Jira story.</>
+            {st.demoted ? `, ${st.demoted} assumed` : ""}.</>
         )}
       </div>
+      {p.new_code && (
+        <div className="text-xs text-muted-foreground">
+          {p.new_code.available ? <>New code read from <code>{p.new_code.ref}</code> at commit <code>{String(p.new_code.sha || "").slice(0, 10)}</code>.</> : "New code not available, so the story and the code are not compared."}
+        </div>
+      )}
       {p.mismatches?.length > 0 && (
         <div className="rounded-lg bg-amber-soft px-3 py-2">
           <div className="font-semibold text-amber mb-1">Story vs code mismatch</div>
@@ -89,14 +97,14 @@ function Clarify({ a, busy, decide }: GP) {
           ))}
         </div>
       )}
-      {p.questions.length > 0 && (
+      {questions.length > 0 && (
         <div className="space-y-3">
           <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground">Needs your answer</div>
-          {p.questions.map((q: any) => (
+          {questions.map((q: any) => (
             <div key={q.id}>
               <div className="font-medium text-heading">{q.id}. {q.question}</div>
               <div className="text-xs text-muted-foreground mb-1">{q.why}{q.assumed_answer ? ` · if unanswered we assume: ${q.assumed_answer}` : ""}</div>
-              <Input className="w-full border border-border rounded-lg px-3 py-1.5" placeholder="PO answer…"
+              <Input className="w-full border border-border rounded-lg px-3 py-1.5" placeholder="Product owner’s answer…"
                 value={ans[q.id] || ""} onChange={(e) => setAns({ ...ans, [q.id]: e.target.value })} />
             </div>
           ))}
@@ -127,9 +135,9 @@ function Clarify({ a, busy, decide }: GP) {
           </ul>
         </details>
       )}
-      <div className="flex gap-2">
-        <Button disabled={busy} onClick={() => decide({ status: "answered", answers: answers() })}>Submit & continue</Button>
-        <Button variant="outline" disabled={busy} onClick={() => decide({ status: "answered", proceed_with_assumptions: true, answers: answers() })}>Skip unanswered — proceed with labelled assumptions</Button>
+      <div className="flex flex-wrap gap-2">
+        <Button disabled={busy} onClick={() => decide({ status: "answered", answers: answers() })}>{questions.length ? "Submit & continue" : "Continue"}</Button>
+        {questions.length > 0 && <Button variant="outline" disabled={busy} onClick={() => decide({ status: "answered", proceed_with_assumptions: true, answers: answers() })}>Skip unanswered — proceed with labelled assumptions</Button>}
       </div>
     </div>
   );
@@ -143,7 +151,7 @@ function Review({ a, busy, decide }: GP) {
   const [type, setType] = useState<TypeFilter>("all");          // only changes what is shown; every case keeps its decision
   const set = (k: string, v: any) => setDec({ ...dec, [k]: { ...(dec[k] || {}), ...v } });
   const cases: any[] = a.cases || [];
-  const counts = cases.reduce((acc, c) => { const d = dec[c.case_key]?.decision || "approve"; acc[d] = (acc[d] || 0) + 1; return acc; }, {} as any);
+  const counts = cases.reduce((acc, c) => { const d = dec[c.case_key]?.decision || "pending"; acc[d] = (acc[d] || 0) + 1; return acc; }, {} as any);
 
   return (
     <div className="space-y-4 text-sm">
@@ -152,10 +160,11 @@ function Review({ a, busy, decide }: GP) {
         <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Remaining gaps</div><div>{crit.coverage_gaps?.join(", ") || "none"}</div></div>
         <div className="rounded-lg bg-muted px-3 py-2"><div className="text-xs text-muted-foreground">Critic notes</div><div className="text-xs">{crit.feedback}</div></div>
       </div>
+      {a.payload.jira_comment_note && <div className="text-xs text-muted-foreground">{a.payload.jira_comment_note}</div>}
       <TypeFilterBar cases={cases} value={type} onChange={setType} />
       <div className="divide-y divide-border border border-border rounded-lg">
         {cases.filter((c) => matchesType(c, type)).map((c) => {
-          const d = dec[c.case_key]?.decision || "approve";
+          const d = dec[c.case_key]?.decision || "pending";
           return (
             <div key={c.case_key} className={`px-3 py-2.5 ${d === "reject" ? "bg-rose-soft/40" : d === "edit" ? "bg-primary-soft/40" : ""}`}>
               <div className="flex items-start gap-3">
@@ -203,15 +212,15 @@ function Review({ a, busy, decide }: GP) {
         })}
       </div>
       <div className="flex flex-wrap items-center gap-3">
-        <Input className="flex-1 min-w-[260px] border border-border rounded-lg px-3 py-1.5" placeholder="Ask for more cases, e.g. partial refunds on EMI orders (comma-separated)"
+        <Input className="flex-1 min-w-[260px] border border-border rounded-lg px-3 py-1.5" placeholder="Ask for more cases, e.g. empty input, expired session (comma-separated)"
           value={more} onChange={(e) => setMore(e.target.value)} />
       </div>
       <div className="flex items-center gap-3">
         {more.trim() ? (
           <Button disabled={busy} onClick={() => decide({ status: "approved", more: more.split(",").map((x) => x.trim()).filter(Boolean) })}>Send back for more cases</Button>
         ) : (
-          <Button disabled={busy} onClick={() => decide({ status: "approved", decisions: Object.entries(dec).map(([case_key, v]) => ({ case_key, ...v })) })}>
-            Add to test library ({(counts.approve || 0) + (counts.edit || 0)} approved, {counts.reject || 0} rejected)
+          <Button disabled={busy || !Object.keys(dec).length} onClick={() => decide({ status: "approved", decisions: Object.entries(dec).map(([case_key, v]) => ({ case_key, ...v })) })}>
+            Add to test library ({(counts.approve || 0) + (counts.edit || 0)} approved, {counts.reject || 0} rejected, {counts.pending || 0} left pending)
           </Button>
         )}
         <span className="text-xs text-muted-foreground">Only the cases you approve enter the library. You can automate them afterwards.</span>
@@ -221,20 +230,22 @@ function Review({ a, busy, decide }: GP) {
 }
 
 function Automation({ a, busy, decide }: GP) {
+  const validations = a.payload.validations || [];
+  const blocked = !validations.length || validations.some((check: any) => !check.ok || check.run?.status === "failed");
   return (
     <div className="space-y-3 text-sm">
       {a.payload.files.map((f: any, i: number) => (
         <div key={f.path}>
           <div className="flex items-center gap-2 mb-1"><code className="text-xs">{f.path}</code>
             <Badge variant={a.payload.validations[i]?.ok ? "teal" : "rose"}>{a.payload.validations[i]?.ok ? "static checks passed" : "issues"}</Badge>
-            <span className="text-xs text-muted-foreground">not run yet: CI runs it after approval</span>
+            <span className="text-xs text-muted-foreground">{validations[i]?.run?.detail || "No isolated run was recorded."}</span>
           </div>
           {a.payload.validations[i]?.issues?.length > 0 && <div className="text-rose text-xs">{a.payload.validations[i].issues.join("; ")}</div>}
           <DiffView diff={f.content} path={f.path} />
         </div>
       ))}
       <div className="flex gap-2 qf-decide">
-        <Button disabled={busy} onClick={() => decide({ status: "approved" })}>Create branch + patch</Button>
+        <Button disabled={busy || blocked} onClick={() => decide({ status: "approved" })}>Create branch + patch</Button>
         <Button variant="danger" disabled={busy} onClick={() => decide({ status: "rejected", approve: false })}>Reject</Button>
       </div>
     </div>
@@ -284,6 +295,38 @@ function Heal({ a, busy, decide }: GP) {
   );
 }
 
+function Quarantine({ a, busy, decide }: GP) {
+  const p = a.payload;
+  return (
+    <div className="space-y-3 text-sm">
+      <div><b className="text-heading">{p.test}</b> passes and fails without a code change (flakiness {p.flakiness}).</div>
+      {p.triage?.explanation && <div className="text-muted-foreground">{p.triage.explanation}</div>}
+      <div className="grid grid-cols-[110px_1fr] gap-y-1">
+        <span className="text-muted-foreground">File</span><code className="text-xs">{p.file}</code>
+        <span className="text-muted-foreground">Branch</span><code className="text-xs">{p.branch}</code>
+      </div>
+      <div className="rounded-lg bg-amber-soft px-3 py-2 text-amber">{p.change}</div>
+      <div className="flex gap-2 qf-decide">
+        <Button disabled={busy} onClick={() => decide({ status: "approved", approve: true })}>Approve</Button>
+        <Button variant="danger" disabled={busy} onClick={() => decide({ status: "rejected", approve: false })}>Reject</Button>
+      </div>
+    </div>
+  );
+}
+
+function AnalysisComment({ a, busy, decide }: GP) {
+  return (
+    <div className="space-y-3 text-sm">
+      <div className="text-muted-foreground">This comment will be posted on {a.payload.story_key} in Jira only if you approve it.</div>
+      <pre className="max-h-72 overflow-auto whitespace-pre-wrap rounded-lg bg-muted p-3 font-mono text-xs">{a.payload.comment}</pre>
+      <div className="flex gap-2 qf-decide">
+        <Button disabled={busy} onClick={() => decide({ status: "approved", approve: true })}>Post to Jira</Button>
+        <Button variant="outline" disabled={busy} onClick={() => decide({ status: "rejected", approve: false })}>Don’t post</Button>
+      </div>
+    </div>
+  );
+}
+
 function PublishPr({ a, busy, decide }: GP) {
   const p = a.payload;
   const [title, setTitle] = useState<string>(p.title);
@@ -320,7 +363,7 @@ function LowConfidence({ a, busy, decide }: GP) {
   const [cat, setCat] = useState(a.payload.triage.category);
   return (
     <div className="space-y-3 text-sm">
-      <div>The triage agent is only {Math.round(a.payload.triage.confidence * 100)}% sure: {a.payload.triage.explanation}</div>
+      <div>QAForge is only {Math.round(a.payload.triage.confidence * 100)}% sure why this failed: {a.payload.triage.explanation}</div>
       <Json data={a.payload.evidence} max={200} />
       <div className="flex gap-2 items-center">
         <NativeSelect className="border border-border rounded-lg px-2 py-1.5" value={cat} onChange={(e) => setCat(e.target.value)}>
@@ -347,7 +390,7 @@ function RequestBar({ a, onSent }: { a: any; onSent: () => void }) {
   return (
     <div className="mb-4 rounded-xl border border-primary/30 bg-primary-soft p-4 text-sm">
       <div className="font-medium text-heading">You can review this, but only a lead or admin can approve it.</div>
-      <p className="text-muted-foreground mt-1">{a.cannot_decide_reason}. This step {a.gate === "heal" ? "creates a fix branch" : a.gate === "publish_pr" ? "pushes to GitHub and opens a pull request" : "creates a branch with code"}, so nothing happens until someone with the right role approves.</p>
+      <p className="text-muted-foreground mt-1">{a.cannot_decide_reason}. This step {a.gate === "heal" ? "creates a fix branch" : a.gate === "quarantine" ? "commits to the repository" : a.gate === "publish_pr" ? "pushes to GitHub and opens a pull request" : "creates a branch with code"}, so nothing happens until someone with the right role approves.</p>
       {a.request ? (
         <div className="mt-3 text-heading">✓ {mine ? "You asked" : `${a.request.by} asked`} for approval{a.request.note ? <>: “{a.request.note}”</> : ""}. Waiting for a lead.</div>
       ) : (

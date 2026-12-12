@@ -1,21 +1,30 @@
 "use client";
 import { LogOut, Menu, Moon, Search, ShieldCheck, Sparkles, Sun } from "lucide-react";
+import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
 import { ReactNode, useEffect, useState } from "react";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
 import { cn } from "@/lib/utils";
 import { useAuth } from "../lib/auth";
+import { get, getWorkspace, setWorkspace } from "../lib/api";
+import { APPROVAL_POLL_MS, PendingApprovals, type Approval } from "../lib/approvals";
 import { useTheme } from "../lib/theme";
 import { ToastProvider } from "../lib/toast";
+import { usePoll } from "../lib/usePoll";
 import CommandPalette from "./CommandPalette";
 import PageReveal from "./PageReveal";
 import Sidebar from "./Sidebar";
-import WorkspaceSwitcher from "./WorkspaceSwitcher";
+import WorkspaceSwitcher, { type WorkspaceChoice } from "./WorkspaceSwitcher";
+import { Empty, ErrorNote, PageHeader } from "./qf";
+import { FirstProjectSetup } from "../connections/FirstProjectSetup";
 import { TourProvider, useTour } from "./Tour";
 
 const PUBLIC = ["/login", "/setup"];
+const WITHOUT_WORKSPACE = ["/account", "/connections", "/users"];
+
+type WorkspaceState = { workspaces: WorkspaceChoice[]; active: string | null; can_manage: boolean };
 
 function UserMenu() {
   const { me, logout } = useAuth();
@@ -59,6 +68,22 @@ function Frame({ children }: { children: ReactNode }) {
   const path = usePathname();
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
+  const [workspace, setWorkspaceState] = useState<WorkspaceState | null>(null);
+  const [workspaceError, setWorkspaceError] = useState("");
+  const pending = usePoll<Approval[]>(workspace?.active ? "/api/approvals" : null, APPROVAL_POLL_MS, () => !document.hidden);
+  useEffect(() => {
+    let current = true;
+    const load = () => get<WorkspaceState>("/api/workspaces").then((state) => {
+      if (!current) return;
+      const remembered = getWorkspace();
+      if (remembered && !state.workspaces.some((item) => item.key === remembered && item.configured)) setWorkspace("");
+      setWorkspaceState(state);
+      setWorkspaceError("");
+    }).catch((error) => { if (current) setWorkspaceError(error.message); });
+    load();
+    window.addEventListener("qaforge:workspaces-changed", load);
+    return () => { current = false; window.removeEventListener("qaforge:workspaces-changed", load); };
+  }, []);
   useEffect(() => {
     const k = (e: KeyboardEvent) => { if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "k") { e.preventDefault(); setPalette((p) => !p); } };
     window.addEventListener("keydown", k);
@@ -67,7 +92,7 @@ function Frame({ children }: { children: ReactNode }) {
   return (
     <div className="flex min-h-screen">
       <a href="#main" className="sr-only focus:not-sr-only focus:absolute focus:z-[100] focus:rounded focus:bg-card focus:p-2">Skip to content</a>
-      <Sidebar open={drawer} onClose={() => setDrawer(false)} />
+      <Sidebar open={drawer} onClose={() => setDrawer(false)} pending={workspace?.active ? pending.data?.length ?? 0 : 0} />
       <div className="flex min-w-0 flex-1 flex-col">
         <header className="sticky top-0 z-30 flex h-14 items-center gap-2 border-b bg-background/80 px-4 backdrop-blur sm:px-6 lg:px-8">
           <Button variant="outline" size="icon" className="bg-card lg:hidden" aria-label="Open menu" onClick={() => setDrawer(true)}><Menu /></Button>
@@ -76,11 +101,25 @@ function Frame({ children }: { children: ReactNode }) {
             <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] sm:block">Ctrl K</kbd>
           </Button>
           <div className="hidden flex-1 sm:block" />
-          <WorkspaceSwitcher />
+          {workspace && <WorkspaceSwitcher list={workspace.workspaces} active={workspace.active} />}
           <UserMenu />
         </header>
         <main id="main" className="mx-auto w-full max-w-[1400px] min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-9 lg:px-8">
-          <PageReveal key={path}>{children}</PageReveal>
+          <PageReveal key={path}>
+            {workspace?.active || WITHOUT_WORKSPACE.includes(path)
+              ? <PendingApprovals.Provider value={pending}>{children}</PendingApprovals.Provider>
+              : workspaceError ? <ErrorNote error={workspaceError} />
+              : !workspace ? <Skeleton className="h-24 w-full" />
+              : path === "/" && workspace.can_manage && !workspace.workspaces.length ? <FirstProjectSetup /> : (
+                <>
+                  <PageHeader title={workspace.workspaces.some((item) => item.configured) ? "Choose a workspace" : "Configure a project"} />
+                  {workspace.workspaces.some((item) => item.configured) ? <Empty>Select a workspace from the header to get started.</Empty>
+                    : workspace.can_manage ? <Empty action={<Link href={workspace.workspaces.length ? "/connections#workspace" : "/connections"} className={buttonVariants()}>Open workspace setup</Link>}>
+                      Choose the Jira project, Confluence space and GitHub repository.
+                    </Empty> : <Empty>Ask an admin to configure a project and add you to its workspace.</Empty>}
+                </>
+              )}
+          </PageReveal>
         </main>
       </div>
       <CommandPalette open={palette} onClose={() => setPalette(false)} />

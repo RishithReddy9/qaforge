@@ -1,14 +1,5 @@
 {
   "mcpServers": {
-    "qaforge": {
-      "command": "python",
-      "args": [
-        "backend/app/qaforge_mcp/server.py"
-      ],
-      "env": {
-        "QAFORGE_API_URL": "http://localhost:8000"
-      }
-    },
     "shadcn": {
       "command": "npx",
       "args": [

@@ -23,7 +23,6 @@ from app.mcp_client.gateway import registry as tool_registry
 # check id -> (area, how to fix it, where in the app to go; "" = a setting on the server)
 GUIDE: dict[str, tuple[str, str, str]] = {
     "approvals_enforced": ("Change control", "Put the listed tools back under approval_required in servers.yaml.", ""),
-    "autonomy_within_policy": ("Change control", "Lower the agent's autonomy level, or raise the limit in policy.yaml.", "/admin#agents"),
     "registry_clean": ("Change control", "Review each pending change and approve or reject it.", "/governance#changes"),
     "app_onboarded": ("Change control", "Describe the application and have a lead confirm it.", "/connections#describe"),
     "roles_enforced": ("Access", "Set GOV_ENFORCE_ROLES=true and keep sign-in on.", ""),
@@ -40,7 +39,8 @@ GUIDE: dict[str, tuple[str, str, str]] = {
 }
 GATES = {"clarify": "Answer questions about a story", "review": "Add test cases to the library", "bug": "File a bug in Jira",
          "low_confidence": "Decide an uncertain failure", "heal": "Change test code (self-healing)",
-         "automation": "Commit generated automation", "publish_pr": "Push a branch and open a pull request"}
+         "automation": "Commit generated automation", "publish_pr": "Push a branch and open a pull request",
+         "quarantine": "Skip a flaky test", "analysis_comment": "Post the analysis comment in Jira"}
 
 
 def readiness() -> dict:
@@ -66,7 +66,7 @@ def controls() -> dict:
             ("onboarding_approvers", "Confirm an application profile"),
             ("admin_actions", "Stop agents, manage users, seal the audit log, run retention"))],
         "write_tools": sorted(tool_registry().get("approval_required", [])),
-        "agents": [{"agent": s.agent, "autonomy": s.autonomy} for s in list_specs()],
+        "agents": [{"agent": s.agent} for s in list_specs()],
         "sign_in": [["Sign-in", "on" if settings.auth_enabled else "off"],
                     ["Roles that must use MFA", ", ".join(auth.get("mfa_required_roles", [])) or "none"],
                     ["Session length", f"{auth.get('session_hours', '-')} hours"],

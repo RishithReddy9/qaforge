@@ -1,6 +1,6 @@
-"""Deterministic release-gate assessment. No model is involved: the same facts always give the same score, and every
-point lost is explained. Inputs are the facts collected from git (scripts/qaforge_gate.py), the module map, and what
-QAForge already knows (CI results for this commit, bug history, open defects, quarantined tests)."""
+"""Deterministic test-evidence check for one change. No model is involved. It reports two things separately: the TEST
+EVIDENCE (what is proven to pass, and what is missing) and CODE-RISK ADVICE (what to look at). There is no combined score,
+and it only warns: it never blocks anything."""
 from __future__ import annotations
 
 import fnmatch
@@ -161,15 +161,22 @@ def assess(facts: dict, policy: dict, ctx: dict) -> dict:
         for t in selected.values():
             t["status"] = "not run"
     else:
-        failing_sel = [t for t in selected if ci.get(t) == "failed"]
-        missing = [t for t in selected if t not in ci]
-        failing_other = [t for t, s in ci.items() if s == "failed" and t not in selected]
+        aliases = ctx.get("ci_aliases", {})
+        selected_ids = {t: aliases.get(t, [t]) for t in selected}
+        selected_status = {}
+        for test, ids in selected_ids.items():
+            statuses = {ci.get(identity) for identity in ids}
+            selected_status[test] = "failed" if "failed" in statuses else "passed" if "passed" in statuses else "not run"
+        failing_sel = [t for t in selected if selected_status[t] == "failed"]
+        missing = [t for t in selected if selected_status[t] == "not run"]
+        impacted = {identity for ids in selected_ids.values() for identity in ids}
+        failing_other = [t for t, status in ci.items() if status == "failed" and t not in impacted]
         pen = 15 * len(failing_sel) + 3 * len(missing) + 5 * len(failing_other)
         add("evidence", "Test evidence for this commit", pen, 45,
             f"{len(selected) - len(failing_sel) - len(missing)} of {len(selected)} selected test(s) passed on this commit; {len(failing_sel)} failed, {len(missing)} not run; "
             f"{len(failing_other)} other test(s) failed." if selected else f"CI ran {len(ci)} test(s); no tests were selected by the impact map.", failing_sel + missing + failing_other)
         for t, v in selected.items():
-            v["status"] = ci.get(t, "not run")
+            v["status"] = selected_status[t]
         if failing_sel:
             block("selected_failed", f"{len(failing_sel)} impacted test(s) are failing: {', '.join(failing_sel[:5])}.", "Fix the failing tests or the code, then re-run CI.")
         if failing_other:
@@ -180,11 +187,14 @@ def assess(facts: dict, policy: dict, ctx: dict) -> dict:
     # test case results: recorded by people in QAForge, or by CI for automated cases
     t = ctx.get("tests")
     if t is not None and t["total"]:
-        failed, unrun = t["p1_failed"], t["p1_not_run"]
+        touched = set(direct_mods) | set(indirect_mods)
+        mods = ctx.get("case_modules") or {}
+        affected = lambda ids: [i for i in ids if not mods.get(i) or mods[i] in touched]    # noqa: E731  (a case with no module counts)
+        failed, unrun = affected(t["p1_failed"]), affected(t["p1_not_run"]) if touched else []
         pen = 5 * len(failed) + 10 * t["not_run"] / t["total"]
         add("cases", "Test case results", pen, 15,
             f"{t['passed']} passed, {t['failed']} failed, {t['blocked']} blocked, {t['not_run']} not run in the last {t['max_age_days']} days. "
-            f"P1: {t['p1_total'] - len(failed) - len(unrun)} of {t['p1_total']} passed.", failed + unrun)
+            f"Affected by this change: {len(failed)} P1 failed, {len(unrun)} P1 not run.", failed + unrun)
         if pol["require_p1_tests_passed"]:
             if failed:
                 block("p1_failed", f"{len(failed)} P1 test case(s) failed or are blocked: {', '.join(failed[:5])}.",
@@ -215,22 +225,20 @@ def assess(facts: dict, policy: dict, ctx: dict) -> dict:
         (f"{len(hot)} changed file(s) were edited a lot or fixed repeatedly in 90 days: " + ", ".join(f"{h['file']} ({h['commits_90d']} commits, {h['fix_commits']} fixes)" for h in hot[:4])) if hot else "No changed file is unusually unstable.",
         [h["file"] for h in hot])
 
-    # 10 overall readiness
-    r = ctx.get("readiness", 100)
-    add("readiness", "Project release readiness", (100 - r) * 0.2, 10, f"Overall project readiness is {r}/100 (open P1s, failing tests, traceability, quarantined tests).")
-
-    score = max(0.0, min(100.0, 100 - sum(f["penalty"] for f in factors)))
+    evidence = [f for f in factors if f["id"] in EVIDENCE_FACTORS]
+    advice = [f for f in factors if f["id"] not in EVIDENCE_FACTORS and f["penalty"] > 0]
     impact = sum(f["penalty"] for f in factors if f["impact"])
     level = "minimal" if impact <= pol["max_impact_penalty"] else ("moderate" if impact <= 2.5 * pol["max_impact_penalty"] else "high")
-    reasons = []
-    if score < pol["min_score"]:
-        reasons.append(f"Confidence score {_r(score)} is below the required {pol['min_score']}.")
-    if impact > pol["max_impact_penalty"]:
-        reasons.append(f"Impact is {level} ({_r(impact)} points; at most {pol['max_impact_penalty']} allowed).")
-    verdict = "BLOCK" if (blockers or reasons) else "PASS"
-    return {"score": _r(score), "impact_penalty": _r(impact), "impact_level": level, "verdict": verdict, "blockers": blockers, "reasons": reasons,
-            "factors": factors, "selected_tests": list(selected.values()), "direct_modules": direct_mods, "indirect_modules": indirect_mods,
-            "thresholds": {k: pol[k] for k in ("min_score", "max_impact_penalty", "require_ci_evidence", "max_open_p1")}}
+    return {"score": None, "impact_penalty": _r(impact), "impact_level": level, "verdict": "WARN" if blockers else "PASS",
+            "blockers": blockers, "warnings": [], "reasons": [], "factors": factors,
+            "risk_advice": [{"id": f["id"], "name": f["name"], "detail": f["detail"]} for f in advice],
+            "evidence": {"warnings": [b["text"] for b in blockers], "details": [f["detail"] for f in evidence]},
+            "risk": {"level": level, "advice": [f"{f['name']}: {f['detail']}" for f in advice]},
+            "selected_tests": list(selected.values()), "direct_modules": direct_mods, "indirect_modules": indirect_mods,
+            "thresholds": {k: pol[k] for k in ("require_ci_evidence", "max_open_p1")}}
+
+
+EVIDENCE_FACTORS = {"evidence", "cases", "quarantine", "coverage", "test_discipline"}
 
 
 def next_steps(a: dict) -> list[str]:
@@ -248,28 +256,20 @@ def next_steps(a: dict) -> list[str]:
 
 
 def render(a: dict, facts: dict, run_id: str = "", override: Optional[dict] = None) -> str:
-    th = a["thresholds"]
-    v = "OVERRIDDEN" if override else a["verdict"]
-    icon = {"PASS": "PASS", "BLOCK": "BLOCKED", "OVERRIDDEN": "OVERRIDDEN"}[v]
-    out = [f"## QAForge release gate: {icon}", "",
-           f"**Confidence score {a['score']} / 100** (required {th['min_score']}) · **Impact {a['impact_level']}** ({a['impact_penalty']} points, at most {th['max_impact_penalty']}) · commit `{facts.get('head_sha', '')[:8]}`", ""]
+    out = [f"## QAForge test evidence: {'warnings' if a['blockers'] else 'no warnings'}", "",
+           f"Commit `{facts.get('head_sha', '')[:8]}`. This is a warning only; it does not block the change.", ""]
     if override:
-        out += [f"Override by **{override['user']}**: {override['reason']}", ""]
+        out += [f"Reviewed by **{override['user']}**: {override['reason']}", ""]
     tot = facts.get("totals", {})
     dm, im = a["direct_modules"], a["indirect_modules"]
-    out += ["### Summary",
-            f"- Change: {tot.get('files', 0)} file(s), +{tot.get('added', 0)} / -{tot.get('deleted', 0)} lines, {facts.get('commits', 0)} commit(s).",
-            f"- Changed modules: {', '.join(dm) or 'none mapped'}." + (f" Also affected through dependencies: {', '.join(im)}." if im else ""),
-            f"- Tests selected by the impact: {len(a['selected_tests'])}" + (f" ({sum(1 for t in a['selected_tests'] if t.get('status') == 'passed')} passed on this commit)." if any('status' in t for t in a['selected_tests']) else ".")]
-    if a["blockers"]:
-        out += ["", "### Blockers"] + [f"- {b['text']}" for b in a["blockers"]]
-    if a["reasons"]:
-        out += ["", "### Why it does not meet the threshold"] + [f"- {r}" for r in a["reasons"]]
-    out += ["", "### Where points were lost", "| Factor | Lost | Why |", "|---|---|---|"]
-    out += [f"| {f['name']} | {f['penalty']} | {f['detail']} |" for f in a["factors"] if f["penalty"] > 0] or ["| none | 0 | Nothing reduced the score. |"]
+    out += ["### Change", f"- {tot.get('files', 0)} file(s), +{tot.get('added', 0)} / -{tot.get('deleted', 0)} lines.",
+            f"- Changed modules: {', '.join(dm) or 'none mapped'}." + (f" Also affected: {', '.join(im)}." if im else "")]
+    out += ["", "### Test evidence"] + ([f"- WARNING: {w}" for w in a["evidence"]["warnings"]] or ["- Nothing is missing."])
+    out += [f"- {d}" for d in a["evidence"]["details"]]
+    out += ["", f"### Code-risk advice (impact: {a['risk']['level']})"] + ([f"- {x}" for x in a["risk"]["advice"]] or ["- Nothing stands out."])
     steps = next_steps(a)
-    if v == "BLOCK" and steps:
-        out += ["", "### To unblock"] + [f"{i}. {s}" for i, s in enumerate(steps, 1)]
+    if a["blockers"] and steps:
+        out += ["", "### Suggested next steps"] + [f"{i}. {s}" for i, s in enumerate(steps, 1)]
     if run_id:
-        out += ["", f"Run `{run_id}` in QAForge, Release gate page."]
+        out += ["", f"Run `{run_id}` on the Test evidence page."]
     return "\n".join(out)

@@ -7,22 +7,18 @@ import { useAuth } from "../lib/auth";
 type Step = { target?: string; route?: string; title: string; body: string };
 export const TOURS: Record<string, { label: string; steps: Step[] }> = {
   main: { label: "Welcome tour", steps: [
-    { title: "Welcome to QAForge", body: "QAForge turns Jira stories into tests, runs them, triages failures and checks a change before release. A person approves every step that matters. This tour takes about a minute, and you can skip it any time." },
-    { target: "sidebar", route: "/", title: "Your journey, left to right", body: "The menu follows the work: Plan, Test & triage, Release, then Admin. Hover any item for a one-line description." },
-    { target: "needs-you", route: "/", title: "Needs you", body: "Anything waiting for a person shows up here first: approvals, failed tests and setup that isn't finished." },
-    { target: "checklist", route: "/", title: "Getting started", body: "Four steps from a fresh install to your first approved change. Each one links to the right page." },
-    { target: "nav-review", title: "Review queue", body: "Agents never act alone. Generated tests, patches and pull requests wait here until you approve or reject them. Press J and K to move, A to approve, R to reject." },
-    { target: "nav-gate", title: "Release gate", body: "Before a change goes to production QAForge gives it a score and lists blockers. Leads and admins can override with a written reason, and a second person has to agree." },
-    { target: "user-menu", title: "Your account", body: "Your role decides which approvals you can give. Set up MFA, change your password and replay this tour from here. Press Ctrl+K anywhere to search." },
+    { title: "Welcome to QAForge", body: "QAForge helps you take a Jira story to tested: questions, test cases, review, automation and results. A person approves anything that changes another system." },
+    { target: "sidebar", route: "/", title: "The menu", body: "Everything a tester needs is in the first group. Hover any item for a one-line description." },
+    { target: "needs-you", route: "/", title: "My work", body: "Whatever is waiting for you, oldest first, each with one button." },
+    { target: "nav-stories", title: "Stories", body: "Open a story to see where it is and what to do next." },
+    { target: "nav-gate", title: "Test evidence", body: "What has been tested for a change or a release. It warns about gaps; it never blocks." },
+    { target: "user-menu", title: "Your account", body: "Set up MFA, change your password and replay this tour from here. Press Ctrl+K anywhere to search." },
   ] },
-  gate: { label: "Release gate tour", steps: [
-    { target: "gate-form", route: "/release-gate", title: "Pick a change", body: "Choose the repository and the commit or branch you want to ship." },
-    { target: "gate-score", title: "The score", body: "Higher is safer. The ring shows your score and the pass mark. The score is computed by rules, not guessed." },
-    { target: "gate-factors", title: "Why that score", body: "Each bar is one factor: what changed, how risky those areas are, test coverage and history." },
-    { target: "gate-blockers", title: "Blockers and override", body: "Blockers stop a release. An override needs a role, a reason and a second approver." },
+  gate: { label: "Test evidence tour", steps: [
+    { target: "gate-form", route: "/release-gate", title: "Check a change", body: "Open pull requests are checked automatically. You can also check the latest commit." },
   ] },
-  triage: { label: "Triage tour", steps: [
-    { target: "triage-board", route: "/triage", title: "Failures, classified", body: "Each failed test is labelled as a product bug, a test problem or an environment issue." },
+  triage: { label: "Failures tour", steps: [
+    { target: "triage-board", route: "/triage", title: "Failures, sorted by cause", body: "Each failed test is labelled as a product bug, a test problem or an environment issue." },
     { target: "triage-actions", title: "Next step", body: "Raise a defect, ask for a self-healing patch, or mark fixed to queue a retest. Anything that changes code waits for approval." },
   ] },
   review: { label: "Review tour", steps: [

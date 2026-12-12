@@ -6,9 +6,9 @@ import hashlib
 import os
 import secrets
 from functools import lru_cache
+from threading import Lock
 
-from app.core.config import settings
-
+_key_lock = Lock()
 
 class CryptoUnavailable(RuntimeError):
     pass
@@ -16,6 +16,8 @@ class CryptoUnavailable(RuntimeError):
 
 @lru_cache(maxsize=1)
 def _fernet():
+    from app.core.config import settings
+
     try:
         from cryptography.fernet import Fernet
     except ImportError as e:  # pragma: no cover
@@ -23,13 +25,13 @@ def _fernet():
     raw = settings.secret_key
     if not raw:
         f = settings.data_dir / "secret.key"
-        if not f.exists():
-            f.write_text(secrets.token_urlsafe(48), encoding="utf-8")
-            try:
-                os.chmod(f, 0o600)
-            except OSError:
-                pass
-        raw = f.read_text(encoding="utf-8").strip()
+        with _key_lock:
+            if not f.exists():
+                with os.fdopen(os.open(f, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600), "w", encoding="utf-8") as key_file:
+                    key_file.write(secrets.token_urlsafe(48))
+            raw = f.read_text(encoding="utf-8").strip()
+        if not raw:
+            raise CryptoUnavailable("The local encryption key is empty")
     return Fernet(base64.urlsafe_b64encode(hashlib.sha256(raw.encode()).digest()))
 
 

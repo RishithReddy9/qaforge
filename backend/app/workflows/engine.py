@@ -16,6 +16,7 @@ from app.core.observability import RunContext, audit, run_context, span
 from app.db.base import utcnow
 from app.db.models import Approval, WorkflowRun
 from app.db.session import session_scope
+from app.mcp_client import approvals
 
 log = logging.getLogger("qaforge.workflow")
 
@@ -100,11 +101,24 @@ def resume(run_id: str, approval_id: str, decision: dict, user: str = "tester", 
             raise ValueError("Approval not found for this run")
         if a.status != "pending":
             raise ValueError(f"Approval already {a.status}")
-        a.status = decision.get("status") or ("approved" if decision.get("approve", True) else "rejected")
+        # nothing is approved by default: the decision has to say something
+        if a.gate == "review":
+            explicit = any(decision.get(k) for k in ("decisions", "more", "default", "status")) or "approve" in decision
+        elif a.gate == "clarify":
+            explicit = any(decision.get(k) for k in ("answers", "proceed_with_assumptions", "status")) or "approve" in decision
+        elif a.gate == "low_confidence":
+            explicit = bool(decision.get("category") or decision.get("status")) or "approve" in decision
+        else:
+            explicit = "approve" in decision or bool(decision.get("status"))
+        if not explicit:
+            raise ValueError("Empty decision: say whether you approve or reject")
+        a.status = decision.get("status") or ("rejected" if decision.get("approve") is False else "approved")
         a.decision, a.decided_by, a.decided_at = decision, user, utcnow()
+        payload_seen = dict(a.payload or {})
         wr = s.get(WorkflowRun, run_id)
         workflow, project = wr.workflow, wr.project
         wr.status = "running"
+    approvals.seal(approval_id, payload_seen, decision)
     audit(user, "gate_decided", approval_id, {"status": a.status, "gate": a.gate}, run_id=run_id)
     fut = _executor.submit(_execute, workflow, run_id, project, Command(resume={**decision, "decided_by": user}), user)
     if wait:
@@ -145,6 +159,21 @@ def _execute(workflow: str, run_id: str, project: str, payload: Any, user: str) 
                 wr.ended_at = utcnow()
                 wr.current_step = "done" if status == "completed" else wr.current_step
         audit("orchestrator", f"workflow_{status}", workflow, {"error": err} if err else {}, run_id=run_id)
+
+
+def recover_interrupted() -> int:
+    """Call at startup: a run still marked 'running' lost its thread when the server stopped, so it is marked failed.
+    Runs waiting for a person are untouched; they resume from their checkpoint."""
+    from sqlalchemy import select
+    with session_scope() as s:
+        rows = list(s.scalars(select(WorkflowRun).where(WorkflowRun.status == "running")))
+        ids = [r.id for r in rows]
+        for r in rows:
+            r.status, r.ended_at = "failed", utcnow()
+            r.error = "Interrupted by a server restart. Start it again."
+    for run_id in ids:
+        audit("orchestrator", "workflow_failed", run_id, {"error": "interrupted by restart"}, run_id=run_id)
+    return len(ids)
 
 
 def save_result(run_id: str, **kv: Any) -> None:

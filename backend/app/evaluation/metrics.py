@@ -135,7 +135,7 @@ def evaluate(cases: list[EvalCase], judge: Any = None, thresholds: Optional[dict
                 log.warning("DeepEval metric %s failed on %s: %s", name, c.id, e)
                 rows.append({"case": c.id, "metric": name, "error": f"{type(e).__name__}: {str(e)[:300]}"})
     scored = [r for r in rows if "score" in r]
-    errors = sum("error" in r for r in rows)
+    errors = sum("error" in r or "skipped" in r for r in rows)
     scores = {m: round(mean(r["score"] for r in scored if r["metric"] == m), 3)
               for m in {r["metric"] for r in scored}}
     return {"scores": scores, "rows": rows, "errors": errors, "attempts": errors + len(scored)}

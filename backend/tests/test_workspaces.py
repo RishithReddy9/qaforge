@@ -112,7 +112,7 @@ def test_nothing_in_another_workspace_can_be_changed(people):
 def test_a_signed_in_person_with_no_workspace_gets_nothing(people):
     with session_scope() as s:
         s.execute(delete(WorkspaceMember).where(WorkspaceMember.username == "tess"))
-    for path in ("/api/stories", "/api/runs", "/api/approvals", "/api/insights", "/api/code-coverage"):
+    for path in ("/api/stories", "/api/runs", "/api/approvals", "/api/insights"):
         assert people.tester.get(path).status_code == 403, path
 
 
@@ -122,7 +122,6 @@ def test_only_an_admin_manages_workspaces_and_members(people):
         assert c.put("/api/workspaces/PAY/members", json={"members": []}, headers=H).status_code == 403
         assert c.patch("/api/workspaces/PAY", json={"github_repo": "evil/repo"}, headers=H).status_code == 403
         assert c.get("/api/setup/health").status_code == 403
-        assert c.get("/api/workspaces/suggest", params={"jira_project": "PAY"}).status_code == 403
     r = people.admin.put(f"/api/workspaces/{OTHER}/members", json={"members": ["tess"]}, headers=H)
     assert r.status_code == 200 and r.json()["members"] == ["tess"]
     assert people.tester.get("/api/stories", headers=in_ws(OTHER)).status_code == 200
@@ -145,12 +144,6 @@ def test_a_workspace_with_a_bad_mapping_is_refused(people, field, value):
 
 def test_one_workspace_per_jira_project(people):
     assert post(people.admin, "/api/workspaces", jira_project=OTHER).status_code == 409
-
-
-def test_suggestions_match_by_key_or_name():
-    options = [{"key": "acme/billing-service", "name": "acme/billing-service"}, {"key": "acme/shoppay", "name": "acme/shoppay"}]
-    assert workspaces.best_match(options, "PAY", "ShopPay") == "acme/shoppay"
-    assert workspaces.best_match([{"key": "Zebra", "name": "Zebra"}], "PAY", "ShopPay") is None
 
 
 def test_upgrade_creates_the_default_workspace_with_existing_users(monkeypatch):

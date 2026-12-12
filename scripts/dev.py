@@ -3,18 +3,18 @@
 
 Usage:  python scripts/dev.py <command>
 
-  setup       install Python + Node dependencies, create seed data, git-init the sample app, create DB, ingest
-  dev         start everything: API (8000), sample app (8100), web app (3000). Ctrl+C stops all.
+  setup       install Python + Node dependencies and initialize the database
+  dev         start the QAForge API (8000) and web app (3000). Ctrl+C stops both.
   api         start only the API
   reset       wipe data/ and re-seed (keeps dependencies)
-  demo        reset + dev (fresh demo)
+  demo        start QAForge with the optional sample app (8100)
   ingest      (re)index Jira / Confluence / TestRail / API spec / code into the RAG store
   models      smoke-test every configured model (GenAI Lab, Groq, Gemini) and list live model ids
   mcp-tools   list the tools exposed by every enabled MCP server
-  connect-check   test the connection to every real system enabled in .env (Jira, Confluence, TestRail, Jenkins, browser)
-  seed-real   load the demo scenario into your real Jira / Confluence / TestRail / GitHub Actions or Jenkins  (optional: one system name)
-  browsers    install Playwright + Chromium so the sample app's UI tests can run (needed for Jenkins)
-  push-sample     upload changed sample-app files to your GitHub repo (CI_MODE=github), triggers a new CI run
+  connect-check   test the connection to every real system enabled in .env (Jira, Confluence, GitHub, browser)
+  seed-real   load the demo scenario into your real Jira / Confluence / GitHub Actions  (optional: one system name)
+  browsers    install Playwright + Chromium so the sample app's UI tests can run
+  push-sample     upload changed sample-app files to your GitHub repo (GITHUB_REPO), triggers a new CI run
   context-draft   draft project_context.yaml facts from ingested docs into project_context.draft.yaml (review, then paste)
   evals       run the evaluation suite and print a scorecard
   test        run the backend test suite (uses a test-only fake model, no keys needed)
@@ -104,9 +104,7 @@ def cmd_setup() -> None:
         run([npm(), "install"], FRONTEND)
     else:
         print("npm not found: skipping web app install (install Node.js 20+ and re-run setup).")
-    init_sample_git()
-    init_data()
-    cmd_ingest()
+    run([PY, "-c", "from app.db.session import init_db; init_db(); print('database ready')"], BACKEND)
     print("\nSetup complete. Next:  python scripts/dev.py models   (check GenAI Lab)  then  python scripts/dev.py dev")
 
 
@@ -133,7 +131,7 @@ def cmd_ingest() -> None:
 
 
 def cmd_push_sample() -> None:
-    """Upload changed sample-app files (e.g. after merging a self-healing branch) to the GitHub repo used by CI_MODE=github."""
+    """Upload changed sample-app files (e.g. after merging a self-healing branch) to the GitHub repo in GITHUB_REPO."""
     run([PY, str(ROOT / "scripts" / "seed_real.py"), "github-push"], ROOT, check=False)
 
 
@@ -157,13 +155,18 @@ def _spawn(cmd: list[str], cwd: Path, env: dict | None = None) -> subprocess.Pop
     return subprocess.Popen(cmd, cwd=cwd, env=env or ENV, **kw)
 
 
-def cmd_dev(only_api: bool = False) -> None:
+def cmd_dev(only_api: bool = False, *, sample: bool = False) -> None:
     ensure_env()
     api_port = os.getenv("QAFORGE_API_PORT", "8000")
+    if sample:
+        init_sample_git()
     procs = [_spawn([PY, "-m", "uvicorn", "app.main:app", "--port", api_port, "--host", "127.0.0.1"], BACKEND)]
-    if not only_api:
-        procs.append(_spawn([PY, "-m", "uvicorn", "app.main:app", "--port", os.getenv("SAMPLE_APP_PORT", "8100"),
+    if sample:
+        sample_port = os.getenv("SAMPLE_APP_PORT", "8100")
+        procs.append(_spawn([PY, "-m", "uvicorn", "app.main:app", "--port", sample_port,
                              "--host", "127.0.0.1"], SAMPLE, env={**os.environ, "PYTHONPATH": str(SAMPLE)}))
+        print(f"Sample app: http://localhost:{sample_port}")
+    if not only_api:
         if not (FRONTEND / "node_modules").exists() and npm_exe():
             print("Web app packages missing — running npm install once (takes a minute)…")
             run([npm(), "install"], FRONTEND)
@@ -173,8 +176,7 @@ def cmd_dev(only_api: bool = False) -> None:
         else:
             print("\n!! Web app NOT started: Node.js 20+ was not found. Install Node.js LTS from nodejs.org, open a NEW "
                   "terminal and run this command again.  (API docs meanwhile: http://localhost:%s/docs)" % api_port)
-    print(f"\nQAForge web app: http://localhost:3000   API: http://localhost:{api_port}/docs   "
-          f"Sample app: http://localhost:{os.getenv('SAMPLE_APP_PORT', '8100')}\nPress Ctrl+C to stop.\n")
+    print(f"\nQAForge web app: http://localhost:3000   API: http://localhost:{api_port}/docs\nPress Ctrl+C to stop.\n")
     try:
         while all(p.poll() is None for p in procs):
             time.sleep(1)
@@ -215,7 +217,7 @@ def cmd_seed_real() -> None:
 def cmd_browsers() -> None:
     run([PY, "-m", "pip", "install", "pytest-playwright", "requests"])
     run([PY, "-m", "playwright", "install", "chromium"])
-    print("\nDone. Test locally (with `dev.py dev` running in another terminal):\n"
+    print("\nDone. Test locally (with `dev.py demo` running in another terminal):\n"
           "  cd sample-app && python -m pytest tests --browser chromium")
 
 
@@ -234,7 +236,7 @@ def cmd_check() -> None:
 
 
 COMMANDS = {"setup": cmd_setup, "dev": cmd_dev, "api": lambda: cmd_dev(only_api=True), "reset": cmd_reset,
-            "demo": lambda: (cmd_reset(), cmd_dev()), "ingest": cmd_ingest, "models": cmd_models,
+            "demo": lambda: cmd_dev(sample=True), "ingest": cmd_ingest, "models": cmd_models,
             "mcp-tools": cmd_mcp_tools, "connect-check": cmd_connect_check, "seed-real": cmd_seed_real,
             "browsers": cmd_browsers, "context-draft": cmd_context_draft, "push-sample": cmd_push_sample, "evals": cmd_evals, "test": cmd_test, "check": cmd_check}
 

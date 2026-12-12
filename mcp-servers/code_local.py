@@ -1,6 +1,6 @@
 """Local code-host MCP server (stand-in for GitHub/GitLab while QAForge runs without them).
 
-Reads the app-under-test repository (sample-app/ by default, or CODE_REPO_PATH) and proposes changes as
+Reads the configured app-under-test repository and proposes changes as
 *branches + patch files* without touching the working tree. Writing requires human approval, enforced by
 the QAForge MCP gateway.
 
@@ -18,24 +18,24 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _common import ROOT, STATE_DIR, workspace_tools, ws, ws_is_default, ws_value  # noqa: E402
+from _common import ROOT, STATE_DIR, workspace_tools, ws, ws_value  # noqa: E402
 from _http import Api, ApiError, explain  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 app = MCPServer("code-local")
 workspace_tools(app)
-REPO = Path(os.getenv("CODE_REPO_PATH", ROOT / "sample-app")).resolve()      # the default workspace's repository
+REPO = os.getenv("CODE_REPO_PATH", "")
 SKIP = {".git", "__pycache__", "node_modules", ".pytest_cache", "_history", ".venv", "venv", ".next", "dist", "build"}
-TEXT_EXT = {".py", ".js", ".ts", ".tsx", ".html", ".css", ".yaml", ".yml", ".json", ".md", ".ini", ".txt", ".java", ".cs", ".go"}
+TEXT_EXT = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".html", ".css", ".yaml", ".yml", ".json", ".md", ".ini", ".toml", ".txt", ".java", ".cs", ".go"}
 
 
 def repo_dir() -> Path:
-    """The repository of the workspace this call is for. A non-default workspace without a source folder has none."""
+    """The repository of the workspace this call is for."""
     c = ws()
     if c and c.get("source_path"):
         return Path(c["source_path"]).resolve()
-    if ws_is_default():
-        return REPO
+    if c is None and REPO:
+        return Path(REPO).resolve()
     raise ValueError("this workspace has no source folder")
 
 
@@ -190,11 +190,12 @@ def _fail(msg: str) -> dict:
 
 
 @app.tool()
-def code_publish_branch_pr(branch: str, title: str, body: str = "", base: str = "main") -> dict:
+def code_publish_branch_pr(branch: str, title: str, body: str = "", base: str = "") -> dict:
     """Push a local qaforge/... branch to GitHub (origin) and open a pull request into `base`. Never pushes the base
     branch, never forces, refuses changes under .github/workflows. If a PR for the branch is already open it is returned.
     Returns {ok, pr_url, pr_number, existing, files}; on failure {ok: false, error}."""
     try:
+        base = base or ws_value("github_branch", "GITHUB_BRANCH")
         repo_slug = ws_value("github_repo", "GITHUB_REPO")
         if "/" not in repo_slug:
             return _fail("GITHUB_REPO must look like owner/name (check .env)")

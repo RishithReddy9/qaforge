@@ -1,12 +1,13 @@
 """Workflow 2 (PDF 8.2): CI failure → evidence → classification → action.
 
 product_bug → duplicate check + bug draft → human gate → filed in Jira
-flaky       → quarantine (L3) + flaky report to Slack
+flaky       → human gate → quarantine (commits to the repository) + notice in the web app
 script_locator → Self-Healing proposal → human gate → branch + patch
-environment / test_data → notify DevOps + re-run (L3)
+environment / test_data → notice in the web app + re-run (automatic)
 Low confidence (< TRIAGE_CONFIDENCE_THRESHOLD) → human chooses the category first."""
 from __future__ import annotations
 
+import re
 from typing import TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -23,6 +24,7 @@ from app.memory.service import add_episode
 from app.rag.graph import link
 from app.workflows.publish import publish_pr
 from app.workflows.engine import bump, gate, register, save_result, set_step
+from app.workspaces.context import repo_setting
 
 
 class TriageState(TypedDict, total=False):
@@ -41,6 +43,7 @@ class TriageState(TypedDict, total=False):
     pull_request: dict
     outcome: str
     summary: dict
+    flakiness: float
 
 
 def collect(state: TriageState) -> dict:
@@ -85,6 +88,21 @@ def route(state: TriageState) -> str:
     return {"product_bug": "draft_bug", "flaky": "quarantine", "script_locator": "heal"}.get(state["category"], "notify_env")
 
 
+def module_of(project: str, test: str) -> str:
+    """The failed test's module from the repository's module map ('' when the map does not name it)."""
+    from app.rag.ingest import module_map
+    name = test.split("::")[-1].split("[")[0]
+    for mod, cfg in (module_map(project).get("modules") or {}).items():
+        if any(name == t or name == t.split("::")[-1] for t in cfg.get("tests", [])):
+            return mod
+    return ""
+
+
+def _notify(project: str, kind: str, text: str, href: str = "") -> None:
+    from app.work.notices import notify
+    notify(project, kind, text, href=href)
+
+
 def draft_bug(state: TriageState) -> dict:
     set_step(state["run_id"], "draft_bug")
     reporter = BugReporter(state["project"])
@@ -114,7 +132,7 @@ def bug_gate(state: TriageState) -> dict:
                 f"{bug.get('duplicate_reason', '')}\n\n(Drafted by QAForge Bug Reporter, approved by {decision.get('decided_by')})")
         res = mcp_gateway.call("bug_reporter", "jira.create_issue",
                                {"summary": bug["title"], "description": desc, "type": "Bug", "priority": bug["severity"],
-                                "module": "payments.refunds", "labels": ["qaforge", "ci-failure"]}, approval_id=apr_id)
+                                "module": module_of(state["project"], state["test"]), "labels": ["qaforge", "ci-failure"]}, approval_id=apr_id)
         with session_scope() as s:
             d = s.get(Defect, bug["defect_id"])
             d.external_id, d.status, d.title, d.body = res.get("key"), "filed", bug["title"], bug
@@ -140,17 +158,44 @@ def quarantine(state: TriageState) -> dict:
     set_step(state["run_id"], "quarantine")
     hist = state["evidence"].get("history", [])
     flips = sum(1 for a, b in zip(hist, hist[1:]) if a != b)
-    score = round(flips / max(1, len(hist) - 1), 2)
-    mcp_gateway.call("failure_triage", "ci.quarantine_test", {"test": state["test"], "reason": state["triage"]["explanation"]})
+    return {"flakiness": round(flips / max(1, len(hist) - 1), 2)}
+
+
+def quarantine_gate(state: TriageState) -> dict:
+    score, test = state.get("flakiness", 0.0), state["test"]
+    branch = repo_setting("github_branch", key=state["project"])
+    decision, apr_id = gate(state, "quarantine", f"Quarantine flaky test {test}",
+                            {"test": test, "triage": state["triage"], "flakiness": score, "file": "quarantine.json",
+                             "branch": branch, "change": f"Adds {test} to quarantine.json on branch {branch}. "
+                             "Tests are only skipped if the repository's test setup reads that file."},
+                            tools=["ci.quarantine_test"])
+    out = {"gate_counts": bump(state, "quarantine")}
+    if not (decision.get("approve", True) and decision.get("status", "approved") == "approved"):
+        _set_action(state["failure_id"], "Quarantine rejected by reviewer")
+        return {**out, "outcome": "Quarantine rejected"}
+    try:
+        res = mcp_gateway.call("failure_triage", "ci.quarantine_test",
+                               {"test": test, "reason": state["triage"]["explanation"]}, approval_id=apr_id)
+        err = res.get("error") or ("refused" if res.get("ok") is False else "")
+    except Exception as e:  # noqa: BLE001
+        err = str(e)[:300]
+    if err:
+        _set_action(state["failure_id"], f"Quarantine FAILED: {err}", "needs_human")
+        _notify(state["project"], "quarantine_failed", f"Quarantine of {test} failed: {err}", "/triage")
+        return {**out, "outcome": f"Quarantine failed: {err}"}
     with session_scope() as s:
-        q = s.get(QuarantinedTest, state["test"]) or QuarantinedTest(test_name=state["test"])
+        q = s.get(QuarantinedTest, test) or QuarantinedTest(test_name=test)
         q.reason, q.flakiness_score, q.since = state["triage"]["explanation"], score, utcnow()
         s.merge(q)
-        f = s.get(Failure, state["failure_id"])
-        f.status, f.action = "actioned", f"Quarantined (flakiness {score})"
-    mcp_gateway.call("failure_triage", "slack.post_message", {"channel": "#qa-payments", "text":
-                     f"QAForge quarantined flaky test {state['test']} (flakiness {score}, history {hist}). Added to the weekly flaky report."})
-    return {"outcome": f"Quarantined {state['test']}"}
+    _set_action(state["failure_id"], f"Quarantined (flakiness {score})")
+    _notify(state["project"], "flaky", f"Flaky test {test} was quarantined (flakiness {score}).", "/triage")
+    return {**out, "outcome": f"Quarantined {test}"}
+
+
+def _set_action(failure_id: str, action: str, status: str = "actioned") -> None:
+    with session_scope() as s:
+        f = s.get(Failure, failure_id)
+        f.status, f.action = status, action
 
 
 def heal(state: TriageState) -> dict:
@@ -208,14 +253,24 @@ def publish_heal(state: TriageState) -> dict:
 
 
 def notify_env(state: TriageState) -> dict:
-    set_step(state["run_id"], "notify_devops")
-    mcp_gateway.call("failure_triage", "slack.post_message", {"channel": "#devops", "text":
-                     f"QAForge: {state['test']} in {state['ci_run_id']} failed due to {state['category']}: {state['triage']['explanation']}"})
-    mcp_gateway.call("failure_triage", "ci.rerun_job", {"run_id": state["ci_run_id"], "reason": "environment issue"})
-    with session_scope() as s:
-        f = s.get(Failure, state["failure_id"])
-        f.status, f.action = "actioned", "DevOps notified; re-run queued"
-    return {"outcome": "DevOps notified; re-run queued"}
+    set_step(state["run_id"], "rerun")
+    _notify(state["project"], state["category"],
+            f"{state['test']} failed because of {state['category'].replace('_', ' ')}: {state['triage']['explanation']}", "/triage")
+    if state["evidence"].get("retries", 0) > 0 and re.search(r"(?:^|/)gha:\d+:\d+$", state["ci_run_id"]):
+        note = "The rerun still failed. A tester needs to look at it."
+        _set_action(state["failure_id"], note, "needs_human")
+        return {"outcome": note}
+    try:
+        res = mcp_gateway.call("failure_triage", "ci.rerun_job", {"run_id": state["ci_run_id"], "reason": "environment issue", "tests": [state["test"]]})
+        err = res.get("error") or ("refused" if res.get("ok") is False else "")
+    except Exception as e:  # noqa: BLE001
+        res, err = {}, str(e)[:300]
+    if err:
+        _set_action(state["failure_id"], f"Re-run FAILED: {err}", "needs_human")
+        return {"outcome": f"Re-run failed: {err}"}
+    note = res.get("note") or res.get("message") or "Re-run queued"
+    _set_action(state["failure_id"], note)
+    return {"outcome": note}
 
 
 def finish(state: TriageState) -> dict:
@@ -231,7 +286,8 @@ def finish(state: TriageState) -> dict:
 def build() -> StateGraph:
     g = StateGraph(TriageState)
     for n, fn in [("collect", collect), ("classify", classify), ("confidence_gate", confidence_gate),
-                  ("draft_bug", draft_bug), ("bug_gate", bug_gate), ("quarantine", quarantine), ("heal", heal),
+                  ("draft_bug", draft_bug), ("bug_gate", bug_gate), ("quarantine", quarantine), ("quarantine_gate", quarantine_gate),
+                  ("heal", heal),
                   ("heal_gate", heal_gate), ("publish_heal", publish_heal), ("notify_env", notify_env), ("finish", finish)]:
         g.add_node(n, fn)
     g.add_edge(START, "collect")
@@ -242,7 +298,8 @@ def build() -> StateGraph:
     g.add_edge("draft_bug", "bug_gate")
     g.add_edge("heal", "heal_gate")
     g.add_edge("heal_gate", "publish_heal")
-    for n in ("bug_gate", "quarantine", "publish_heal", "notify_env"):
+    g.add_edge("quarantine", "quarantine_gate")
+    for n in ("bug_gate", "quarantine_gate", "publish_heal", "notify_env"):
         g.add_edge(n, "finish")
     g.add_edge("finish", END)
     return g

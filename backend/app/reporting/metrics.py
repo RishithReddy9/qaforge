@@ -12,11 +12,11 @@ from datetime import timedelta
 from statistics import median
 from typing import Any, Iterable
 
-from sqlalchemy import func, select
+from sqlalchemy import func, or_, select
 
 from app.core import observability
 from app.db.base import utcnow
-from app.db.models import EvalResult, GuardrailEvent, LLMCall, Span, WorkflowRun
+from app.db.models import Approval, AskEvaluation, EvalResult, GuardrailEvent, LLMCall, Span, SyncRun, WorkflowRun
 from app.db.session import session_scope
 from app.governance import registry
 from app.llm import pricing
@@ -133,23 +133,41 @@ def cost(days: int) -> dict:
                      [[_model(m), *[(f"{p:g}" if p else "no price") for p in pricing.price_of(m)]] for m in prices], [6, 2, 2],
                      empty="No model has been called in this period.")],
         note="Calculated from token counts at the list prices in models.yaml. Your invoice can differ (a company gateway, "
-             "discounts, cached-input rates). Embeddings, speech-to-text and Azure safety services are not included.")
+             "discounts, cached-input rates). A model without a list price is counted as unpriced. Azure safety services are not included.")
 
 
 # ------------------------------------------------------------------------------------------------ observability
-def observe(days: int, project: str) -> dict:
+def observe(days: int, project: str, all_workspaces: bool = False) -> dict:
     since = utcnow() - timedelta(days=days)
-    calls = _calls(days)
+    with session_scope() as s:
+        runs_query = select(WorkflowRun).where(WorkflowRun.started_at >= since)
+        span_query = select(Span.kind, Span.name, Span.status, Span.duration_ms, Span.run_id, Span.start).where(Span.start >= since)
+        calls_query = select(LLMCall).where(LLMCall.created_at >= since)
+        if not all_workspaces:
+            workspace_spans = func.json_extract(Span.attributes, "$.workspace") == project
+            run_ids = select(WorkflowRun.id).where(WorkflowRun.project == project).union(
+                select(AskEvaluation.id).where(AskEvaluation.project == project),
+                select(SyncRun.id).where(SyncRun.workspace_key == project),
+                select(Span.run_id).where(workspace_spans, Span.run_id.is_not(None)),
+            )
+            span_query = span_query.where(or_(workspace_spans, Span.run_id.in_(run_ids)))
+            calls_query = calls_query.where(LLMCall.run_id.in_(run_ids))
+            runs_query = runs_query.where(WorkflowRun.project == project)
+        calls = list(s.scalars(calls_query))
+        recorded = s.execute(span_query).all()
+        spans = [record for record in recorded if record.kind == "tool"]
+        runs = list(s.scalars(runs_query))
     live = [c for c in calls if not c.cache_hit and c.status == "ok" and c.latency_ms]
     lat = [c.latency_ms for c in live]
     errors = sum(c.status == "error" for c in calls)
     filtered = sum(c.status == "blocked" for c in calls)      # the provider's content filter refused: not a failure
     fallbacks = sum(c.fallback_used for c in calls)
     cached = sum(c.cache_hit for c in calls)
-    with session_scope() as s:
-        spans = list(s.execute(select(Span.kind, Span.name, Span.status, Span.duration_ms).where(Span.start >= since, Span.kind == "tool")).all())
-        runs = list(s.scalars(select(WorkflowRun).where(WorkflowRun.project == project, WorkflowRun.started_at >= since)))
     states = Counter(r.status for r in runs)
+    with session_scope() as s:                      # time spent waiting for a person, per run
+        waited: dict[str, float] = defaultdict(float)
+        for a in s.scalars(select(Approval).where(Approval.run_id.in_([r.id for r in runs]), Approval.decided_at.is_not(None))):
+            waited[a.run_id] += (a.decided_at - a.created_at).total_seconds()
     durations = [(r.ended_at - r.started_at).total_seconds() for r in runs if r.ended_at and r.status == "completed"]
 
     by_tier: dict[str, list[LLMCall]] = defaultdict(list)
@@ -171,16 +189,22 @@ def observe(days: int, project: str) -> dict:
 
     return _area(
         "observability", "Observability",
-        [_stat("Model calls", len(calls), "navy", f"last {days} days"),
-         _stat("Error rate", _pct(errors, len(calls)), "rose" if errors else "teal", f"{errors} failed · {filtered} refused by a content filter"),
+        [_stat("Recorded spans", len(recorded), "navy", f"last {days} days"),
+         _stat("Tool calls", len(spans), "navy", f"{sum(r.status != 'ok' for r in spans)} failed" if spans else "No tool calls recorded"),
+         _stat("Model calls", len(calls), "navy", f"last {days} days"),
+         _stat("Error rate", _pct(errors, len(calls)), "rose" if errors else "teal" if calls else "navy", f"{errors} failed · {filtered} refused by a content filter" if calls else "No model calls recorded"),
          _stat("Latency, typical", _secs(_percentile(lat, .5)) if lat else "-", "navy", "half the calls are faster (p50)"),
          _stat("Latency, slowest 5%", _secs(_percentile(lat, .95)) if lat else "-", "navy", "95th percentile"),
          _stat("Used a fallback model", _pct(fallbacks, len(calls)), "amber" if fallbacks else "teal", f"{fallbacks} call(s)"),
          _stat("Cache hit rate", _pct(cached, len(calls)), "navy", f"{cached} call(s)"),
          _stat("Workflow runs", len(runs), "navy",
-               f"{states.get('completed', 0)} done · {states.get('failed', 0)} failed · {states.get('waiting_approval', 0)} waiting ({project})"),
-         _stat("Typical run time", _secs(median(durations) * 1000) if durations else "-", "navy", "completed runs, including time waiting for approval")],
-        [_chart("Model calls per day", "days", "count", _per_day(calls, lambda c: c.created_at, lambda c: 1, days), "No model calls in this period."),
+               f"{states.get('completed', 0)} done · {states.get('failed', 0)} failed · {states.get('waiting_approval', 0)} waiting"),
+         _stat("Typical processing time", _secs(median([max(0.0, (r.ended_at - r.started_at).total_seconds() - waited.get(r.id, 0)) for r in runs
+                                                        if r.ended_at and r.status == "completed"]) * 1000) if durations else "-",
+               "navy", "completed runs, without time waiting for a person"),
+         _stat("Typical approval wait", _secs(median(waited.values()) * 1000) if waited else "-", "navy", "time runs waited for a person")],
+        [_chart("Tool calls per day", "days", "count", _per_day(spans, lambda item: item.start, lambda _: 1, days) if spans else [], "No tool calls in this period."),
+         _chart("Model calls per day", "days", "count", _per_day(calls, lambda c: c.created_at, lambda c: 1, days) if calls else [], "No model calls in this period."),
          _chart("Failed calls per day", "days", "count", _per_day([c for c in calls if c.status == "error"], lambda c: c.created_at, lambda c: 1, days),
                 "No failed call in this period."),
          _chart("Slowest agents (95th percentile)", "bars", "ms", _bars({a: _percentile(v, .95) for a, v in slow.items()}, 50)[:10], "No timings yet."),
@@ -189,7 +213,8 @@ def observe(days: int, project: str) -> dict:
         [pdf.section("By tier", ["Tier", "Calls", "p50", "p95", "Fallbacks", "Errors", "Content filter"], tier_rows, [3, 2, 2, 2, 2, 2, 2],
                      empty="No model calls."),
          pdf.section("Tool calls (Jira, GitHub, CI…)", ["Tool", "Calls", "p95", "Errors"], tool_rows, [6, 2, 2, 2], empty="No tool calls in this period.")],
-        note="Model and tool figures cover every workspace; workflow runs cover the current one.")
+        note="Metrics come from QAForge's own records, including spans recorded before export was configured.",
+        scope="All workspaces" if all_workspaces else project)
 
 
 # ------------------------------------------------------------------------------------------------ guardrails

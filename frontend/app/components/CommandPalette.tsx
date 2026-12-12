@@ -31,6 +31,8 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
       .map((n) => ({ id: n.href, label: n.label, hint: n.hint, group: "Go to", run: go(n.href) }));
     const acts: Item[] = [
       { id: "tour", label: "Take the tour", hint: "A short walkthrough of QAForge", group: "Actions", run: () => { onClose(); start("main"); } },
+      { id: "approvals", label: "Approvals", hint: "Everything waiting for a person", group: "Actions", run: go("/review") },
+      { id: "cycles", label: "Test cycles", hint: "Cases, results and sign-off for a release", group: "Actions", run: go("/cycles") },
       { id: "acct", label: "Account and security", hint: "Password, MFA, sessions", group: "Actions", run: go("/account") },
       { id: "theme", label: dark ? "Switch to light mode" : "Switch to dark mode", hint: "Appearance", group: "Actions", run: () => { setTheme(dark ? "light" : "dark"); onClose(); } },
       ...(me?.auth_enabled ? [{ id: "out", label: "Sign out", hint: "End this session", group: "Actions", run: async () => { onClose(); await logout(); router.push("/login"); } }] : []),

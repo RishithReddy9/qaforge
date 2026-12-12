@@ -72,10 +72,41 @@ _SECRET_RE = re.compile(
 _FORBIDDEN_CALLS = ("os.system", "subprocess", "shutil.rmtree", "eval(", "exec(", "__import__", "requests.post(\"http")
 
 
-def check_generated_python(code: str, filename: str = "<generated>") -> dict:
+# what a UI/API test legitimately needs; anything else (sockets, HTTP clients, subprocess, file access) is rejected
+_ALLOWED_IMPORTS = {"__future__", "pytest", "playwright", "re", "json", "time", "datetime", "uuid", "random", "string", "math",
+                    "typing", "dataclasses", "decimal", "collections", "enum", "itertools", "functools", "urllib.parse", "os",
+                    "faker", "tests", "pages", "conftest"}
+_ALLOWED_OS = {"environ", "getenv"}
+
+
+def _unsafe_code(tree: ast.AST, project_imports: set[str] | None = None) -> list[str]:
+    bad: list[str] = []
+
+    def allowed(mod: str) -> bool:
+        return mod in (project_imports or ()) or mod in _ALLOWED_IMPORTS or (mod.split(".")[0] in _ALLOWED_IMPORTS and not mod.startswith("urllib"))
+
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Import):
+            bad += [f"Import not allowed: {a.name}" for a in n.names if not allowed(a.name)]
+        elif isinstance(n, ast.ImportFrom) and not n.level:
+            mod = n.module or ""
+            if mod == "os":
+                bad += [f"Import not allowed: from os import {a.name}" for a in n.names if a.name not in _ALLOWED_OS]
+            elif mod == "urllib":
+                bad += [f"Import not allowed: from urllib import {a.name}" for a in n.names if a.name != "parse"]
+            elif not allowed(mod):
+                bad.append(f"Import not allowed: {mod}")
+        elif isinstance(n, ast.Attribute) and isinstance(n.value, ast.Name) and n.value.id == "os" and n.attr not in _ALLOWED_OS:
+            bad.append(f"Forbidden call: os.{n.attr}")
+        elif isinstance(n, ast.Call) and isinstance(n.func, ast.Name) and n.func.id in ("open", "eval", "exec", "compile", "__import__", "getattr"):
+            bad.append(f"Forbidden call: {n.func.id}()")
+    return list(dict.fromkeys(bad))
+
+
+def check_generated_python(code: str, filename: str = "<generated>", project_imports: set[str] | None = None) -> dict:
     issues: list[str] = []
     try:
-        ast.parse(code, filename=filename)
+        tree = ast.parse(code, filename=filename)
         compiled = True
     except SyntaxError as e:
         compiled = False
@@ -85,6 +116,8 @@ def check_generated_python(code: str, filename: str = "<generated>") -> dict:
     for f in _FORBIDDEN_CALLS:
         if f in code:
             issues.append(f"Forbidden call: {f}")
+    if compiled:
+        issues += _unsafe_code(tree, project_imports)
     pm = azure_guardrails.protected_material(code, filename)         # GUARDRAIL_PROVIDER=azure|both
     if pm and pm.detected:
         issues.append("Protected material: matches public code" + (f" ({', '.join(pm.citations[:2])})" if pm.citations else ""))

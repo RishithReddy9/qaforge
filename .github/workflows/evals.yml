@@ -5,6 +5,11 @@ on:
     paths:
       - "backend/app/agents/**"        # agents, specs and prompts
       - "backend/app/llm/**"
+      - "backend/app/guardrails/**"
+      - "backend/app/safety/**"
+      - "backend/app/rag/**"
+      - "backend/app/workflows/**"
+      - "backend/app/mcp_client/**"
       - "evals/**"
       - "backend/app/governance/policy.yaml"
       - ".github/workflows/evals.yml"
@@ -19,6 +24,9 @@ permissions:
 concurrency:
   group: evals-${{ github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  EVAL_PROJECT: PAY
 
 jobs:
   evals:
@@ -53,7 +61,7 @@ jobs:
           git config --global user.name "QAForge CI" && git config --global user.email "ci@localhost"
           mkdir -p "$QAFORGE_DATA_DIR"
           python seed/build_seed.py
-          python scripts/dev.py ingest
+          python evals/demo_data.py     # Jira/CI test doubles + sample app
       - name: Run the evals
         id: run
         env: { QAFORGE_DATA_DIR: "${{ runner.temp }}/qaforge-data", QAFORGE_SKIP_DOTENV: "1", PYTHONUTF8: "1", DEEPEVAL_TELEMETRY_OPT_OUT: "YES" }

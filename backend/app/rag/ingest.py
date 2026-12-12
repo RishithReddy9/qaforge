@@ -1,6 +1,6 @@
 """Ingestion: pulls one workspace's knowledge through MCP (as the 'ingestion' actor), keeps the domain tables in
 sync with the source systems, builds the traceability graph and indexes everything for RAG.
-Run by the background sync (app/sync/service.py), by webhooks for single issues, and by `dev.py ingest` for developers."""
+Run by the background sync (app/sync/service.py) and by `dev.py ingest` for developers."""
 from __future__ import annotations
 
 import logging
@@ -10,7 +10,6 @@ from pathlib import Path
 import yaml
 from sqlalchemy import select
 
-from app.core.config import settings
 from app.core.observability import span
 from app.db.models import Defect, Requirement, TeamMemory
 from app.db.session import session_scope
@@ -51,7 +50,7 @@ def sync_issue(project: str, issue: dict) -> list[chunking.ChunkIn]:
                 d = Defect(project=project, external_id=issue["key"], title=issue["summary"], source="human")
                 s.add(d)
             d.title, d.severity = issue["summary"], issue.get("priority", "P2")
-            d.status = "filed" if issue.get("status") != "Closed" else "closed"
+            d.status = "closed" if issue.get("done") or issue.get("status") == "Closed" else "filed"
             d.body = {"description": issue.get("description", ""), "module": issue.get("module", "")}
     kind = "requirement" if issue["type"] == "Story" else "defect"
     if issue.get("module"):
@@ -65,7 +64,7 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
 
     A source that fails is reported in stats["errors"] (and the others still load), so a caller never mistakes
     'could not reach Jira' for 'nothing changed'."""
-    project = project or settings.default_project
+    project = project or wsx.current()
     stats: dict = {"issues": 0, "pages": 0, "test_cases": 0, "code_files": 0}
     errors: list[str] = []
     chunks: list[chunking.ChunkIn] = []
@@ -95,18 +94,12 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
                 _seed_conventions(project, p)
         stats["pages"] = len(pages)
         # The test case library (QAForge's own)
-        library.seed_demo(project)
         cases = library.search(project, limit=5000)
         for c in cases:
             chunks.append(chunking.testcase_chunk(c))
             if c.get("module"):
                 link(project, "test_case", c["id"], "in_module", "module", c["module"])
         stats["test_cases"] = len(cases)
-        # API spec
-        try:
-            chunks += chunking.api_chunks(mcp_gateway.call(ACTOR, "openapi.get_spec", {}))
-        except Exception as e:  # noqa: BLE001
-            errors.append(f"API spec: {e}"[:300])
         # Code of the workspace's repository, split by structure
         code_chunks: list[chunking.ChunkIn] = []
         if wsx.source_dir(project):
@@ -121,9 +114,16 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
                 if module:
                     link(project, "code", f, "in_module", "module", module)
             stats["code_files"] = len(code_files)
+            # API specification files in the repository
+            for f in [f for f in files if re.search(r"(?i)(openapi|swagger)[^/]*\.(json|ya?ml)$", f)][:10]:
+                try:
+                    spec = yaml.safe_load(mcp_gateway.call(ACTOR, "code.read_file", {"path": f}).get("content", ""))
+                    chunks += chunking.api_chunks(spec) if isinstance(spec, dict) else []
+                except Exception as e:  # noqa: BLE001
+                    errors.append(f"API spec {f}: {e}"[:300])
             # which automated tests prove which cases (@pytest.mark.case)
-            tests = {f: mcp_gateway.call(ACTOR, "code.read_file", {"path": f}).get("content", "")
-                     for f in files if f.endswith(".py") and re.search(r"(^|/)tests?/|(^|/)test_", f)}
+            from app.testing.frameworks import TEST_FILE
+            tests = {f: mcp_gateway.call(ACTOR, "code.read_file", {"path": f}).get("content", "") for f in files if TEST_FILE.search(f)}
             stats["automated_links"] = library.link_automation(project, tests)
         res = retriever.upsert(project, chunks)
         code_res = retriever.upsert(project, code_chunks)
@@ -133,15 +133,6 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
     stats["errors"] = errors
     log.info("ingestion done %s %s", project, stats)
     return stats
-
-
-def ingest_issue(project: str, key: str) -> dict:
-    """Incremental re-index of one issue (called by the Jira webhook)."""
-    with wsx.use(project):
-        issue = mcp_gateway.call(ACTOR, "jira.get_issue", {"key": key})
-        if "error" in issue:
-            return {"error": issue["error"]}
-        return retriever.upsert(project, sync_issue(project, issue))
 
 
 def _seed_conventions(project: str, page: dict) -> None:

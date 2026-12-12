@@ -4,6 +4,7 @@ have been reviewed and published: write scripts → review them (second person) 
 Once the scripts are approved, their cases show as automated in the library, and CI results fill in by themselves."""
 from __future__ import annotations
 
+import re
 from typing import Any, TypedDict
 
 from langgraph.graph import END, START, StateGraph
@@ -11,7 +12,7 @@ from sqlalchemy import select
 
 from app.agents.ops_agents import AutomationEngineer
 from app.core.observability import audit
-from app.db.models import Script, WorkflowRun
+from app.db.models import Script, TestCase, TestDataSet, WorkflowRun
 from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
 from app.testing import library
@@ -26,6 +27,7 @@ class AutomationState(TypedDict, total=False):
     run_id: str
     project: str
     story_key: str
+    target_id: str
     case_ids: list          # library ids, e.g. C9001
     gate_counts: dict
     cases: list
@@ -47,27 +49,65 @@ def active_run(project: str, story_key: str) -> str:
                                                      WorkflowRun.status.in_(["running", "waiting_approval"])).limit(1)) or ""
 
 
-def begin(project: str, story_key: str, user: str, wait: bool = False) -> tuple[str, int]:
-    """Start automating the next batch. Raises LibraryError when there is nothing to do or a run is already open."""
+def suggest(project: str, story_key: str) -> list[dict]:
+    """Which manual cases are worth automating, with the reason. The tester decides."""
+    out = []
+    for i, c in enumerate(candidates(project, story_key)):
+        text = f"{c.get('title', '')} {' '.join(map(str, c.get('steps') or []))}".lower()
+        if re.search(r"\b(visual|look and feel|usability|exploratory|manually|captcha|otp|email inbox|print)\b", text):
+            ok, why = False, "needs human judgement or something a script cannot reach"
+        elif c.get("priority") in ("P1", "P2"):
+            ok, why = True, f"{c.get('priority')}: worth repeating on every change"
+        else:
+            ok, why = False, "low priority: keep manual unless it is run often"
+        out.append({"case_id": c["id"], "title": c.get("title", ""), "suggested": ok, "reason": why})
+    return out
+
+
+def begin(project: str, story_key: str, user: str, wait: bool = False, case_ids: list[str] | None = None,
+          target_id: str = "") -> tuple[str, int]:
+    """Start automating the chosen cases (or the next batch). Raises LibraryError when there is nothing to do or a run is already open."""
     running = active_run(project, story_key)
     if running:
         raise library.LibraryError(f"automation for {story_key} is already in progress (run {running})", 409)
+    if not target_id or not any(t["id"] == target_id for t in AutomationEngineer(project).targets()):
+        raise library.LibraryError("Choose a detected test type and framework first.", 422)
     todo = candidates(project, story_key)
     if not todo:
         raise library.LibraryError("there is no manual test case to automate: publish test cases for this story first", 409)
+    if case_ids is not None:
+        chosen = set(case_ids)
+        todo = [c for c in todo if c["id"] in chosen]
+        if not todo:
+            raise library.LibraryError("none of the chosen cases is a manual case of this story", 422)
     ids = [c["id"] for c in todo[:BATCH]]
-    return start(WORKFLOW, project, story_key, {"story_key": story_key, "case_ids": ids}, user=user, wait=wait), len(ids)
+    return start(WORKFLOW, project, story_key, {"story_key": story_key, "case_ids": ids, "target_id": target_id}, user=user, wait=wait), len(ids)
 
 
 # --------------------------------------------------------------------------------- nodes
 def write_scripts(state: AutomationState) -> dict:
     set_step(state["run_id"], "automation")
     wanted = set(state["case_ids"])
-    cases = [{k: c[k] for k in ("id", "title", "preconditions", "steps", "expected", "priority", "module", "technique")}
+    cases = [{k: c.get(k) for k in ("id", "title", "preconditions", "steps", "expected", "priority", "module", "technique", "data_ref")}
              for c in library.cases(state["project"]) if c["id"] in wanted]
-    bundle, validations = AutomationEngineer(state["project"]).generate(state["story_key"], cases)
+    with session_scope() as s:
+        runs = select(WorkflowRun.id).where(WorkflowRun.project == state["project"], WorkflowRun.subject == state["story_key"],
+                                            WorkflowRun.workflow == "story_to_tests")
+        rows = list(s.scalars(select(TestDataSet).where(TestDataSet.run_id.in_(runs))))
+        datasets = [{"ref": d.ref, "description": d.description, "records": d.records} for d in rows]
+        keys = list(s.execute(select(TestCase.title, TestCase.data_ref).where(TestCase.run_id.in_(runs))))
+    refs = {t: r for t, r in keys if r}
+    for c in cases:
+        c["data_ref"] = c.get("data_ref") or refs.get(c["title"])
+    bundle, validations = AutomationEngineer(state["project"]).generate(state["story_key"], cases, datasets, state.get("target_id", ""))
     files = [f.model_dump() for f in bundle.files]
-    covers = [x for x in bundle.covers_cases if x in wanted]          # an id the model made up covers nothing
+    if not files:
+        raise ValueError("No test files were generated.")
+    markers = library.case_markers({f["path"]: f["content"] for f in files})
+    covers = sorted(wanted & markers)
+    if markers != wanted and validations:
+        validations[0]["issues"].append("Generated test markers must match the selected cases exactly.")
+        validations[0]["ok"] = False
     with session_scope() as s:
         for f, v in zip(files, validations):
             s.add(Script(run_id=state["run_id"], test_case_keys=covers, path=f["path"], content=f["content"],
@@ -82,7 +122,9 @@ def automation_gate(state: AutomationState) -> dict:
                             tools=["code.create_branch_with_patch"])
     out: dict[str, Any] = {"gate_counts": bump(state, "automation")}
     if decision.get("approve", True) and decision.get("status", "approved") == "approved":
-        branch = f"qaforge/{state['story_key'].lower()}-tests"
+        if not sc["validations"] or any(not item["ok"] or item.get("run", {}).get("status") == "failed" for item in sc["validations"]):
+            raise ValueError("Resolve the script validation or isolated test failures before opening a pull request.")
+        branch = f"qaforge/{state['story_key'].lower()}-tests-{state['run_id'][-8:]}"
         res = mcp_gateway.call("automation_engineer", "code.create_branch_with_patch",
                                {"branch": branch, "files": [{"path": f["path"], "content": f["content"]} for f in sc["files"]],
                                 "message": f"QAForge: automation for {state['story_key']} ({len(sc['covers'])} cases)"},
@@ -90,8 +132,6 @@ def automation_gate(state: AutomationState) -> dict:
         with session_scope() as s:
             for scr in s.scalars(select(Script).where(Script.run_id == state["run_id"])):
                 scr.branch, scr.status = branch, "proposed" if res.get("ok") else scr.status
-        if res.get("ok"):
-            library.add_links(state["project"], {f["path"]: f["content"] for f in sc["files"]})
         save_result(state["run_id"], automation={"branch": branch, "cases": sc["covers"],
                                                  "result": {k: res.get(k) for k in ("ok", "commit", "patch_file", "error")}})
         audit("automation_engineer", "branch_proposed", branch, {"commit": res.get("commit")})

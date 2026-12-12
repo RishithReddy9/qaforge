@@ -53,8 +53,10 @@ def get_db() -> Iterator[Session]:
 def init_db() -> None:
     from app.db import models  # noqa: F401  (register models)
     from app.db.base import Base
+    from app.db.migrations import upgrade
 
     Base.metadata.create_all(engine)
+    upgrade(engine)
     with engine.begin() as conn:
         # Full-text index for hybrid retrieval (BM25 via FTS5)
         conn.execute(text(

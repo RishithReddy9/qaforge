@@ -11,14 +11,9 @@ mcp_tools:
 - jira.search
 - jira.get_issue
 - jira.create_issue
-limits:
-  max_steps: 4
-  max_tokens: 30000
-  timeout_s: 120
 guardrails:
 - pii_redact
 - schema_check
 - approval_for_writes
 evals:
 - duplicate_precision
-autonomy: L2

@@ -24,14 +24,10 @@ from app.rag.chunking import ChunkIn
 log = logging.getLogger("qaforge.rag")
 
 SYNONYMS = {
-    "refund": ["refunds", "reimbursement", "return money"],
     "bug": ["defect", "issue"],
     "broke": ["bug", "defect", "regression", "failed"],
     "fail": ["bug", "defect", "error"],
     "test": ["case", "scenario"],
-    "chargeback": ["dispute"],
-    "rounding": ["round", "decimals", "paise"],
-    "upi": ["vpa", "collect"],
     "login": ["sign in", "auth"],
 }
 
@@ -161,7 +157,7 @@ class Retriever:
 
     def search(self, project: str, query: str, scopes: Optional[list[str]] = None, k: int = 8,
                acl: Iterable[str] = ("project",), candidates: int = 40) -> RetrievalResult:
-        with span("retrieve", "retrieval", query=query[:200], scopes=scopes or [], k=k) as sp:
+        with span("retrieve", "retrieval", scopes=scopes or [], k=k) as sp:
             variants = self.expand(query)
             ranked_lists: list[list[str]] = []
             degraded = False
@@ -171,7 +167,8 @@ class Retriever:
                     ranked_lists.append([cid for cid, _ in self.vectors.search(project, v, model, scopes, acl, candidates)])
             except EmbeddingUnavailable as e:
                 degraded = True
-                guardrail_event("retrieval", "embedding_unavailable", "flagged", {"error": str(e)[:200]})
+                guardrail_event("retrieval", "embedding_unavailable", "flagged",
+                                {"error_type": type(e.__cause__ or e).__name__})
             for v in variants:
                 ranked_lists.append([cid for cid, _ in self._fts(project, v, scopes, candidates)])
             # reciprocal rank fusion

@@ -1,4 +1,4 @@
-"""Download CI coverage through the CI connector, store it per run / module / file, and summarise it."""
+"""Download CI coverage through the CI connector, store it per run / module / file."""
 from __future__ import annotations
 
 import logging
@@ -19,10 +19,6 @@ from app.workspaces import context as wsx
 log = logging.getLogger("qaforge.coverage")
 CHECK_RUNS = 5                       # only the newest finished runs are asked for a coverage file
 _no_file: set[tuple[str, str]] = set()      # runs that published none (not asked again until restart)
-
-
-def _pct(covered: int, total: int) -> float:
-    return round(100 * covered / total, 1) if total else 0.0
 
 
 def collect(project: str, runs: list[dict]) -> dict:
@@ -115,45 +111,3 @@ def for_commit(project: str, head_sha: str) -> Optional[dict]:
                 return {"run_id": run.ci_run_id, "demo": run.demo,
                         "files": {r.name: (r.lines_covered, r.lines_total) for r in _rows(s, project, run.ci_run_id, "file")}}
     return None
-
-
-_SOURCE = re.compile(r"\.(py|js|jsx|ts|tsx|java|cs|go|rb|php)$")
-_TEST = re.compile(r"(^|/)(tests?|__tests__|spec)/|(^|/)test_|[._](test|spec)\.")
-
-
-def summary(project: str) -> dict:
-    """The latest measured coverage: overall, per module, and changed files that are not fully covered."""
-    with session_scope() as s:
-        runs = list(s.scalars(select(CoverageReport).where(CoverageReport.workspace_key == project, CoverageReport.scope == "run")
-                              .order_by(CoverageReport.run_started_at.desc()).limit(10)))
-        if not runs:
-            return {"measured": False, "detail": "CI has not published a coverage file yet (coverage.xml or lcov.info)."}
-        latest = runs[0]
-        modules = [{"name": r.name, "pct": _pct(r.lines_covered, r.lines_total), "covered": r.lines_covered, "total": r.lines_total}
-                   for r in _rows(s, project, latest.ci_run_id, "module")]
-        files = {r.name: (r.lines_covered, r.lines_total) for r in _rows(s, project, latest.ci_run_id, "file")}
-        out = {"measured": True, "run_id": latest.ci_run_id, "commit": latest.commit, "format": latest.format, "demo": latest.demo,
-               "at": latest.run_started_at.isoformat() + "Z",
-               "overall": {"pct": _pct(latest.lines_covered, latest.lines_total), "covered": latest.lines_covered, "total": latest.lines_total},
-               "modules": sorted(modules, key=lambda m: m["pct"]),
-               "history": [{"run_id": r.ci_run_id, "pct": _pct(r.lines_covered, r.lines_total)} for r in reversed(runs)]}
-    changed: list[str] = []
-    if wsx.source_dir(project):
-        head = latest.commit if re.fullmatch(r"[0-9a-fA-F]{7,64}", latest.commit or "") else "HEAD"
-        try:
-            with wsx.use(project):
-                changed = mcp_gateway.call("api", "code.get_diff", {"base": f"{head}~1", "head": head}).get("files", [])
-        except Exception:  # noqa: BLE001  (the commit may not be in the local clone)
-            changed = []
-    uncovered = []
-    for f in changed:
-        if not _SOURCE.search(f) or _TEST.search(f) or f.endswith("__init__.py"):
-            continue
-        hit = files.get(f)
-        if hit is None:
-            uncovered.append({"path": f, "pct": None, "missed": None})
-        elif hit[0] < hit[1]:
-            uncovered.append({"path": f, "pct": _pct(*hit), "missed": hit[1] - hit[0]})
-    out["changed_files"] = len(changed)
-    out["uncovered_changed"] = sorted(uncovered, key=lambda u: u["pct"] if u["pct"] is not None else -1)
-    return out

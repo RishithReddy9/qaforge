@@ -18,7 +18,7 @@ G, R, Y, E = "\033[32m", "\033[31m", "\033[33m", "\033[0m"
 
 def check(name: str, enabled: bool, tool: str, args: dict, ok_fn, hint: str) -> bool:
     if not enabled:
-        print(f"{Y}SKIP{E}  {name:22} (mock mode)")
+        print(f"{Y}SKIP{E}  {name:22} (not connected)")
         return True
     try:
         res = mcp_gateway.call("connect_check", tool, args, timeout=120)
@@ -69,20 +69,17 @@ def azure_check() -> bool:
 results = [
     azure_check(),
     check("Jira (Atlassian Cloud)", settings.atlassian_mode == "cloud", "jira.search", {"limit": 5},
-          lambda r: f"{r.get('total', 0)} issues visible in {os.getenv('JIRA_PROJECT_KEY', 'PAY')}",
+          lambda r: f"{r.get('total', 0)} issues visible in {os.getenv('JIRA_PROJECT_KEY', 'your project')}",
           "check ATLASSIAN_SITE_URL / ATLASSIAN_EMAIL / ATLASSIAN_API_TOKEN and that project key exists"),
     check("Confluence", settings.atlassian_mode == "cloud", "confluence.search", {"query": ""},
-          lambda r: f"{len(r.get('pages', []))} pages in space {os.getenv('CONFLUENCE_SPACE_KEY', 'QA')}",
-          "create the space (key QA) or run: python scripts/dev.py seed-real confluence"),
-    check("Jenkins", settings.ci_mode == "jenkins", "ci.list_runs", {},
-          lambda r: f"{len(r.get('runs', []))} builds of {os.getenv('JENKINS_JOB', 'shoppay-ui-tests')}",
-          "is Jenkins running? check JENKINS_URL / JENKINS_USER / JENKINS_API_TOKEN; run seed-real jenkins"),
+          lambda r: f"{len(r.get('pages', []))} pages in space {os.getenv('CONFLUENCE_SPACE_KEY', '')}",
+          "check the space key chosen in Setup"),
     check("GitHub Actions", settings.ci_mode == "github", "ci.list_runs", {},
           lambda r: f"{len(r.get('runs', []))} runs of {os.getenv('GITHUB_WORKFLOW', 'ui-tests.yml')} in {os.getenv('GITHUB_REPO')}",
-          "check GITHUB_REPO (owner/name) and GITHUB_ACTIONS_TOKEN (Actions + Contents read/write); run: dev.py seed-real github"),
-    check("Browser (Playwright MCP)", settings.playwright_mcp_enabled, "browser.browser_navigate",
+          "check GITHUB_REPO (owner/name) and GITHUB_ACTIONS_TOKEN (Actions + Contents read/write); give it Pull requests read/write too"),
+    check("Browser (Playwright MCP)", settings.playwright_mcp_enabled and bool(settings.app_under_test_url), "browser.browser_navigate",
           {"url": settings.app_under_test_url}, lambda r: f"opened {settings.app_under_test_url}",
-          "needs Node.js + Google Chrome; start the sample app (dev.py dev) or set APP_UNDER_TEST_URL"),
+          "needs Node.js + Google Chrome; set APP_UNDER_TEST_URL to a running app"),
 ]
 mcp_gateway.shutdown()
 print("\nAll enabled connections work." if all(results) else "\nFix the failures above, then re-run.")

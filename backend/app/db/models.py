@@ -135,6 +135,22 @@ class TestRun(Base):
     started_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
+class CIInventory(Base):
+    __tablename__ = "ci_workflow_inventory"
+    project: Mapped[str] = mapped_column(String(20), primary_key=True)
+    repo: Mapped[str] = mapped_column(String(200))
+    workflows: Mapped[list] = mapped_column(JSON, default=list)
+    error: Mapped[str] = mapped_column(Text, default="")
+    checked_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class CIRunDetail(Base):
+    __tablename__ = "ci_run_details"
+    test_run_id: Mapped[str] = mapped_column(ForeignKey("test_runs.id", ondelete="CASCADE"), primary_key=True)
+    metadata_json: Mapped[dict] = mapped_column(JSON, default=dict)
+    tests: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
 class TestResult(Base):
     __test__ = False
     __tablename__ = "test_results"
@@ -318,6 +334,19 @@ class Feedback(Base):
     edit_diff: Mapped[Optional[dict]] = mapped_column(JSON, nullable=True)
     user: Mapped[str] = mapped_column(String(80), default="tester")
     ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class AskEvaluation(Base):
+    __tablename__ = "ask_evaluations"
+    id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    project: Mapped[str] = mapped_column(String(20), index=True)
+    owner: Mapped[str] = mapped_column(String(80))
+    outcome: Mapped[str] = mapped_column(String(20))
+    degraded: Mapped[bool] = mapped_column(Boolean, default=False)
+    helpful: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    judge_status: Mapped[str] = mapped_column(String(20), default="unsampled")
+    relevancy: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, index=True, default=utcnow)
 
 
 class TeamMemory(Base):
@@ -652,3 +681,91 @@ class CaseAutomation(Base):
     case_id: Mapped[str] = mapped_column(String(40), primary_key=True)
     test_name: Mapped[str] = mapped_column(String(200), primary_key=True)
     path: Mapped[str] = mapped_column(String(400), default="")
+
+
+# ------------------------------------------------------------------------------------- "My work", notices, test cycles
+class Notice(Base):
+    """An in-app notice. `username` empty = everyone in the workspace."""
+    __tablename__ = "work_notices"
+    id: Mapped[str] = _id("ntc_")
+    project: Mapped[str] = mapped_column(String(20), index=True)
+    username: Mapped[str] = mapped_column(String(80), default="", index=True)
+    kind: Mapped[str] = mapped_column(String(40), default="info")
+    text: Mapped[str] = mapped_column(Text)
+    href: Mapped[str] = mapped_column(String(300), default="")
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow, index=True)
+
+
+class NoticeRead(Base):
+    __tablename__ = "work_notice_reads"
+    notice_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    username: Mapped[str] = mapped_column(String(80), primary_key=True)
+
+
+class WorkspaceSetting(Base):
+    """Per-workspace settings changed on the web (critical modules, keep data internal)."""
+    __tablename__ = "workspace_settings"
+    workspace_key: Mapped[str] = mapped_column(String(20), primary_key=True)
+    data: Mapped[dict] = mapped_column(JSON, default=dict)
+
+
+class Assignment(Base):
+    __tablename__ = "work_assignments"
+    project: Mapped[str] = mapped_column(String(20), primary_key=True)
+    story_key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    assignee: Mapped[str] = mapped_column(String(80), default="")
+    due_date: Mapped[str] = mapped_column(String(20), default="")
+
+
+class StorySnapshot(Base):
+    """Hash of the story text the current test cases were designed from: a different hash flags them for review."""
+    __tablename__ = "work_story_snapshots"
+    project: Mapped[str] = mapped_column(String(20), primary_key=True)
+    story_key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    run_id: Mapped[str] = mapped_column(String(40), default="")
+    content_hash: Mapped[str] = mapped_column(String(64), default="")
+
+
+class StoryCode(Base):
+    """The pull request or branch a tester confirmed as a story's new code."""
+    __tablename__ = "work_story_code"
+    project: Mapped[str] = mapped_column(String(20), primary_key=True)
+    story_key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    ref: Mapped[str] = mapped_column(String(200))
+    sha: Mapped[str] = mapped_column(String(60), default="")
+    number: Mapped[int] = mapped_column(Integer, default=0)
+    confirmed_by: Mapped[str] = mapped_column(String(80), default="")
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class ConfirmedReply(Base):
+    """A product owner's Jira reply a tester confirmed as an answer."""
+    __tablename__ = "work_confirmed_replies"
+    project: Mapped[str] = mapped_column(String(20), primary_key=True)
+    story_key: Mapped[str] = mapped_column(String(40), primary_key=True)
+    reply_id: Mapped[str] = mapped_column(String(60), primary_key=True)
+    confirmed_by: Mapped[str] = mapped_column(String(80), default="")
+    ts: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+
+
+class TestCycle(Base):
+    __test__ = False
+    __tablename__ = "test_cycles"
+    id: Mapped[str] = _id("cyc_")
+    project: Mapped[str] = mapped_column(String(20), index=True)
+    name: Mapped[str] = mapped_column(String(120))
+    release: Mapped[str] = mapped_column(String(80), default="")
+    created_by: Mapped[str] = mapped_column(String(80), default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    signed_by: Mapped[str] = mapped_column(String(80), default="")
+    signed_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    signoff_note: Mapped[str] = mapped_column(Text, default="")
+
+
+class CycleCase(Base):
+    __tablename__ = "test_cycle_cases"
+    cycle_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    case_id: Mapped[str] = mapped_column(String(40), primary_key=True)
+    assignee: Mapped[str] = mapped_column(String(80), default="")
+    result: Mapped[str] = mapped_column(String(10), default="")          # "" | passed | failed | blocked
+    note: Mapped[str] = mapped_column(Text, default="")

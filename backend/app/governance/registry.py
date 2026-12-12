@@ -41,6 +41,8 @@ def artifacts() -> list[dict]:
     add("tool_registry", APP / "mcp_client" / "servers.yaml")
     add("policy", policy_path(), "policy.yaml")
     add("eval_gate", ROOT_DIR / "evals" / "thresholds.yaml")
+    add("eval_gate", ROOT_DIR / "evals" / "score_contracts.py")
+    add("guardrails", APP / "safety" / "nemo.py")
     for p in sorted((ROOT_DIR / "evals" / "golden").glob("*.json")):
         add("golden_set", p)
     ctx = Path(settings.project_context_file) if settings.project_context_file else ROOT_DIR / "project_context.yaml"

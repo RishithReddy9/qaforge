@@ -2,8 +2,9 @@
 import { Button } from "@/components/ui/button";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useContext, useEffect, useState } from "react";
 import { fmtDate } from "../lib/api";
+import { APPROVAL_POLL_MS, PendingApprovals, type Approval } from "../lib/approvals";
 import { usePoll } from "../lib/usePoll";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -17,12 +18,16 @@ const GATE_HELP: Record<string, string> = {
   bug: "Approve bug before filing in Jira",
   heal: "Approve self-healing fix",
   publish_pr: "Approve pushing the branch and opening the pull request",
-  low_confidence: "Confirm triage category",
+  low_confidence: "Confirm why the test failed",
+  analysis_comment: "Approve the comment before it is posted in Jira",
+  quarantine: "Approve setting this test aside (changes the repository)",
 };
 
 export default function ReviewQueue() {
   const [status, setStatus] = useState("pending");
-  const { data: raw, error } = usePoll<any[]>(`/api/approvals?status=${status === "for me" ? "pending" : status}`, 3000, () => true);
+  const pending = useContext(PendingApprovals);
+  const history = usePoll<Approval[]>(status === "all" ? "/api/approvals?status=all" : null, APPROVAL_POLL_MS, () => !document.hidden);
+  const { data: raw, error } = status === "all" ? history : pending;
   const data = status === "for me" ? raw?.filter((a) => a.can_decide) : raw;
   const router = useRouter();
   const [cur, setCur] = useState(0);
@@ -40,7 +45,7 @@ export default function ReviewQueue() {
   }, [data, cur, router]);
   return (
     <div>
-      <PageHeader title="Review queue" kicker="Human-in-the-loop">
+      <PageHeader title="Approvals" kicker="Waiting for a person">
         {["pending", "for me", "all"].map((s) => (
           <Button key={s} variant={status === s ? "default" : "outline"} aria-pressed={status === s} onClick={() => setStatus(s)}>{s}</Button>
         ))}
@@ -52,18 +57,17 @@ export default function ReviewQueue() {
         return (
           <Verdict tone={waiting.length ? "warn" : "ok"} word={waiting.length ? `${waiting.length} waiting` : "All clear"}
             aside={waiting.length > 0 && <Stat label="You can decide" value={mine} tone={mine ? "amber" : "navy"} hint="the rest need a lead or admin" />}>
-            {waiting.length ? "Agents are paused here. Nothing is published, filed or changed until a person decides." : "Agents pause here before anything is published, filed or changed. Nothing is waiting."}
+            {waiting.length ? "Work is paused here. Nothing is published, filed or changed until a person decides." : "Work pauses here before anything is published, filed or changed. Nothing is waiting."}
           </Verdict>
         );
       })()}
       <Card data-tour="review-list"><CardContent>
-        {!data && !error ? <SkeletonRows rows={4} /> : !data?.length ? <Empty>Nothing waiting. Agents pause here before anything is published, filed or changed.</Empty> : (
-          <Table><TableHeader><TableRow><TableHead>Gate</TableHead><TableHead>What</TableHead><TableHead>Workflow</TableHead><TableHead>Subject</TableHead><TableHead>Status</TableHead><TableHead>Created</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
+        {!data && !error ? <SkeletonRows rows={4} /> : !data?.length ? <Empty>Nothing waiting. Work pauses here before anything is published, filed or changed.</Empty> : (
+          <Table><TableHeader><TableRow><TableHead>Type</TableHead><TableHead>What</TableHead><TableHead>Subject</TableHead><TableHead>Status</TableHead><TableHead>Created</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
             {data.map((a) => (
               <TableRow key={a.id} className={data.indexOf(a) === cur ? "bg-primary-soft/60" : ""} onMouseEnter={() => setCur(data.indexOf(a))}>
-                <TableCell className="py-2.5 pr-3"><Badge variant="amber">{a.gate}</Badge></TableCell>
+                <TableCell className="py-2.5 pr-3"><Badge variant="amber">{a.gate.replace(/_/g, " ").replace("low confidence", "cause")}</Badge></TableCell>
                 <TableCell className="pr-3"><div className="text-heading">{a.title}</div><div className="text-xs text-muted-foreground">{GATE_HELP[a.gate]}</div>{a.request && a.status === "pending" && <div className="mt-1"><Badge variant="indigo">{a.request.by} asked a lead{a.request.note ? `: ${a.request.note}` : ""}</Badge></div>}{a.status === "pending" && a.can_decide === false && !a.request && <div className="mt-1 text-xs text-amber">Needs a lead or admin</div>}</TableCell>
-                <TableCell className="pr-3 text-xs">{a.workflow}</TableCell>
                 <TableCell className="pr-3 text-xs">{a.subject}</TableCell>
                 <TableCell className="pr-3"><Status s={a.status} /></TableCell>
                 <TableCell className="pr-3 text-xs text-muted-foreground">{fmtDate(a.created_at)}</TableCell>

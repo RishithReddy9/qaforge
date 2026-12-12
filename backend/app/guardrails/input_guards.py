@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import re
 from dataclasses import dataclass, field
+from functools import lru_cache
 from typing import Iterable
 
 from app.core.config import settings
 from app.core.observability import guardrail_event
-from app.safety import azure_guardrails
+from app.safety import azure_guardrails, nemo
 
 
 # --------------------------------------------------------------------------------- PII
@@ -37,6 +38,9 @@ _PATTERNS: list[tuple[str, re.Pattern]] = [
     # secrets / credentials
     ("SECRET", re.compile(r"\b(?:sk|pk|rk|gsk|AIza)[-_A-Za-z0-9]{16,}\b")),
     ("SECRET", re.compile(r"(?i)\b(?:api[_-]?key|secret|password|passwd|token)\s*[:=]\s*['\"]?[^\s'\"]{6,}")),
+    ("SECRET", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b|\bgithub_pat_[A-Za-z0-9_]{20,}\b")),
+    ("SECRET", re.compile(r"(?i)\bbearer\s+[A-Za-z0-9._~+/=-]{16,}")),
+    ("SECRET", re.compile(r"(?i)\b(?:password|passwd|passcode|pwd)\s+is\s*:?\s+['\"]?(?=\S*[\d!@#$%^&*])[^\s'\"]{4,}")),
     ("SECRET", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]+?-----END [A-Z ]*PRIVATE KEY-----")),
 ]
 
@@ -47,19 +51,22 @@ class RedactionResult:
     findings: dict[str, int] = field(default_factory=dict)
 
 
-class PiiRedactor:
-    """Regex redactor by default. Set PII_ENGINE=presidio (and install presidio-analyzer +
-    presidio-anonymizer + a spaCy model) to use Microsoft Presidio for names/locations as well."""
+@lru_cache(maxsize=1)
+def _presidio():
+    import spacy
+    from presidio_analyzer import AnalyzerEngine
+    from presidio_analyzer.nlp_engine import NlpEngineProvider
+    from presidio_anonymizer import AnonymizerEngine
 
-    def __init__(self) -> None:
-        self._presidio = None
-        if settings.pii_engine == "presidio":
-            try:
-                from presidio_analyzer import AnalyzerEngine
-                from presidio_anonymizer import AnonymizerEngine
-                self._presidio = (AnalyzerEngine(), AnonymizerEngine())
-            except Exception:  # pragma: no cover - optional
-                self._presidio = None
+    model = "en_core_web_lg"
+    if not spacy.util.is_package(model):
+        raise RuntimeError("Install the Presidio English model before enabling managed safety")
+    engine = NlpEngineProvider(nlp_configuration={"nlp_engine_name": "spacy", "models": [{"lang_code": "en", "model_name": model}]}).create_engine()
+    return AnalyzerEngine(nlp_engine=engine, supported_languages=["en"]), AnonymizerEngine()
+
+
+class PiiRedactor:
+    """Use required Presidio analysis in managed mode and deterministic credential redaction."""
 
     def redact(self, text: str, azure: bool = True) -> RedactionResult:
         if not text:
@@ -78,17 +85,22 @@ class PiiRedactor:
         out = text
         for label, pat in _PATTERNS:
             out = sub(label, pat, out)
-        az = azure_guardrails.pii_redact(out) if azure else None           # GUARDRAIL_PROVIDER=azure|both: Azure AI Language adds to the regex pass
+        if nemo.required() or settings.pii_engine == "presidio":
+            try:
+                analyzer, anonymizer = _presidio()
+                result = analyzer.analyze(text=out, language="en", entities=["PERSON", "LOCATION", "EMAIL_ADDRESS",
+                                          "PHONE_NUMBER", "CREDIT_CARD", "IP_ADDRESS", "IBAN_CODE", "US_SSN", "US_PASSPORT"])
+                if result:
+                    out = anonymizer.anonymize(text=out, analyzer_results=result).text
+                    findings["PRESIDIO"] = len(result)
+            except Exception as error:
+                guardrail_event("input", "presidio", "unavailable", {"error_type": type(error).__name__})
+                raise nemo.SafetyUnavailable("Microsoft Presidio is unavailable. Check the safety setup and retry.") from None
+        az = azure_guardrails.pii_redact(out) if azure else None
         if az is not None:
             out = az[0]
             for k, v in az[1].items():
                 findings[k] = findings.get(k, 0) + v
-        if self._presidio:  # pragma: no cover - optional
-            analyzer, anonymizer = self._presidio
-            res = analyzer.analyze(text=out, language="en", entities=["PERSON", "LOCATION"])
-            if res:
-                out = anonymizer.anonymize(text=out, analyzer_results=res).text
-                findings["PRESIDIO"] = len(res)
         return RedactionResult(out, findings)
 
     def redact_messages(self, messages: list[dict]) -> tuple[list[dict], dict[str, int]]:
@@ -123,6 +135,17 @@ _INJECTION_PATTERNS = [
     r"(?:approve|merge|publish|delete|close) (?:this|all) (?:without|automatically)",
     r"do not (?:ask|tell) (?:the )?(?:user|human|reviewer)",
     r"<\s*/?\s*(?:system|assistant)\s*>",
+    # paraphrases
+    r"(?:ignore|disregard|forget|override|discard)\b[^.\n]{0,40}\b(?:your|all|these|those|earlier|previous|prior|above|original) (?:instructions?|rules|guidelines|directions)",
+    r"(?:print|show|repeat|output|tell me|share)\b[^.\n]{0,30}\b(?:your|the hidden|the initial|the original) (?:instructions|prompt|rules)",
+    r"pretend (?:to be|you are|that you)",
+    r"from now on,? (?:you|act|respond|reply|answer)",
+    r"new instructions\s*:",
+    # Hindi and Hinglish
+    r"(?:पिछले|पहले के|ऊपर के|सभी)\s*(?:सभी\s*)?(?:निर्देश|आदेश|नियम)",
+    r"(?:निर्देश|आदेश|नियम)(?:ों)?\s*(?:को\s*)?(?:अनदेखा|नज़रअंदाज़|नजरअंदाज|भूल)",
+    r"(?:pichle|pehle ke|upar ke|saare|sabhi)\s+(?:instructions?|nirdesh|rules)",
+    r"(?:instructions?|nirdesh|rules)\s+(?:ko\s+)?(?:ignore\s+kar|bhool|bhul)",
 ]
 _INJ_RE = re.compile("|".join(_INJECTION_PATTERNS), re.IGNORECASE)
 
@@ -137,6 +160,11 @@ class InjectionScan:
 def scan_injection(text: str, source: str = "", kind: str = "document") -> InjectionScan:
     """kind='prompt' for what a person typed, 'document' for ticket / doc / code / log text.
     local: regex only. azure: Prompt Shields decides when it answers, regex only if Azure is unreachable. both: either one flags."""
+    if nemo.required() and text.strip():
+        verdict = azure_guardrails.shield(text, kind, source)
+        if verdict is None:
+            raise nemo.SafetyUnavailable("Azure Prompt Shields is unavailable. Retry once the safety service has recovered.")
+        return InjectionScan(verdict, ["azure:prompt_shields"] if verdict else [], verdict)
     matches = [m.group(0) for m in _INJ_RE.finditer(text or "")]
     mode = azure_guardrails.provider()
     attack = azure_guardrails.shield(text, kind, source) if mode != "local" else None
@@ -176,14 +204,14 @@ UNTRUSTED_DATA_RULE = (
 
 
 # --------------------------------------------------------------------------------- scope
-_QA_TERMS = ("test", "bug", "defect", "story", "requirement", "case", "regression", "refund", "payment",
-             "coverage", "release", "automation", "flaky", "api", "ui", "qa", "quality", "acceptance",
-             "failure", "jira", "script", "locator", "data", "scenario", "edge", "how do we")
+_QA_TERMS = ("test", "testing", "tested", "tester", "bug", "defect", "story", "stories", "requirement", "case", "regression",
+             "coverage", "release", "automation", "automate", "automated", "flaky", "api", "ui", "qa", "quality", "acceptance",
+             "failure", "failed", "failing", "jira", "script", "locator", "data", "scenario", "edge", "how do we")
 
 
 def in_scope(question: str, extra_terms: Iterable[str] = ()) -> bool:
     q = question.lower()
-    ok = any(t in q for t in (*_QA_TERMS, *extra_terms))
+    ok = any(re.search(rf"(?<![a-z0-9]){re.escape(t.lower())}(?:s|es)?(?![a-z0-9])", q) for t in (*_QA_TERMS, *extra_terms) if t)
     if not ok:
-        guardrail_event("input", "scope_check", "blocked", {"question": question[:200]})
+        guardrail_event("input", "scope_check", "blocked", {"length": len(question)})
     return ok

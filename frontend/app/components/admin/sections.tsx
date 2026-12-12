@@ -21,18 +21,13 @@ export function Agents() {
   return (
     <Card><CardHeader><CardTitle>Agent roster (specs are version-controlled YAML)</CardTitle></CardHeader><CardContent>
       <ErrorNote error={error} />
-      <Table><TableHeader><TableRow><TableHead>Agent</TableHead><TableHead>Responsibility</TableHead><TableHead>Tier</TableHead><TableHead>Tools allowlist</TableHead><TableHead>Autonomy</TableHead><TableHead>Runs</TableHead><TableHead>Tokens</TableHead><TableHead>Errors</TableHead><TableHead>Enabled</TableHead></TableRow></TableHeader><TableBody>
+      <Table><TableHeader><TableRow><TableHead>Agent</TableHead><TableHead>Responsibility</TableHead><TableHead>Tier</TableHead><TableHead>Tools allowlist</TableHead><TableHead>Runs</TableHead><TableHead>Tokens</TableHead><TableHead>Errors</TableHead><TableHead>Enabled</TableHead></TableRow></TableHeader><TableBody>
         {data?.map((a) => (
           <TableRow key={a.agent} className="align-top">
             <TableCell className="py-2 pr-2 font-medium text-heading whitespace-nowrap">{a.agent.replace(/_/g, " ")}<div className="text-[10px] text-muted-foreground">v{a.version}</div></TableCell>
             <TableCell className="pr-2 text-xs max-w-xs">{a.description}</TableCell>
             <TableCell className="pr-2"><Badge variant="indigo">{a.model_tier}</Badge></TableCell>
             <TableCell className="pr-2 text-[10px] font-mono text-muted-foreground max-w-[220px]">{a.mcp_tools.join(", ")}</TableCell>
-            <TableCell className="pr-2">
-              <NativeSelect className="border border-border rounded px-1 py-0.5 text-xs" value={a.autonomy_effective} onChange={(e) => patch(a.agent, { autonomy: e.target.value })}>
-                {["L1", "L2", "L3"].map((l) => <option key={l}>{l}</option>)}
-              </NativeSelect>
-            </TableCell>
             <TableCell className="pr-2 text-xs">{a.runs}</TableCell>
             <TableCell className="pr-2 text-xs">{a.tokens.toLocaleString()}</TableCell>
             <TableCell className="pr-2 text-xs">{a.errors}</TableCell>
@@ -40,7 +35,7 @@ export function Agents() {
           </TableRow>
         ))}
       </TableBody></Table>
-      <div className="text-xs text-muted-foreground mt-3">L1 = suggest only · L2 = act with approval · L3 = act and notify (reversible actions). The kill switch blocks the agent and all its tool calls immediately.</div>
+      <div className="text-xs text-muted-foreground mt-3">Anything that writes to an outside system needs a person’s approval (rerunning a CI job is the exception). The kill switch blocks the agent and all its tool calls immediately.</div>
     </CardContent></Card>
   );
 }
@@ -328,7 +323,7 @@ export function Reports() {
   const admin = useMay("admin_actions");
   // [title, what it is, page to view, file downloads]
   const reports: [string, string, string, [string, string][]][] = [
-    ["Release readiness report", "Checks, eval scores and activity", "/api/reports/readiness.html", [["Export PDF", "/api/reports/readiness.pdf"]]],
+    ["AI system checklist", "Checks, eval scores and activity", "/api/reports/readiness.html", [["Export PDF", "/api/reports/readiness.pdf"]]],
     ["AI system card", "What the agents do and how they are controlled", "/api/reports/system-card.html", [["Export PDF", "/api/reports/system-card.pdf"]]],
     ...(admin ? [["Audit log, last 30 days", "Who did what, and when", "", [["Export PDF", "/api/reports/audit.pdf"], ["CSV", "/api/reports/audit.csv"]]] as [string, string, string, [string, string][]]] : []),
   ];

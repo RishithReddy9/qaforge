@@ -105,8 +105,13 @@ class AzureClient:
 
     def shield(self, prompt: str, documents: list[str]) -> ShieldResult:
         d = self._cs("/contentsafety/text:shieldPrompt", {"userPrompt": prompt, "documents": documents})
-        return ShieldResult(bool((d.get("userPromptAnalysis") or {}).get("attackDetected")),
-                            [bool(x.get("attackDetected")) for x in d.get("documentsAnalysis") or []])
+        prompt_attack = (d.get("userPromptAnalysis") or {}).get("attackDetected")
+        document_attacks = [item.get("attackDetected") for item in d.get("documentsAnalysis") or []]
+        if not isinstance(prompt_attack, bool) or len(document_attacks) != len(documents) or not all(
+            isinstance(detected, bool) for detected in document_attacks
+        ):
+            raise ValueError("Prompt Shields returned incomplete analysis")
+        return ShieldResult(prompt_attack, document_attacks)
 
     def moderate(self, text: str) -> dict[str, int]:
         d = self._cs("/contentsafety/text:analyze", {"text": text[:10000], "categories": ["Hate", "SelfHarm", "Sexual", "Violence"],
@@ -179,7 +184,9 @@ def language_ready() -> bool:
 
 
 def uses_azure() -> bool:
-    return provider() != "local"
+    from app.safety.nemo import required
+
+    return required() or provider() != "local"
 
 
 def _c() -> AzureGuardrailClient:
@@ -191,11 +198,14 @@ def status() -> dict:
 
 
 def _enabled(service: str) -> bool:
+    from app.safety.nemo import required
+
     if not uses_azure():
         return False
     ok = content_safety_ready() if service == "content_safety" else language_ready()
     if not ok:
-        _warn_once(service, f"GUARDRAIL_PROVIDER={provider()} but Azure {service} is not configured: using local guards for it")
+        _warn_once(service, f"Azure {service} is not configured" if required() else
+                   f"GUARDRAIL_PROVIDER={provider()} but Azure {service} is not configured: using local guards for it")
     return ok
 
 
@@ -217,7 +227,9 @@ def decision(layer: str, rule: str, outcome: str, target: str, **details: Any) -
 
 
 def _unavailable(layer: str, rule: str, target: str, e: Exception) -> None:
-    decision(layer, rule, "fallback", target, reason="azure_unreachable_using_local_guards", error=f"{type(e).__name__}: {str(e)[:160]}")
+    from app.safety.nemo import required
+
+    decision(layer, rule, "unavailable" if required() else "fallback", target, error_type=type(e).__name__)
 
 
 def _cached(key: tuple, fn: Callable[[], Any]) -> tuple[Any, bool]:
@@ -246,6 +258,12 @@ def shield(text: str, kind: str, source: str) -> Optional[bool]:
     safe = _scrub(text)
     parts = _chunks(safe, SHIELD_CHUNK)
     truncated = len(parts) > SHIELD_MAX_CALLS
+    if truncated:
+        from app.safety.nemo import required
+
+        if required():
+            decision(layer, "prompt_shields", "unavailable", source, reason="content_exceeds_scan_limit")
+            return None
     try:
         attack = False
         hit_cache = True

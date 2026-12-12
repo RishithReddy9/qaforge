@@ -1,0 +1,11 @@
+agent: question_resolver
+version: 1.0.0
+description: Checks whether project documents already answer a question.
+model_tier: fast
+input_schema: Text
+output_schema: ResolutionBatch
+rag_scopes: []
+mcp_tools: []
+guardrails:
+- pii_redact
+evals: []

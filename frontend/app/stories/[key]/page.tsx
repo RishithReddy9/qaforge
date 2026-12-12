@@ -4,6 +4,8 @@ import { use, useState } from "react";
 import { useRouter } from "next/navigation";
 import { currentUser, fmtDate, send } from "../../lib/api";
 import Assumptions from "./Assumptions";
+import { StoryPath } from "../../components/StoryPath";
+import { useMay } from "../../lib/auth";
 import { AutomateButton, AutomationBadge } from "../../components/Automation";
 import { useToast } from "../../lib/toast";
 import { usePoll } from "../../lib/usePoll";
@@ -21,6 +23,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
   const { data: library } = usePoll<any>("/api/tests", 8000, () => true);
   const [busy, setBusy] = useState(false);
   const { toast } = useToast();
+  const admin = useMay("admin_actions");
 
   const start = async () => {
     setBusy(true);
@@ -40,6 +43,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
         <AutomateButton storyKey={key} cases={mine} />
       </PageHeader>
       <ErrorNote error={error} />
+      <StoryPath storyKey={key} />
       {mine.length > 0 && (
         <Card className="mb-5"><CardHeader><CardTitle>{`Published test cases (${mine.length})`}</CardTitle></CardHeader><CardContent>
           <Table><TableHeader><TableRow><TableHead>Case</TableHead><TableHead>Title</TableHead><TableHead>Execution</TableHead><TableHead>Result</TableHead></TableRow></TableHeader><TableBody>
@@ -56,7 +60,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
         </CardContent></Card>
       )}
       <div className="grid lg:grid-cols-3 gap-5">
-        <Card className="lg:col-span-2"><CardHeader><CardTitle>Story (from Jira via MCP)</CardTitle></CardHeader><CardContent>
+        <Card className="lg:col-span-2"><CardHeader><CardTitle>Story from Jira</CardTitle></CardHeader><CardContent>
           {!issue ? <Empty>Loading…</Empty> : (
             <div className="space-y-4 text-sm">
               <div className="flex gap-2"><Badge variant="indigo">{issue.status}</Badge><Badge>{issue.module}</Badge></div>
@@ -88,7 +92,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
               )}
               {req?.clarifications?.length > 0 && (
                 <div>
-                  <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">PO clarifications</div>
+                  <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-2">Product owner answers</div>
                   <ul className="list-disc pl-5">{req.clarifications.map((c: any) => <li key={c.id}><b>{c.question}</b> — {c.answer}</li>)}</ul>
                 </div>
               )}
@@ -108,7 +112,7 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
                 ))}
               </ul>
             )}
-            {cov?.graph?.edges?.length > 0 && (
+            {admin && cov?.graph?.edges?.length > 0 && (
               <div className="mt-4">
                 <div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Traceability graph</div>
                 <ul className="text-[11px] font-mono text-muted-foreground max-h-40 overflow-auto">
@@ -117,11 +121,11 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
               </div>
             )}
           </CardContent></Card>
-          <Card><CardHeader><CardTitle>QAForge runs</CardTitle></CardHeader><CardContent>
+          <Card><CardHeader><CardTitle>Activity</CardTitle></CardHeader><CardContent>
             {!data?.runs?.length ? <Empty>No runs yet.</Empty> : (
-              <Table><TableHeader><TableRow><TableHead>Run</TableHead><TableHead>Status</TableHead><TableHead>Started</TableHead></TableRow></TableHeader><TableBody>
+              <Table><TableHeader><TableRow><TableHead>Details</TableHead><TableHead>Status</TableHead><TableHead>Started</TableHead></TableRow></TableHeader><TableBody>
                 {data.runs.map((r: any) => (
-                  <TableRow key={r.id}><TableCell className="py-2 pr-2"><Link className="text-primary text-xs font-mono" href={`/runs/${r.id}`}>{r.id}</Link></TableCell>
+                  <TableRow key={r.id}><TableCell className="py-2 pr-2"><Link className="text-primary text-xs font-mono" href={`/runs/${r.id}`}>{admin ? r.id : "Open"}</Link></TableCell>
                     <TableCell className="pr-2"><Status s={r.status} /></TableCell><TableCell className="text-xs text-muted-foreground">{fmtDate(r.started_at)}</TableCell></TableRow>
                 ))}
               </TableBody></Table>

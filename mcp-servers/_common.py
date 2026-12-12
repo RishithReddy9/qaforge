@@ -1,4 +1,4 @@
-"""Shared helpers for the mock MCP servers: JSON state that persists under data/mock_state/."""
+"""Shared helpers for the MCP tool servers: workspace mapping and small JSON state under data/mock_state/."""
 from __future__ import annotations
 
 import contextvars
@@ -81,15 +81,7 @@ def ws() -> Optional[dict]:
     return _ws.get()
 
 
-def ws_is_default() -> bool:
+def ws_value(field: str, env: str) -> str:
+    """Use the saved mapping for app calls. Standalone connector scripts may supply an explicit environment value."""
     c = _ws.get()
-    return c is None or bool(c.get("is_default"))
-
-
-def ws_value(field: str, env: str, default: str = "") -> str:
-    """The workspace's value. Only the default workspace falls back to .env: any other workspace with a blank field gets
-    '' so it can never reach another workspace's project or repository."""
-    c = _ws.get()
-    if c is not None and c.get(field):
-        return str(c[field])
-    return os.getenv(env, default) if ws_is_default() else ""
+    return str(c.get(field) or "") if c is not None else os.getenv(env, "")

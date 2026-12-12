@@ -29,8 +29,8 @@ from pydantic import BaseModel
 
 from app.core.config import settings
 from app.core.observability import current_run, guardrail_event, span
-from app.safety import agent_limits
-from app.guardrails.input_guards import redactor
+from app.safety import agent_limits, nemo
+from app.guardrails.input_guards import redactor, scan_injection
 from app.guardrails.output_guards import SchemaError, validate_schema
 from app.llm import pricing
 from app.llm.providers import get_provider, is_content_filter, is_external, is_retriable, is_unavailable
@@ -143,6 +143,16 @@ def _cache_key(model_ref: str, messages: list[dict], schema: Optional[Type[BaseM
     return hashlib.sha256(raw.encode()).hexdigest()
 
 
+def _keep_internal() -> bool:
+    try:
+        from app.work.settings import keep_data_internal
+    except ImportError:
+        return False
+    from app.workspaces.context import active_key
+    ctx = current_run.get()
+    return bool(keep_data_internal((ctx.project if ctx else "") or active_key()))
+
+
 class LLMGateway:
     # ------------------------------------------------------------------------------ chat
     def complete(self, *, tier: str, messages: list[dict], schema: Optional[Type[BaseModel]] = None,
@@ -157,8 +167,27 @@ class LLMGateway:
             guardrail_event("action", "token_budget", "blocked", {"used": ctx.tokens_used, "budget": ctx.token_budget})
             raise BudgetExceeded(f"Run token budget exceeded ({ctx.tokens_used}/{ctx.token_budget})")
 
+        if not sensitive:
+            sensitive = _keep_internal()          # workspace setting: its data stays on internal providers
+
         # Input guardrail: redact PII / secrets before text reaches ANY model (internal or external)
         safe_messages, _ = redactor.redact_messages(messages)
+        if nemo.required():
+            user_parts = []
+            for message in safe_messages:
+                if message.get("role") == "system":
+                    continue
+                content = message.get("content", "")
+                if not isinstance(content, str):
+                    raise nemo.SafetyUnavailable("This input format cannot be screened by the safety services.")
+                documents = re.findall(r"<untrusted_data\b[^>]*>(.*?)</untrusted_data>", content, flags=re.DOTALL)
+                prompt = re.sub(r"<untrusted_data\b[^>]*>.*?</untrusted_data>", "", content, flags=re.DOTALL)
+                if any(scan_injection(document, agent, "document").blocked for document in documents):
+                    raise ContentBlocked("Azure Prompt Shields blocked project content. Review the source before retrying.")
+                user_parts.append(prompt)
+            prompt = "\n".join(user_parts)
+            if scan_injection(prompt, agent, "prompt").blocked or not nemo.allows(prompt, "input", agent):
+                raise ContentBlocked("The safety policy blocked this request. Review the supplied content before retrying.")
         if schema is not None:
             safe_messages = [{"role": "system", "content": _schema_instruction(schema)}, *safe_messages]
 
@@ -214,6 +243,18 @@ class LLMGateway:
                             raise LLMError(f"{ref} failed with a non-retriable error (no fallback): {e}",
                                            attempts) from e
                         break  # a fallback model itself is broken (e.g. retired id) → try the next one
+                    if nemo.required():
+                        try:
+                            redacted = redactor.redact(res.text)
+                            allowed = not redacted.findings.get("SECRET") and nemo.allows(redacted.text, "output", agent)
+                        except nemo.SafetyUnavailable:
+                            self._record(agent, tier, provider_name, ref, attempts, external, sensitive, res.tokens_in,
+                                         res.tokens_out, res.latency_ms, res.cost_usd, res.cache_hit, "error", "safety check unavailable")
+                            raise
+                        if not allowed:
+                            self._record(agent, tier, provider_name, ref, attempts, external, sensitive, res.tokens_in,
+                                         res.tokens_out, res.latency_ms, res.cost_usd, res.cache_hit, "blocked", "NeMo blocked output")
+                            raise ContentBlocked("NeMo Guardrails withheld this response. Review the task before retrying.")
                     res.attempts = attempts + [{"model": ref, "ok": True}]
                     res.fallback_used = idx > 0
                     reason = "; ".join(a.get("error") or a.get("skipped", "") for a in attempts)
@@ -221,7 +262,7 @@ class LLMGateway:
                                  res.tokens_out, res.latency_ms, res.cost_usd, res.cache_hit, "ok", "",
                                  fallback_used=res.fallback_used, fallback_reason=reason)
                     sp.update(provider=provider_name, model=model, fallback=res.fallback_used,
-                              tokens_in=res.tokens_in, tokens_out=res.tokens_out, cache_hit=res.cache_hit)
+                              tokens_in=res.tokens_in, tokens_out=res.tokens_out, cost_usd=res.cost_usd, cache_hit=res.cache_hit)
                     if ctx:
                         ctx.tokens_used += res.tokens_in + res.tokens_out
                     return res
@@ -283,6 +324,7 @@ class LLMGateway:
             raise EmbeddingUnavailable("GenAI Lab is not configured (GENAILAB_BASE_URL / GENAILAB_API_KEY)")
         safe = [redactor.redact(t).text[:24000] for t in texts]
         vectors: list[list[float]] = []
+        t0 = time.perf_counter()
         with span("embed", "llm", model=ref, n=len(texts)):
             try:
                 for i in range(0, len(safe), 64):
@@ -291,12 +333,24 @@ class LLMGateway:
             except Exception as e:  # noqa: BLE001
                 raise EmbeddingUnavailable(f"{ref}: {type(e).__name__}: {e}") from e
         arr = np.asarray(vectors, dtype=np.float32)
+        tokens = sum(len(t) for t in safe) // 4            # estimated: about four characters per token
+        self._record("", "embedding", provider_name, model, [], is_external(provider_name), False, tokens, 0,
+                     int((time.perf_counter() - t0) * 1000), pricing.cost_of(ref, tokens, 0), False, "ok", "")
         return arr, ref
 
     def transcribe(self, filename: str, data: bytes) -> str:
-        provider_name, model = split_ref(load_config()["speech_to_text"]["primary"])
+        if nemo.required():
+            raise nemo.SafetyUnavailable("Use a typed report. Voice input cannot be redacted before transcription in managed safety mode.")
+        ref = load_config()["speech_to_text"]["primary"]
+        provider_name, model = split_ref(ref)
+        if is_external(provider_name) and (_keep_internal() or not settings.allow_external_fallback):
+            raise ValueError("Speech to text would send audio to an external provider, which this workspace does not allow.")
+        t0 = time.perf_counter()
         with span("transcribe", "llm", model=model):
-            return get_provider(provider_name).transcribe(model, filename, data)
+            text = get_provider(provider_name).transcribe(model, filename, data)
+        self._record("", "speech_to_text", provider_name, model, [], is_external(provider_name), False, 0, 0,
+                     int((time.perf_counter() - t0) * 1000), pricing.cost_of(ref, 0, 0), False, "ok", "")
+        return text
 
     # -------------------------------------------------------------------- persistence
     def _record(self, agent, tier, provider, model, attempts, external, sensitive, tin, tout, latency, cost,

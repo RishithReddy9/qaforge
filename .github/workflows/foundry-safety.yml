@@ -11,6 +11,9 @@ concurrency:
   group: foundry-safety
   cancel-in-progress: false
 
+env:
+  EVAL_PROJECT: PAY
+
 jobs:
   foundry:
     name: Foundry safety evals and red team
@@ -41,7 +44,7 @@ jobs:
           git config --global user.name "QAForge CI" && git config --global user.email "ci@localhost"
           mkdir -p "$QAFORGE_DATA_DIR"
           python seed/build_seed.py
-          python scripts/dev.py ingest
+          python evals/demo_data.py     # Jira/CI test doubles + sample app
       - name: Run safety evaluations and the red-teaming agent
         env:
           QAFORGE_DATA_DIR: ${{ runner.temp }}/qaforge-data

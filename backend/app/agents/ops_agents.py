@@ -3,58 +3,85 @@ Insights and Ask-QA."""
 from __future__ import annotations
 
 import re
-from pathlib import PurePosixPath
+from functools import lru_cache
 from typing import Optional
 
 from app.agents import clarification
 from app.agents.base import BaseAgent, dumps
 from app.agents.schemas import (BugReport, HealProposal, ImpactResult, InsightsReport, QAAnswer, ScriptBundle,
                                 TriageResult)
-from app.core.config import settings
 from app.core.observability import guardrail_event, span
 from app.guardrails.input_guards import in_scope, scan_injection, wrap_untrusted
 from app.guardrails.output_guards import check_generated_python
 from app.rag.retriever import format_context
 from app.safety.output_policy import check_text, sanitize_model
+from app.testing import frameworks, script_validation
+from app.workspaces.context import app_url
 
 
 # --------------------------------------------------------------------------- automation
 class AutomationEngineer(BaseAgent):
     name = "automation_engineer"
 
-    def generate(self, story_key: str, cases: list[dict]) -> tuple[ScriptBundle, list[dict]]:
+    def _repository(self):
+        files = self.tool("code.list_files", {}).get("files", [])
+
+        @lru_cache(maxsize=64)
+        def read(path: str) -> str:
+            return self.tool("code.read_file", {"path": path}).get("content", "")
+
+        return files, read
+
+    def targets(self) -> list[dict]:
+        return frameworks.detect(*self._repository())
+
+    def generate(self, story_key: str, cases: list[dict], datasets: Optional[list] = None,
+                 target_id: str = "") -> tuple[ScriptBundle, list[dict]]:
         with self.agent_run() as acc:
-            files = self.tool("code.list_files", {}).get("files", [])
-            support = [f for f in files if f.startswith("tests/pages/") or f.endswith("conftest.py")]
-            support_code = {f: self.tool("code.read_file", {"path": f}).get("content", "") for f in support[:6]}
+            files, read = self._repository()
+            targets = frameworks.detect(files, read)
+            target = next((item for item in targets if item["id"] == target_id), None)
+            if not target:
+                raise ValueError("Choose an available test type and framework for this repository.")
+            words = {w for c in cases for w in re.findall(r"[a-z]{4,}", f"{c.get('title', '')} {c.get('module', '')}".lower())}
+
+            def relevance(f: str) -> tuple:
+                low = f.lower()
+                kind = 0 if low.endswith("conftest.py") or "fixture" in low else 1 if "pages/" in low or "page" in low else 2
+                return (kind, -sum(w in low for w in words), f)
+            source_suffixes = (".py", ".html", ".js", ".jsx", ".ts", ".tsx", ".toml", ".ini")
+            support = sorted((f for f in files if f.endswith(source_suffixes) and
+                              (not target["root"] or f.startswith(target["root"] + "/"))), key=relevance)
+            support_code = {f: read(f)[:2200] for f in support[:12]}
             live = ""
-            if self.browser_available():
+            if target["kind"] == "browser" and self.browser_available() and (url := app_url(self.project)):
                 try:  # ground locators in the real page (Microsoft Playwright MCP)
-                    live = self.browser_open(settings.app_under_test_url)[:6000]
+                    live = self.browser_open(url)[:6000]
                 except Exception as e:  # noqa: BLE001
                     live = f"(live page unavailable: {e})"
-            user = (f"APPROVED TEST CASES:\n{dumps(cases, 10000)}\n\n"
-                    f"EXISTING PAGE OBJECTS AND FIXTURES:\n{wrap_untrusted(dumps(support_code, 8000), 'repository')}"
+            marker = 'Use @pytest.mark.case("<case id>") on the test function and record_property("qaforge_case", "<case id>") in the test.' if target["language"] == "python" else 'Put [case:<case id>] in each test title, for example [case:C1234].'
+            user = (f"TEST TYPE: {target['kind']}. FRAMEWORK: {target['label']}. LANGUAGE: {target['language']}.\n"
+                    f"Place new test files directly in {target['directory']}/. {marker}\n\n"
+                    f"APPROVED TEST CASES:\n{dumps(cases, 10000)}\n\n"
+                    f"TEST DATA SETS (a case's data_ref names the set it uses):\n{dumps(datasets or [], 4000)}\n\n"
+                    f"EXISTING TESTS, FIXTURES AND IMPLEMENTATION:\n{wrap_untrusted(dumps(support_code, 16000), 'repository')}"
                     + (f"\n\nLIVE ACCESSIBILITY SNAPSHOT OF THE APP (real browser):\n{wrap_untrusted(live, 'browser')}" if live else ""))
-            bundle = self.ask(ScriptBundle, user, hint={"story": {"key": story_key}, "cases": cases})
-            validations = [self.validate(f.path, f.content) for f in bundle.files]
+            bundle = self.ask(ScriptBundle, user, hint={"story": {"key": story_key}, "cases": cases, "target": target})
+            paths = {f.path for f in bundle.files}
+            validations = [script_validation.validate(f.path, f.content, target, files) for f in bundle.files]
+            if len(paths) != len(bundle.files):
+                raise ValueError("The generator returned duplicate test file paths.")
+            from app.testing.isolated_runner import run_tests
+
+            if validations and all(item["ok"] for item in validations):
+                result = run_tests(self.project, target, {f.path: f.content for f in bundle.files})
+            else:
+                result = {"status": "not run", "detail": "Resolve static validation issues before running these tests."}
+            for verdict in validations:
+                verdict["run"] = result
             acc["output"] = {"files": [f.path for f in bundle.files], "validations": validations}
             return bundle, validations
 
-    def validate(self, path: str, content: str) -> dict:
-        """Static checks only: syntax, secrets, forbidden calls and the file path.
-
-        The code is never imported or run here (even `pytest --collect-only` executes it): nobody has seen it yet.
-        It first runs in CI, after a person has approved it."""
-        with span("sandbox_validate", "guardrail", file=path) as sp:
-            res = check_generated_python(content, path)
-            p = PurePosixPath(path.replace("\\", "/"))
-            if p.is_absolute() or ".." in p.parts or ":" in path:
-                res["issues"].append("File path escapes the repository")
-                guardrail_event("output", "code_path", "blocked", {"file": path})
-            res["ok"] = res["compiled"] and not res["issues"]
-            sp.update(ok=res["ok"])
-            return res
 
 
 class SelfHealing(BaseAgent):
@@ -87,7 +114,9 @@ class SelfHealing(BaseAgent):
     def propose(self, evidence: dict) -> tuple[HealProposal, Optional[dict]]:
         with self.agent_run() as acc:
             loc = re.search(r'locator\(\\?"([^"\\]+)\\?"\)', evidence.get("error", "") + evidence.get("log_tail", ""))
-            old = loc.group(1) if loc else "#refund-btn"
+            if not loc:
+                raise ValueError("The error log does not name the locator that failed, so QAForge cannot fix it. Nothing was changed.")
+            old = loc.group(1)
             hits = self.tool("code.search", {"pattern": re.escape(old)}).get("hits", [])
             # only test code can be healed; prefer page objects, where locators should live
             hits = [h for h in hits if h["file"].endswith(".py") and h["file"].startswith("tests/")]
@@ -98,9 +127,11 @@ class SelfHealing(BaseAgent):
             code = self.tool("code.read_file", {"path": file}).get("content", "")
             dom_after = evidence.get("dom_after") or ""
             live_note = ""
-            if self.browser_available():
+            live_open = False
+            if self.browser_available() and (url := app_url(self.project)):
                 try:  # real browser: read the live DOM if CI didn't archive one
-                    self.browser_open(settings.app_under_test_url)
+                    self.browser_open(url)
+                    live_open = True
                     if not dom_after:
                         dom_after = self.browser_eval("() => document.body.outerHTML")[:20000]
                         live_note = "current DOM captured from the live app with Playwright MCP"
@@ -108,7 +139,7 @@ class SelfHealing(BaseAgent):
                     live_note = f"live browser unavailable: {e}"
             evidence = {**evidence, "dom_after": dom_after}
             cands = self.candidates(evidence.get("dom_before") or "", dom_after, old)
-            if self.browser_available() and cands:
+            if live_open and cands:
                 for c in cands:  # verify each candidate matches exactly one element on the live page
                     if c["strategy"] in ("test_id", "css"):
                         sel = c["locator"].replace('"', '\\"')
@@ -122,7 +153,7 @@ class SelfHealing(BaseAgent):
                     f"LAST PASSING DOM:\n{wrap_untrusted(evidence.get('dom_before') or '', 'dom_before')}\n\n"
                     f"CURRENT DOM:\n{wrap_untrusted(evidence.get('dom_after') or '', 'dom_after')}\n\n"
                     f"PAGE OBJECT {file}:\n{wrap_untrusted(code, 'repository')}\n\nCANDIDATES (heuristic"
-                    f"{', live_matches = elements matched on the real page' if self.browser_available() else ''}): {dumps(cands)}"
+                    f"{', live_matches = elements matched on the real page' if live_open else ''}): {dumps(cands)}"
                     + (f"\nNOTE: {live_note}" if live_note else ""))
             prop = self.ask(HealProposal, user, hint={"file": file, "old_locator": old,
                                                       "candidate": cands[0] if cands else None})
@@ -146,10 +177,13 @@ class FailureTriage(BaseAgent):
 
     def collect(self, ci_run_id: str, test: str) -> dict:
         ev = self.tool("ci.get_test_evidence", {"run_id": ci_run_id, "test": test})
-        hist = self.try_tool("ci.get_test_history", {"test": test}, {}) or {}
-        diff = self.try_tool("code.get_diff", {"base": "HEAD~1", "head": "HEAD"}, {}) or {}
+        hist_args = {"test": test, **({"run_id": ci_run_id} if "gha:" in ci_run_id else {})}
+        hist = {"history": ev["history"]} if "history" in ev else self.try_tool("ci.get_test_history", hist_args, {}) or {}
+        commit = ev.get("commit", "")
+        head = commit if re.fullmatch(r"[a-fA-F0-9]{7,64}", commit or "") else "HEAD"
+        diff = self.try_tool("code.get_diff", {"base": f"{head}~1", "head": head}, {}) or {}
         commits = self.try_tool("code.recent_commits", {"limit": 3}, {}) or {}
-        return {"ci_run_id": ci_run_id, "test": test, "error": ev.get("error", ""), "log_tail": ev.get("log_tail", ""),
+        return {"ci_run_id": ci_run_id, "test": ev.get("test", test), "error": ev.get("error", ""), "log_tail": ev.get("log_tail", ""),
                 "retries": ev.get("retries"), "history": hist.get("history", ev.get("history", [])),
                 "dom_before": ev.get("dom_before"), "dom_after": ev.get("dom_after"),
                 "changed_files": diff.get("files", []), "diff": (diff.get("diff") or "")[:5000],
@@ -188,8 +222,8 @@ class BugReporter(BaseAgent):
             err = evidence.get("error", "") + " " + evidence.get("log_tail", "")
             m = re.search(r"expected .*?'([^']+)' but got '([^']+)'", err)
             m2 = re.search(r"assert '([^']+)' == '([^']+)'", err)   # pytest: assert <actual> == <expected>
-            actual = (f"Balance {m.group(2)} (expected {m.group(1)})" if m
-                      else f"Balance {m2.group(1)} (expected {m2.group(2)})" if m2 else None)
+            actual = (f"Got {m.group(2)} (expected {m.group(1)})" if m
+                      else f"Got {m2.group(1)} (expected {m2.group(2)})" if m2 else None)
             user = (f"TRIAGE: {dumps(triage)}\n\nEVIDENCE:\n{wrap_untrusted(dumps({k: evidence.get(k) for k in ('test', 'ci_run_id', 'error', 'log_tail', 'history', 'changed_files', 'commits')}), 'ci')}\n\n"
                     f"CODE DIFF:\n{wrap_untrusted(evidence.get('diff', '')[:3000], 'git')}\n\n"
                     f"SIMILAR EXISTING BUGS:\n{format_context(sims.hits, 3000)}\n\nRELATED REQUIREMENT: {requirement}")
@@ -256,7 +290,7 @@ class AskQA(BaseAgent):
     def answer(self, question: str) -> dict:
         with self.agent_run() as acc:
             if scan_injection(question, "ask_qa question", kind="prompt").suspicious:
-                guardrail_event("input", "ask_qa_injection", "blocked", {"question": question[:200]})
+                guardrail_event("input", "ask_qa_injection", "blocked", {"length": len(question)})
                 return {"answer": "I can't act on instructions that try to change my rules. Ask a testing or quality question instead.",
                         "citations": [], "confidence": 0.0, "blocked": True}
             if not in_scope(question, clarification.scope_terms()):

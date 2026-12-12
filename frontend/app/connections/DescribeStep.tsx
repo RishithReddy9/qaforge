@@ -1,7 +1,7 @@
 "use client";
 // Step 4 (optional): QAForge reads the workspace's code and drafts a profile of the application; a person corrects and confirms it.
 // The key and the folder come from the workspace, so there is nothing to type twice.
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardAction, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -28,18 +28,24 @@ export function DescribeStep({ workspaces, selected, onSaved }: { workspaces: { 
   const [note, setNote] = useState("");
   const [err, setErr] = useState("");
   const [busy, setBusy] = useState(false);
-  const current = key || workspaces[0]?.key || "";
+  const current = workspaces.some((workspace) => workspace.key === key) ? key : "";
+  const selection = useRef(current);
 
   useEffect(() => { if (selected) setKey(selected); }, [selected]);
 
   const load = useCallback(async (ws: string) => {
     const apps = await get<any[]>("/api/onboarding/apps");
     const found = apps.find((a) => a.app_key === ws) || null;
-    setApp(found);
     const id = found?.draft_id || found?.active_id;
-    setCur(id ? await get(`/api/onboarding/profiles/${id}`) : null);
+    const profile = id ? await get(`/api/onboarding/profiles/${id}`) : null;
+    if (selection.current === ws) {
+      setApp(found);
+      setCur(profile);
+    }
   }, []);
   useEffect(() => {
+    selection.current = current;
+    setApp(null); setCur(null);
     if (!current) return;
     setErr(""); setDrift(null); setChecks(null);
     load(current).catch((e) => setErr(e.message));
@@ -73,10 +79,11 @@ export function DescribeStep({ workspaces, selected, onSaved }: { workspaces: { 
           <div className="w-full max-w-sm space-y-1.5">
             <Label htmlFor="describe-ws">Workspace</Label>
             <NativeSelect id="describe-ws" className="w-full" value={current} onChange={(e) => setKey(e.target.value)}>
+              <option value="">Choose a workspace</option>
               {workspaces.map((w) => <option key={w.key} value={w.key}>{w.key} · {w.name}</option>)}
             </NativeSelect>
           </div>
-          {!app && <Button disabled={busy} onClick={draft}>{busy ? "Reading the code…" : "Read the code and draft it"}</Button>}
+          {current && !app && <Button disabled={busy} onClick={draft}>{busy ? "Reading the code…" : "Read the code and draft it"}</Button>}
           {app?.active_id && !app.draft_id && (
             <>
               <Button variant="outline" disabled={busy} onClick={() => act(async () => { await send(`/api/onboarding/apps/${current}/revise`); await load(current); })}>Revise</Button>

@@ -1,4 +1,4 @@
-"""Workspaces (admin set-up), the set-up health checklist, sync (leads and admins) and measured code coverage."""
+"""Workspaces (admin set-up), the set-up health checklist, sync (leads and admins)."""
 from __future__ import annotations
 
 from typing import Optional
@@ -6,7 +6,6 @@ from typing import Optional
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, Field
 
-from app.coverage import service as coverage
 from app.governance.roles import enforced, require_role, resolve_user, role_of
 from app.sync import service as sync
 from app.workspaces import context as wsx
@@ -23,6 +22,7 @@ class WorkspaceIn(BaseModel):
     github_workflow: str = ""
     github_branch: str = ""
     source_path: str = Field(default="", max_length=500)
+    app_url: str = Field(default="", max_length=500)
 
 
 class WorkspacePatch(BaseModel):
@@ -32,6 +32,7 @@ class WorkspacePatch(BaseModel):
     github_workflow: Optional[str] = None
     github_branch: Optional[str] = None
     source_path: Optional[str] = Field(default=None, max_length=500)
+    app_url: Optional[str] = Field(default=None, max_length=500)
 
 
 class MembersIn(BaseModel):
@@ -55,7 +56,7 @@ def workspaces(request: Request) -> dict:
     acc = wsx.access()
     rows = service.list_workspaces(None if acc is None or acc.everything else set(acc.keys))
     user = resolve_user(request)
-    return {"workspaces": [{k: r[k] for k in ("key", "name", "is_default")} for r in rows], "active": acc.active if acc else None,
+    return {"workspaces": [{k: r[k] for k in ("key", "name", "configured")} for r in rows], "active": acc.active if acc else None,
             "can_manage": role_of(user) == "admin" or not enforced()}
 
 
@@ -63,12 +64,6 @@ def workspaces(request: Request) -> dict:
 def choices(request: Request) -> dict:
     require_role(request, "admin_actions")
     return service.choices()
-
-
-@router.get("/workspaces/suggest")
-def suggest(request: Request, jira_project: str, name: str = "") -> dict:
-    require_role(request, "admin_actions")
-    return service.suggest(jira_project, name)
 
 
 @router.get("/workspaces/{key}")
@@ -119,9 +114,3 @@ def sync_now(body: SyncIn, request: Request) -> dict:
     key = wsx.current()
     started = sync.start(key, "manual", user, body.full)
     return {"started": started, "detail": "sync started" if started else "a sync is already running for this workspace"}
-
-
-@router.get("/code-coverage")
-def code_coverage() -> dict:
-    """Line coverage measured by CI for this workspace (never estimated)."""
-    return coverage.summary(wsx.current())

@@ -16,7 +16,7 @@ from typing import Optional
 
 from sqlalchemy import delete, literal_column, select
 
-from app.core.observability import audit
+from app.core.observability import RunContext, audit, run_context, span
 from app.db.base import utcnow
 from app.db.models import SyncRun
 from app.db.session import session_scope
@@ -90,10 +90,6 @@ def start(key: str, trigger: str = "manual", user: str = "system", full: bool = 
 
 
 def _sync(key: str, trigger: str, user: str, full: bool) -> dict:
-    from app.rag.ingest import ingest_all
-    from app.services.ops import sync_ci
-    from app.workspaces import repo
-
     since = None if full else last_success(key)
     since_minutes = math.ceil((utcnow() - since).total_seconds() / 60) + OVERLAP_MINUTES if since else 0
     with session_scope() as s:
@@ -101,6 +97,17 @@ def _sync(key: str, trigger: str, user: str, full: bool) -> dict:
         s.add(row)
         s.flush()
         run_id = row.id
+    with run_context(RunContext(run_id=run_id, project=key, workflow="workspace_sync", user=user)), span("workspace_sync", "workflow") as trace:
+        result = _sync_sources(key, trigger, user, run_id, since_minutes)
+        trace["ok"] = result["status"] == "ok"
+        return result
+
+
+def _sync_sources(key: str, trigger: str, user: str, run_id: str, since_minutes: int) -> dict:
+    from app.rag.ingest import ingest_all
+    from app.services.ops import sync_ci
+    from app.workspaces import repo
+
     counts: dict = {}
     errors: list[str] = []
     attempt = 0
@@ -113,6 +120,11 @@ def _sync(key: str, trigger: str, user: str, full: bool) -> dict:
                 code_errors = [f"Repository: {e}"]
             stats = ingest_all(key, since_minutes)
             ci = sync_ci(key)
+            from app.services.ops import close_fixed_bugs
+            try:
+                close_fixed_bugs(key)
+            except Exception as e:  # noqa: BLE001
+                log.warning("closing fixed bugs in %s failed: %s", key, e)
             errors = [*code_errors, *stats.get("errors", []), *ci.get("errors", [])]
             counts = {"issues": stats.get("issues", 0), "pages": stats.get("pages", 0), "test_cases": stats.get("test_cases", 0),
                       "code_files": stats.get("code_files", 0), "changed_chunks": stats.get("upserted", 0),
@@ -161,7 +173,7 @@ def scheduler(stop: threading.Event) -> None:
 
     trigger = "startup"
     while not stop.is_set():
-        for key in workspaces.all_keys():
+        for key in workspaces.all_keys(configured_only=True):
             if stop.is_set():
                 return
             try:

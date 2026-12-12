@@ -1,11 +1,9 @@
-"""Release gate API: evaluate a change, list runs, override a block, ask for a verdict."""
+"""Test evidence API (paths keep the old "gate" name): evaluate a change, list runs, record a reviewer's note."""
 from __future__ import annotations
 
-import hmac
-import os
 from typing import Optional
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.gate import service
@@ -13,16 +11,6 @@ from app.governance.roles import require_role, resolve_user
 from app.workspaces import context as wsx
 
 router = APIRouter(prefix="/api/gate")
-
-
-def _ci_auth(request: Request) -> None:
-    """If QAFORGE_GATE_TOKEN is set, pipelines must present it. Without it the endpoints rely on the network."""
-    token = os.getenv("QAFORGE_GATE_TOKEN", "")
-    if not token:
-        return
-    given = request.headers.get("authorization", "").removeprefix("Bearer ").strip() or request.headers.get("x-qaforge-gate-token", "")
-    if not hmac.compare_digest(given, token):
-        raise HTTPException(401, "gate token missing or wrong")
 
 
 class EvalIn(BaseModel):
@@ -57,8 +45,6 @@ def policy() -> dict:
 
 @router.post("/evaluate")
 def evaluate(body: EvalIn, request: Request) -> dict:
-    _ci_auth(request)
-    # a pipeline (gate token) may name any workspace; a person only one they belong to
     project = wsx.check(body.project.strip().upper(), "No such workspace") if body.project else wsx.current()
     return _wrap(service.evaluate, project, body.facts, resolve_user(request), body.pr, body.base_ref, body.head_ref)
 
@@ -95,10 +81,3 @@ def override(run_id: str, body: OverrideIn, request: Request) -> dict:
     user = require_role(request, "release_approvers")
     run(run_id)                                               # membership check
     return _wrap(service.override, run_id, user, body.reason)
-
-
-@router.get("/check")
-def check(request: Request, head: str = Query(pattern=r"^[0-9a-fA-F]{7,64}$"), project: str = "") -> dict:
-    _ci_auth(request)
-    key = wsx.check(project.strip().upper(), "No such workspace") if project else wsx.current()
-    return service.check(key, head)

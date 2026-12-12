@@ -1,4 +1,5 @@
 # Quality gate: `python scripts/dev.py check` fails if any metric drops below its threshold.
+# ALL THRESHOLDS ARE PROVISIONAL: they have not been calibrated on real-model runs across more than the demo domain.
 analyst.question_recall: 0.5
 analyst.mismatch_detected: 1.0
 designer.ac_coverage: 1.0

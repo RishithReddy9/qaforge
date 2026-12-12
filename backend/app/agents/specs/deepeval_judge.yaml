@@ -1,0 +1,11 @@
+agent: deepeval_judge
+version: 1.0.0
+description: Scores outputs during evaluations.
+model_tier: judge
+input_schema: Text
+output_schema: JudgeScore
+rag_scopes: []
+mcp_tools: []
+guardrails:
+- pii_redact
+evals: []

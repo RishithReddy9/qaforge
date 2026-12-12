@@ -10,15 +10,18 @@ from typing import TypedDict
 from langgraph.graph import END, START, StateGraph
 from sqlalchemy import delete, select
 
+from app.guardrails.input_guards import wrap_untrusted
 from app.agents import clarification
 from app.agents.design_agents import Critic, RequirementsAnalyst, TestDataAgent, TestDesigner, similarity
 from app.agents.schemas import RunPlan
+from app.core.observability import audit
 from app.db.models import CaseCodeRef, Feedback, Requirement, TestCase, TestCondition, TestDataSet
 from app.db.session import session_scope
 from app.llm.gateway import gateway
 from app.mcp_client.gateway import mcp_gateway
 from app.memory.service import add_episode, learn_from_feedback
 from app.rag.graph import link
+from app.safety.output_policy import check_text
 from app.testing import library
 from app.workflows.engine import bump, gate, register, save_result, set_step
 
@@ -46,6 +49,17 @@ class StoryState(TypedDict, total=False):
     published: list
     summary: dict
     outcome: str
+
+
+def _comment(story_key: str, body: str, approval_id: str) -> None:
+    """A failed or refused comment is recorded, and never loses the work already approved."""
+    try:
+        res = mcp_gateway.call("orchestrator", "jira.add_comment", {"key": story_key, "body": body}, approval_id=approval_id)
+        err = res.get("error") if isinstance(res, dict) else ""
+    except Exception as e:  # noqa: BLE001
+        err = str(e)[:300]
+    if err:
+        audit("orchestrator", "jira_comment_failed", story_key, {"error": err})
 
 
 # --------------------------------------------------------------------------------- nodes
@@ -87,6 +101,9 @@ def analyse(state: StoryState) -> dict:
             r.ambiguity_score = report.ambiguity_score
             r.testability = {a.ac_id: a.score for a in report.acceptance_criteria}
     open_assumptions = [a for a in plan["assumptions"] if a["status"] == "open"]
+    analysis["jira_comment"] = ""
+    analysis["new_code"] = state["ctx"].get("new_code") or {}
+    save_result(state["run_id"], new_code=analysis["new_code"])
     if plan["questions"] or report.mismatches or open_assumptions:
         st = plan["stats"]
         lines = [f"QAForge analysis of {state['story_key']} (ambiguity {report.ambiguity_score:.2f}). "
@@ -100,8 +117,20 @@ def analyse(state: StoryState) -> dict:
             lines.append("Assumptions QAForge will test against unless you correct them (reply with the id):")
             lines += [f"{a['id']}. {a['statement']}" for a in open_assumptions]
         lines += [f"Mismatch: {m.description} — story: {m.story_says}; code: {m.code_says} ({m.code_ref})" for m in report.mismatches]
-        mcp_gateway.call("orchestrator", "jira.add_comment", {"key": state["story_key"], "body": "\n".join(lines)})
+        # posting it is a write to Jira: the next step asks a person to approve this exact text
+        analysis["jira_comment"] = check_text("\n".join(lines), "jira_comment").text
     return {"analysis": analysis}
+
+
+def comment_gate(state: StoryState) -> dict:
+    text = state["analysis"].get("jira_comment")
+    if not text:
+        return {}
+    decision, apr_id = gate(state, "analysis_comment", f"Post the analysis comment on {state['story_key']}",
+                            {"story_key": state["story_key"], "comment": text}, tools=["jira.add_comment"])
+    if decision.get("approve", True) and decision.get("status", "approved") == "approved":
+        _comment(state["story_key"], text, apr_id)
+    return {"gate_counts": bump(state, "analysis_comment")}
 
 
 def clarify_gate(state: StoryState) -> dict:
@@ -111,7 +140,8 @@ def clarify_gate(state: StoryState) -> dict:
     decision, apr_id = gate(state, "clarify", f"Clarify {state['story_key']}: {len(a['questions'])} question(s)",
                             {"story_key": state["story_key"], "questions": a["questions"], "mismatches": a["mismatches"],
                              "assumptions": a.get("assumptions", []), "question_stats": a.get("question_stats", {}),
-                             "ambiguity_score": a["ambiguity_score"], "injection_warnings": a.get("injection_warnings", [])})
+                             "ambiguity_score": a["ambiguity_score"], "injection_warnings": a.get("injection_warnings", []),
+                             "new_code": a.get("new_code", {})})
     given = decision.get("answers", [])
     qmap = {q["id"]: q for q in a["questions"]}
     assumptions = [dict(x) for x in a.get("assumptions", [])]
@@ -138,8 +168,12 @@ def clarify_gate(state: StoryState) -> dict:
     clarification.save_assumptions(state["project"], state["story_key"], state["run_id"], assumptions)
     with session_scope() as s:
         r = s.scalar(select(Requirement).where(Requirement.external_id == state["story_key"]))
+        # product owner replies read from Jira that the tester confirmed while this question gate was waiting
+        confirmed = [c for c in ((r.clarifications if r else None) or []) if c.get("confirmed_by")]
         if r:
-            r.clarifications = answers
+            r.clarifications = answers + confirmed
+    # they are Jira text, so they reach the model fenced as untrusted data
+    answers = answers + [{**c, "answer": wrap_untrusted(c.get("answer", ""), "po_reply")} for c in confirmed]
     return {"answers": answers, "analysis": analysis, "gate_counts": bump(state, "clarify")}
 
 
@@ -177,7 +211,7 @@ def design_cases(state: StoryState) -> dict:
 
 def make_data(state: StoryState) -> dict:
     set_step(state["run_id"], "test_data")
-    res = TestDataAgent(state["project"]).build(state["ctx"], [])
+    res = TestDataAgent(state["project"]).build(state["ctx"], state["cases"])
     return {"datasets": [d.model_dump() for d in res.datasets]}
 
 
@@ -197,7 +231,7 @@ def critic(state: StoryState) -> dict:
 
 
 def after_critic(state: StoryState) -> str:
-    return "design_cases" if state["critique"]["verdict"] == "revise" else "save_drafts"
+    return "design_cases" if state["critique"]["verdict"] == "revise" else "make_data"
 
 
 def save_drafts(state: StoryState) -> dict:
@@ -243,7 +277,8 @@ def review_gate(state: StoryState) -> dict:
     crit = state["critique"]
     decision, apr_id = gate(state, "review", f"Review {len(state['cases'])} test cases for {state['story_key']}",
                             {"story_key": state["story_key"], "case_keys": [c["id"] for c in state["cases"]],
-                             "critique": crit, "conditions": state["conditions"]},
+                             "critique": crit, "conditions": state["conditions"],
+                             "jira_comment_note": "Publishing also adds a comment to the Jira story listing the new test case ids."},
                             tools=["jira.add_comment"])
     return {"review": decision, "review_approval": apr_id, "more_requests": decision.get("more", []),
             "gate_counts": bump(state, "review")}
@@ -260,13 +295,15 @@ def apply_review(state: StoryState) -> dict:
     review = state.get("review") or {}
     rejected = review.get("status") == "rejected"      # the whole review was rejected: nothing gets published
     decisions = {} if rejected else {d["case_key"]: d for d in review.get("decisions", [])}
-    default = "reject" if rejected else review.get("default", "approve")
+    default = "reject" if rejected else review.get("default")        # unlisted cases stay pending
     user = review.get("decided_by", "tester")
     approved = []
     with session_scope() as s:
         for tc in s.scalars(select(TestCase).where(TestCase.run_id == state["run_id"])):
-            d = decisions.get(tc.case_key, {"decision": default})
-            kind = d.get("decision", default)
+            d = decisions.get(tc.case_key) or ({"decision": default} if default else None)
+            kind = (d or {}).get("decision") or default
+            if kind not in ("approve", "reject", "edit"):
+                continue
             if kind == "reject":
                 tc.status, tc.review_note = "rejected", d.get("reason", "")
                 s.add(Feedback(run_id=state["run_id"], target_type="test_case", target_id=tc.case_key, decision="rejected",
@@ -304,15 +341,20 @@ def publish(state: StoryState) -> dict:
             if c.get("module"):
                 link(state["project"], "test_case", c["case_key"], "in_module", "module", c["module"])
         covered = sorted({x for c in approved for x in c.get("covers", []) if x.startswith("AC-")})
-        mcp_gateway.call("orchestrator", "jira.add_comment", {"key": state["story_key"], "body":
-                         f"QAForge: {len(created)} reviewed test cases added to the test library "
-                         f"({', '.join(x['id'] for x in created[:20])}). Acceptance criteria covered: {', '.join(covered)}."})
+        _comment(state["story_key"], check_text(
+            f"QAForge: {len(created)} reviewed test cases added to the test library "
+            f"({', '.join(x['id'] for x in created[:20])}). Acceptance criteria covered: {', '.join(covered)}.",
+            "jira_comment").text, state["review_approval"])
     return {"published": approved}
 
 
 def learn(state: StoryState) -> dict:
     set_step(state["run_id"], "learn")
-    lessons = learn_from_feedback(state["project"], state["run_id"])
+    try:
+        lessons = learn_from_feedback(state["project"], state["run_id"])
+    except Exception as e:  # noqa: BLE001  (learning is optional: its switch or budget must not fail the run)
+        audit("memory", "learning_skipped", state["run_id"], {"error": str(e)[:200]})
+        lessons = []
     with session_scope() as s:
         rows = s.scalars(select(TestCase).where(TestCase.run_id == state["run_id"])).all()
         counts: dict[str, int] = {}
@@ -337,7 +379,8 @@ def learn(state: StoryState) -> dict:
 @register("story_to_tests")
 def build() -> StateGraph:
     g = StateGraph(StoryState)
-    for name, fn in [("plan", plan), ("gather", gather), ("analyse", analyse), ("clarify_gate", clarify_gate),
+    for name, fn in [("plan", plan), ("gather", gather), ("analyse", analyse), ("comment_gate", comment_gate),
+                     ("clarify_gate", clarify_gate),
                      ("conditions", conditions), ("design_cases", design_cases), ("make_data", make_data),
                      ("critic", critic), ("save_drafts", save_drafts), ("review_gate", review_gate),
                      ("apply_review", apply_review), ("publish", publish), ("learn", learn)]:
@@ -345,13 +388,13 @@ def build() -> StateGraph:
     g.add_edge(START, "plan")
     g.add_edge("plan", "gather")
     g.add_edge("gather", "analyse")
-    g.add_edge("analyse", "clarify_gate")
+    g.add_edge("analyse", "comment_gate")
+    g.add_edge("comment_gate", "clarify_gate")
     g.add_edge("clarify_gate", "conditions")
-    g.add_edge("conditions", "design_cases")     # parallel fan-out:
-    g.add_edge("conditions", "make_data")        #   cases and data run in the same step
+    g.add_edge("conditions", "design_cases")
     g.add_edge("design_cases", "critic")
-    g.add_edge("make_data", "critic")            # join
-    g.add_conditional_edges("critic", after_critic, {"design_cases": "design_cases", "save_drafts": "save_drafts"})
+    g.add_conditional_edges("critic", after_critic, {"design_cases": "design_cases", "make_data": "make_data"})
+    g.add_edge("make_data", "save_drafts")       # data is designed for the final case list
     g.add_edge("save_drafts", "review_gate")
     g.add_conditional_edges("review_gate", after_review, {"design_cases": "design_cases", "apply_review": "apply_review"})
     g.add_edge("apply_review", "publish")

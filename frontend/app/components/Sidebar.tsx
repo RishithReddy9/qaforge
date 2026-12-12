@@ -5,26 +5,16 @@ import { usePathname } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
-import { get } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { NAV_GROUPS, navVisible } from "../lib/nav";
 
-export default function Sidebar({ open, onClose }: { open: boolean; onClose: () => void }) {
+export default function Sidebar({ open, onClose, pending }: { open: boolean; onClose: () => void; pending: number }) {
   const path = usePathname();
   const { me } = useAuth();
-  const [pending, setPending] = useState(0);
-  const [cfg, setCfg] = useState<any>(null);
   const [closed, setClosed] = useState<Record<string, boolean>>({});
 
   useEffect(() => {
     try { setClosed(JSON.parse(localStorage.getItem("qaforge.nav.closed") || "{}")); } catch { /* ignore */ }
-  }, []);
-  useEffect(() => {
-    const load = () => get("/api/approvals").then((a: any[]) => setPending(a.length)).catch(() => {});
-    load();
-    get("/api/config").then(setCfg).catch(() => {});
-    const t = setInterval(load, 5000);
-    return () => clearInterval(t);
   }, []);
   useEffect(() => { onClose(); /* close the drawer after navigating */ }, [path]); // eslint-disable-line react-hooks/exhaustive-deps
 
@@ -45,7 +35,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             <div className="font-display text-[1.7rem] leading-none tracking-tight text-sidebar-accent-foreground">
               <span className="font-extralight">QA</span><span className="font-black">Forge</span><span className="text-ember">.</span>
             </div>
-            <div className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-sidebar-foreground/55">Agentic QA platform</div>
+            <div className="mt-1.5 font-mono text-[10px] uppercase tracking-[0.18em] text-sidebar-foreground/55">Testing workspace</div>
           </div>
           <Button variant="ghost" size="icon-sm" className="text-sidebar-foreground/70 hover:bg-sidebar-accent hover:text-sidebar-accent-foreground lg:hidden" onClick={onClose} aria-label="Close menu"><X /></Button>
         </div>
@@ -54,7 +44,7 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             const items = g.items.filter((n) => navVisible(n, me));
             if (!items.length) return null;
             const hide = closed[g.id] && !items.some((n) => (n.href === "/" ? path === "/" : path.startsWith(n.href)));
-            const trust = g.id === "trust";
+            const trust = g.id === "admin";
             return (
               <div key={g.id} className={cn(trust && "rounded-xl bg-sidebar-accent/50 p-1.5 ring-1 ring-sidebar-border")}>
                 <button onClick={() => toggle(g.id)} aria-expanded={!hide}
@@ -84,15 +74,6 @@ export default function Sidebar({ open, onClose }: { open: boolean; onClose: () 
             );
           })}
         </nav>
-        <div className="space-y-1 border-t border-sidebar-border px-5 py-4 font-mono text-[10.5px] leading-relaxed text-sidebar-foreground/55">
-          {cfg ? (
-            <>
-              <div>Project: <span className="text-sidebar-foreground/90">{cfg.project}</span></div>
-              <div>Models: GenAI Lab {cfg.providers.genailab ? "✓" : "✗"} · Azure {cfg.providers.azure ? "✓" : "✗"} · Groq {cfg.providers.groq ? "✓" : "✗"} · Gemini {cfg.providers.gemini ? "✓" : "✗"}</div>
-              <div>Jira: {cfg.atlassian_mode}</div>
-            </>
-          ) : <div>API offline</div>}
-        </div>
       </aside>
     </>
   );

@@ -66,7 +66,7 @@ def sections(p: dict) -> list[dict]:
         [2, 7], empty="Not signed off. This is a preview built from the data as it is now.")
 
     rd = p["readiness"]
-    add("Release readiness", ["Check", "Result", "Severity", "Detail"],
+    add("Sign-off checks", ["Check", "Result", "Severity", "Detail"],
         [[c["title"], _result(c["passed"]), c["severity"], c["detail"]] for c in rd["checks"]], [4, 1, 1, 5],
         note=f"Verdict: {'READY' if rd['ready'] else 'NOT READY'} ({len(rd['blockers'])} blocker(s), {len(rd['warnings'])} warning(s)).")
 

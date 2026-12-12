@@ -96,26 +96,27 @@ def test_git_refs_cannot_smuggle_options(tmp_path):
 
 
 def test_generated_file_cannot_leave_the_sandbox():
-    from app.agents.ops_agents import AutomationEngineer
-    res = AutomationEngineer("PAY").validate("../../test_escape.py", "def test_ok():\n    assert True\n")
-    assert res["ok"] is False and "escapes" in res["issues"][0]
+    from app.testing.script_validation import validate
+    res = validate("../../test_escape.py", "def test_ok():\n    assert True\n", _PYTEST_TARGET, [])
+    assert res["ok"] is False and "generated tests directory" in res["issues"][0]
 
 
 def test_flagged_code_is_never_executed(tmp_path):
-    from app.agents.ops_agents import AutomationEngineer
+    from app.testing.script_validation import validate
     marker = tmp_path / "ran.txt"
     code = f"import subprocess\nopen(r'{marker}', 'w').write('x')\n\ndef test_ok():\n    assert True\n"
-    res = AutomationEngineer("PAY").validate("tests/generated/test_bad.py", code)
+    res = validate("tests/generated/test_bad.py", code, _PYTEST_TARGET, [])
     assert res["ok"] is False and not marker.exists()
 
 
-def test_code_that_passes_the_checks_is_still_not_executed(tmp_path):
-    from app.agents.ops_agents import AutomationEngineer
-    marker = tmp_path / "ran.txt"
-    code = f"open(r'{marker}', 'w').write('x')\n\ndef test_ok():\n    assert True\n"
-    res = AutomationEngineer("PAY").validate("tests/generated/test_quiet.py", code)
-    assert res["ok"] is True and not marker.exists()
+def test_code_that_passes_the_checks_is_still_not_executed():
+    from app.testing.script_validation import validate
+    code = 'raise AssertionError("Static validation executed the test module")\n\ndef test_ok():\n    assert True\n'
+    res = validate("tests/generated/test_quiet.py", code, _PYTEST_TARGET, [])
+    assert res["ok"] is True
 
+
+_PYTEST_TARGET = {"directory": "tests/generated", "language": "python"}
 
 LEAD_ONLY = [("post", "/api/onboarding/apps/draft", {"app_key": "x", "path": "."}),
              ("put", "/api/onboarding/profiles/nope", {"profile": {}}),

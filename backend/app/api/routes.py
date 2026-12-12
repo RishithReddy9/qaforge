@@ -1,24 +1,26 @@
-"""REST API used by the web app, the IDE plugin / QAForge MCP server and CI webhooks."""
+"""REST API used by the web app."""
 from __future__ import annotations
 
 import base64
 from datetime import timedelta
 from typing import Any, Literal, Optional
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import case, func, select
 
 from app.agents.ops_agents import AskQA, BugReporter
-from app.db.base import utcnow
+from app.db.base import new_id, utcnow
 from app.agents.registry import list_specs
 from app.core.config import settings
 from app.core.observability import audit
-from app.db.models import (AgentRun, Assumption, AgentSetting, Approval, AuditEvent, CaseCodeRef, Defect, EvalResult, Failure,
+from app.db.models import (AgentRun, Assumption, AgentSetting, Approval, AuditEvent, CIRunDetail, CaseCodeRef, Defect, EvalResult, Failure,
                            GuardrailEvent, KnowledgeChunk, LLMCall, QuarantinedTest, Requirement, Script, Span, TeamMemory, TestCase,
                            TestCondition, TestDataSet, TestResult, TestRun, WorkflowRun)
 from app.db.session import session_scope
-from app.llm.gateway import gateway, load_config
+from app.evaluation import online
+from app.governance.roles import require_role, resolve_user
+from app.llm.gateway import ContentBlocked, gateway, load_config
 from app.llm.providers import get_provider
 from app.mcp_client.gateway import mcp_gateway
 from app.rag.graph import graph_for_requirement
@@ -66,7 +68,7 @@ def _row(o: Any, exclude: tuple = ()) -> dict:
 def config() -> dict:
     cfg = load_config()
     acc = wsx.access()
-    return {"demo_mode": settings.demo_mode, "project": (acc.active if acc else settings.default_project) or "",
+    return {"project": (acc.active if acc else wsx.active_key()) or "",
             "allow_external_fallback": settings.allow_external_fallback, "atlassian_mode": settings.atlassian_mode,
             "providers": {p: get_provider(p).configured for p in ("genailab", "azure", "groq", "gemini")},
             "tiers": cfg["tiers"], "embeddings": cfg["embeddings"]}
@@ -159,8 +161,13 @@ def generate(key: str, body: GenerateReq, request: Request) -> dict:
     return {"run_id": run_id}
 
 
+class AutomateReq(GenerateReq):
+    case_ids: Optional[list[str]] = None      # the cases the tester picked; none = the next batch
+    target_id: str = Field(default="", max_length=300)
+
+
 @router.post("/stories/{key}/automate")
-def automate_story(key: str, body: GenerateReq, request: Request) -> dict:
+def automate_story(key: str, body: AutomateReq, request: Request) -> dict:
     """Write automation for the story's published cases that are still manual. The scripts are reviewed before anything
     is committed."""
     from app.governance.roles import resolve_user
@@ -170,7 +177,7 @@ def automate_story(key: str, body: GenerateReq, request: Request) -> dict:
     with session_scope() as s:
         project = _requirement(s, key).project
     try:
-        run_id, n = automation.begin(project, key, user)
+        run_id, n = automation.begin(project, key, user, case_ids=body.case_ids, target_id=body.target_id)
     except LibraryError as e:
         raise HTTPException(e.status, str(e))
     return {"run_id": run_id, "cases": n}
@@ -245,7 +252,8 @@ def _cases(s, run_id: str) -> list[dict]:
 
 
 @router.get("/runs/{run_id}/trace")
-def trace(run_id: str) -> dict:
+def trace(run_id: str, request: Request) -> dict:
+    require_role(request, "admin_actions")
     with session_scope() as s:
         _run_in_scope(s, run_id)
         spans = [_row(x) for x in s.scalars(select(Span).where(Span.run_id == run_id).order_by(Span.start))]
@@ -326,7 +334,7 @@ class Decision(BaseModel):
     answers: list[dict] = []            # clarify gate: [{id, answer}]
     proceed_with_assumptions: bool = False
     decisions: list[dict] = []          # review gate: [{case_key, decision: approve|edit|reject, edits, reason}]
-    default: str = "approve"
+    default: str = "pending"            # review gate: cases not listed stay pending
     more: list[str] = []
     category: Optional[str] = None      # low-confidence triage gate
     edits: dict = {}                    # bug gate edits
@@ -351,6 +359,11 @@ def decide(approval_id: str, d: Decision, request: Request) -> dict:
         a, wr = _approval_in_scope(s, approval_id)
         run_id, gate_name, started_by = a.run_id, a.gate, wr.created_by
     authorize_gate_or_403(user, gate_name, started_by, approval_id)
+    sent = d.model_fields_set
+    if not sent & {"status", "approve", "decisions", "answers", "category", "proceed_with_assumptions", "more"}:
+        raise HTTPException(422, "Nothing was decided. Choose approve or reject.")
+    if gate_name == "review" and d.approve and not (d.decisions or d.more):
+        raise HTTPException(422, "Choose approve, edit or reject for at least one test case.")
     if d.status == "answered" and gate_name != "clarify":
         raise HTTPException(422, "Only the clarify gate can be 'answered'; approve or reject this one.")
     try:
@@ -371,13 +384,21 @@ def ci_runs() -> list[dict]:
     project = wsx.current()
     with session_scope() as s:
         out = []
-        for tr in s.scalars(select(TestRun).where(TestRun.project == project).order_by(TestRun.started_at.desc())):
+        for tr, detail in s.execute(select(TestRun, CIRunDetail).outerjoin(CIRunDetail, CIRunDetail.test_run_id == TestRun.id)
+                                    .where(TestRun.project == project).order_by(TestRun.started_at.desc()).limit(100)):
             results = s.scalars(select(TestResult).where(TestResult.test_run_id == tr.id)).all()
             fails = {f.test_name: _row(f) for f in s.scalars(select(Failure).where(Failure.ci_run_id == tr.external_id,
                                                                                   Failure.project == project))}
-            out.append({**_row(tr), "results": [{**_row(r), "failure": fails.get(r.test_name)} for r in results]})
+            labels = detail.tests if detail else {}
+            metadata = detail.metadata_json if detail else {"evidence": "reported" if results else "no_report"}
+            out.append({**_row(tr), **metadata, "results": [{**_row(r), **labels.get(r.test_name, {}), "failure": fails.get(r.test_name)} for r in results]})
         q = {q.test_name: _row(q) for q in s.scalars(select(QuarantinedTest))}
     return [{**r, "quarantined": q} for r in out]
+
+
+@router.get("/ci/workflows")
+def ci_workflows() -> dict:
+    return ops.ci_inventory(wsx.current())
 
 
 class TriageReq(BaseModel):
@@ -393,7 +414,7 @@ def triage_endpoint(body: TriageReq, request: Request) -> dict:
 
 
 def triage(body: TriageReq, user: str = "", project: str = "") -> dict:
-    project = project or settings.default_project
+    project = project or wsx.current()
     if body.test:
         tests = [body.test]
     else:
@@ -403,40 +424,6 @@ def triage(body: TriageReq, user: str = "", project: str = "") -> dict:
     ids = [engine.start("failure_triage", project, t, {"ci_run_id": body.ci_run_id, "test": t}, user=user or body.user)
            for t in tests]
     return {"run_ids": ids}
-
-
-def _webhook_workspace(candidate: str) -> str:
-    """Webhooks are authenticated by their own token; they may name a workspace that exists, else the default one."""
-    from app.workspaces import service as workspaces
-    key = (candidate or "").strip().upper()
-    return key if key in workspaces.all_keys() else settings.default_project
-
-
-@router.post("/webhooks/ci")
-def ci_webhook(body: dict) -> dict:
-    """CI calls this when a pipeline finishes: sync results and triage every failure automatically."""
-    project = _webhook_workspace(str(body.get("project", "")))
-    ops.sync_ci(project)
-    run_id = body.get("run_id")
-    if body.get("status") == "failed" and run_id:
-        return triage(TriageReq(ci_run_id=run_id, user="ci-webhook"), project=project)
-    return {"ok": True}
-
-
-@router.post("/webhooks/jira")
-def jira_webhook(body: dict) -> dict:
-    """Jira calls this on issue updates: re-index the issue; start test design when a story is Ready for QA."""
-    from app.rag.ingest import ingest_issue
-    key = body.get("issue_key") or body.get("key")
-    if not key:
-        raise HTTPException(400, "issue_key required")
-    project = _webhook_workspace(str(key).split("-")[0])
-    res = ingest_issue(project, key)
-    started = None
-    if body.get("status") == "Ready for QA":
-        started = engine.start("story_to_tests", project, key, {"story_key": key}, user="jira-webhook",
-                               trigger="webhook")
-    return {"reindexed": res, "run_id": started}
 
 
 # ------------------------------------------------------------------- impact / insights / ask
@@ -465,11 +452,35 @@ class AskReq(BaseModel):
 
 
 @router.post("/ask")
-def ask(body: AskReq) -> dict:
-    from app.core.observability import RunContext, run_context
+def ask(body: AskReq, request: Request, background: BackgroundTasks) -> dict:
+    from app.core.observability import RunContext, run_context, span
     project = wsx.current()
-    with run_context(RunContext(run_id="ask", project=project, workflow="ask_qa")):
-        return AskQA(project).answer(body.question)
+    owner = resolve_user(request)
+    run_id = new_id("ask_")
+    try:
+        with run_context(RunContext(run_id=run_id, project=project, workflow="ask_qa", user=owner)), span("ask_qa", "workflow"):
+            answer = AskQA(project).answer(body.question)
+    except ContentBlocked:
+        online.record_ask(run_id, project, owner, "blocked")
+        raise
+    except Exception:
+        online.record_ask(run_id, project, owner, "error")
+        raise
+    outcome = "blocked" if answer.get("blocked") else "cited" if answer.get("citations") else "without_citations"
+    if online.record_ask(run_id, project, owner, outcome, bool(answer.get("degraded"))):
+        background.add_task(online.judge_ask, run_id, project, body.question, answer["answer"])
+    return {**answer, "evaluation_id": run_id}
+
+
+class AskFeedback(BaseModel):
+    helpful: bool
+
+
+@router.put("/ask/{evaluation_id}/feedback")
+def ask_feedback(evaluation_id: str, body: AskFeedback, request: Request) -> dict:
+    if not online.rate_ask(evaluation_id, wsx.current(), resolve_user(request), body.helpful):
+        raise HTTPException(404, "Answer not found.")
+    return {"helpful": body.helpful}
 
 
 class VoiceReq(BaseModel):
@@ -522,7 +533,6 @@ def admin_agents() -> list[dict]:
         st = settings_map.get(sp.agent)
         row = stats.get(sp.agent)
         out.append({**sp.__dict__, "enabled": st.enabled if st else True,
-                    "autonomy_effective": (st.autonomy if st and st.autonomy else sp.autonomy),
                     "runs": row[1] if row else 0, "tokens": int(row[2] or 0) if row else 0,
                     "errors": int(row[3] or 0) if row else 0, "avg_latency_ms": int(row[4] or 0) if row else 0})
     return out
@@ -530,27 +540,18 @@ def admin_agents() -> list[dict]:
 
 class AgentPatch(BaseModel):
     enabled: Optional[bool] = None
-    autonomy: Optional[str] = None
     daily_token_budget: Optional[int] = Field(default=None, ge=0, le=100_000_000)      # 0 removes the budget
 
 
 @router.patch("/admin/agents/{name}")
 def patch_agent(name: str, body: AgentPatch, request: Request) -> dict:
     from app.core.observability import audit
-    from app.governance.policy import LEVELS, level_ok, max_autonomy_for
     from app.governance.roles import require_role
     user = require_role(request, "admin_actions")
-    if body.autonomy is not None:
-        if body.autonomy not in LEVELS:
-            raise HTTPException(422, f"autonomy must be one of {', '.join(LEVELS)}")
-        if not level_ok(body.autonomy, max_autonomy_for(name)):
-            raise HTTPException(422, f"policy allows at most {max_autonomy_for(name)} for {name}")
     with session_scope() as s:
         st = s.get(AgentSetting, name) or AgentSetting(agent=name)
         if body.enabled is not None:
             st.enabled = body.enabled
-        if body.autonomy is not None:
-            st.autonomy = body.autonomy
         if body.daily_token_budget is not None:
             st.max_tokens = body.daily_token_budget or None
         s.merge(st)
@@ -576,12 +577,14 @@ def admin_llm(request: Request, limit: int = 100) -> dict:
 
 
 @router.get("/admin/observability")
-def observability_panel(days: int = 7) -> dict:
+def observability_panel(request: Request, days: int = 7, all_workspaces: bool = False) -> dict:
     """Operations → Observability: model and tool health from QAForge's own records, and the Azure export."""
+    from app.core.observability import langfuse_status
     from app.reporting import metrics
     days = max(1, min(days, 90))
+    require_role(request, "admin_actions")
     insights = next(x for x in metrics.azure(days) if x["name"] == "Application Insights")
-    return {"area": metrics.observe(days, wsx.current()), "azure": insights}
+    return {"area": metrics.observe(days, wsx.current(), all_workspaces), "azure": insights, "langfuse": langfuse_status()}
 
 
 @router.post("/admin/observability/test")
@@ -594,6 +597,15 @@ def observability_test(request: Request) -> dict:
     return out
 
 
+@router.get("/admin/observability/langfuse")
+def langfuse_traces(request: Request, days: int = Query(7, ge=1, le=90),
+                    cursor: str = Query("", max_length=4096)) -> dict:
+    from app.reporting import langfuse
+
+    require_role(request, "admin_actions")
+    return langfuse.traces(wsx.current(), days, cursor)
+
+
 @router.get("/admin/audit")
 def admin_audit(request: Request, limit: int = 200) -> list[dict]:
     from app.governance.roles import require_role
@@ -604,9 +616,10 @@ def admin_audit(request: Request, limit: int = 200) -> list[dict]:
 
 @router.get("/admin/guardrails")
 def admin_guardrails(limit: int = 200) -> dict:
+    mine = GuardrailEvent.run_id.in_(select(WorkflowRun.id).where(WorkflowRun.project == wsx.current()))
     with session_scope() as s:
-        events = [_row(g) for g in s.scalars(select(GuardrailEvent).order_by(GuardrailEvent.ts.desc()).limit(limit))]
-        counts = s.execute(select(GuardrailEvent.layer, GuardrailEvent.rule, GuardrailEvent.outcome, func.count())
+        events = [_row(g) for g in s.scalars(select(GuardrailEvent).where(mine).order_by(GuardrailEvent.ts.desc()).limit(limit))]
+        counts = s.execute(select(GuardrailEvent.layer, GuardrailEvent.rule, GuardrailEvent.outcome, func.count()).where(mine)
                            .group_by(GuardrailEvent.layer, GuardrailEvent.rule, GuardrailEvent.outcome)).all()
     return {"events": events, "counts": [{"layer": c[0], "rule": c[1], "outcome": c[2], "count": c[3]} for c in counts]}
 
@@ -640,14 +653,30 @@ def patch_memory(mem_id: str, body: MemoryPatch, request: Request) -> dict:
 
 
 @router.get("/admin/evals")
-def admin_evals() -> list[dict]:
+def admin_evals(request: Request) -> list[dict]:
+    require_role(request, "admin_actions")
     with session_scope() as s:
         return [_row(e) for e in s.scalars(select(EvalResult).order_by(EvalResult.ts.desc()).limit(200))]
 
 
+@router.get("/admin/evals/offline/deepeval")
+def offline_deepeval(request: Request) -> dict:
+    require_role(request, "admin_actions")
+    with session_scope() as s:
+        row = s.scalar(select(EvalResult).where(EvalResult.metric == "deepeval.error_rate_max")
+                       .order_by(EvalResult.ts.desc(), EvalResult.id.desc()).limit(1))
+        if row is None:
+            return {"status": "not_run", "rows": []}
+        details = row.details or {}
+        measurements = details.get("_details.deepeval", {}).get("rows", [])
+        return {"status": "recorded" if measurements else "missing", "ts": row.ts.isoformat(),
+                "golden_version": details.get("_meta", {}).get("golden_version"), "rows": measurements}
+
+
 @router.get("/admin/evals/trend")
-def admin_evals_trend(points: int = 30, days: int = 180) -> dict:
+def admin_evals_trend(request: Request, points: int = 30, days: int = 180) -> dict:
     """Per-metric history from eval_results, oldest first, for the trend column on the Evals page."""
+    require_role(request, "admin_actions")
     points = max(2, min(points, 100))
     since = utcnow() - timedelta(days=max(1, min(days, 730)))
     with session_scope() as s:
@@ -668,6 +697,12 @@ def admin_evals_trend(points: int = 30, days: int = 180) -> dict:
                     "regressed": bool(worse and abs(delta or 0) >= 0.05), "passed": bool(last.passed), "runs": len(rs), "ts": last.ts.isoformat(),
                     "series": [{"ts": r.ts.isoformat(), "value": r.value, "passed": bool(r.passed)} for r in rs]})
     return {"metrics": out}
+
+
+@router.get("/admin/evals/online")
+def admin_evals_online(request: Request, days: int = 30) -> dict:
+    require_role(request, "admin_actions")
+    return online.summary(wsx.current(), max(1, min(days, 90)))
 
 
 @router.get("/admin/knowledge")

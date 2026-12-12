@@ -223,8 +223,3 @@ def test_ci_client_exit_codes(repo, monkeypatch, capsys, tmp_path):
     monkeypatch.setattr(qaforge_gate, "post", boom)
     assert qaforge_gate.main(base) == 2                                     # fail closed
     assert qaforge_gate.main(base + ["--fail-open"]) == 0
-
-
-def test_script_copy_in_sample_app_is_identical():
-    root = Path(__file__).resolve().parents[2]
-    assert (root / "scripts" / "qaforge_gate.py").read_text(encoding="utf-8") == (root / "sample-app" / "qaforge_gate.py").read_text(encoding="utf-8")

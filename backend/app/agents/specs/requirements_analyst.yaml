@@ -16,14 +16,8 @@ mcp_tools:
 - jira.search
 - confluence.search
 - confluence.get_page
-- figma.get_frames
-- openapi.get_spec
 - code.search
 - code.read_file
-limits:
-  max_steps: 6
-  max_tokens: 60000
-  timeout_s: 180
 guardrails:
 - pii_redact
 - injection_wrap
@@ -31,4 +25,3 @@ guardrails:
 evals:
 - question_relevance
 - mismatch_detection
-autonomy: L1

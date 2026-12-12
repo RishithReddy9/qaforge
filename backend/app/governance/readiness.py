@@ -1,4 +1,4 @@
-"""Compliance checks and the release-readiness verdict.
+"""Compliance checks and the sign-off checks verdict.
 
 A check is a BLOCKER (fails the release) or a WARNING (shown, does not block). Checks that only matter in production
 (real models configured, enforced roles, no external providers, content safety, fresh evals) are blockers when
@@ -6,13 +6,14 @@ GOV_ENVIRONMENT=production and warnings otherwise, so the demo stays usable but 
 from __future__ import annotations
 
 from datetime import timedelta
+from importlib.util import find_spec
+import os
 from typing import Any
 
-from app.agents.registry import list_specs
 from app.core.config import settings
 from app.db.base import utcnow
 from app.governance import audit_seal, registry
-from app.governance.policy import is_production, level_ok, max_autonomy_for, policy
+from app.governance.policy import is_production, policy
 from app.mcp_client.gateway import registry as tool_registry
 
 
@@ -31,11 +32,6 @@ def compliance_checks() -> list[dict]:
     missing = sorted(required - gated)
     checks.append(_chk("approvals_enforced", "Write tools stay behind a human approval", not missing,
                        "all policy-listed tools require approval" if not missing else f"not behind an approval: {', '.join(missing)}"))
-
-    over = [f"{s.agent}={s.autonomy} (max {max_autonomy_for(s.agent)})" for s in list_specs()
-            if not level_ok(s.autonomy, max_autonomy_for(s.agent))]
-    checks.append(_chk("autonomy_within_policy", "Agent autonomy within policy", not over,
-                       "all agents within their maximum" if not over else "; ".join(over)))
 
     from app.llm.providers import get_provider
     live = [p for p in ("genailab", "azure", "groq", "gemini") if get_provider(p).configured]
@@ -62,13 +58,20 @@ def compliance_checks() -> list[dict]:
                        "Azure AI Content Safety is configured" if content_safety.configured() else "CONTENT_SAFETY_ENDPOINT / CONTENT_SAFETY_KEY not set",
                        prod_only=bool(req.get("content_safety_configured", True))))
 
-    from app.safety import azure_guardrails
+    from app.safety import azure_guardrails, nemo
     gs = azure_guardrails.status()
-    az_ok = gs["provider"] == "local" or (gs["content_safety_configured"] and gs["language_configured"])
+    az_ok = gs["content_safety_configured"] if nemo.required() else gs["provider"] == "local" or (gs["content_safety_configured"] and gs["language_configured"])
     checks.append(_chk("azure_guardrails", "Azure guardrails, when enabled, are fully configured", az_ok,
                        f"GUARDRAIL_PROVIDER={gs['provider']}; Content Safety {'set' if gs['content_safety_configured'] else 'NOT set'}, "
                        f"Language {'set' if gs['language_configured'] else 'NOT set'}",
                        prod_only=True))
+    presidio_configured = all(find_spec(module) is not None for module in ("presidio_analyzer", "presidio_anonymizer", "en_core_web_lg"))
+    checks.append(_chk("presidio", "Microsoft Presidio packages and English recognizer model installed", presidio_configured,
+                       "Installed" if presidio_configured else "Install requirements-safety.txt and the en_core_web_lg model", prod_only=True))
+    nemo_configured = find_spec("nemoguardrails") is not None and all(os.getenv(key, "").strip() for key in (
+        "NEMO_POLICY_BASE_URL", "NEMO_POLICY_MODEL", "NEMO_POLICY_API_KEY"))
+    checks.append(_chk("nemo_guardrails", "NeMo Guardrails package and policy model configured", nemo_configured,
+                       "Configured" if nemo_configured else "Install requirements-safety.txt and configure the NEMO_POLICY settings", prod_only=True))
 
     n = registry.pending_count()
     checks.append(_chk("registry_clean", "No unapproved changes to prompts, models, tools, policy or eval gate", n == 0,
@@ -91,8 +94,10 @@ def compliance_checks() -> list[dict]:
     checks.append(_chk("redteam_guard", "Red-team guard attacks all blocked", guard == 1.0,
                        "no red-team result recorded" if guard is None else f"block rate {guard}"))
     from app.onboarding import service as onboarding
-    act = onboarding.active(settings.default_project)
-    checks.append(_chk("app_onboarded", f"Application {settings.default_project} is onboarded (profile confirmed by a person)", bool(act),
+    from app.workspaces.context import active_key
+    key = active_key()
+    act = onboarding.active(key) if key else None
+    checks.append(_chk("app_onboarded", f"Application {key or '(no workspace selected)'} is onboarded (profile confirmed by a person)", bool(act),
                        f"confirmed by {act['confirmed_by']} (v{act['version']})" if act else "no confirmed application profile (Setup, step 4)",
                        warn_only=True))
     return checks

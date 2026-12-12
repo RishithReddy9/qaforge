@@ -1,5 +1,5 @@
 "use client";
-// Cost, guardrails, evaluation and the Azure services. Observability is under Operations; security under Governance.
+// Cost, guardrails, evaluations and observability for the selected workspace.
 import { ArrowRight, Check, Minus } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -7,9 +7,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { NativeSelect } from "@/components/ui/native-select";
 import { cn } from "@/lib/utils";
 import { MetricArea } from "../components/MetricArea";
+import { ObservabilityPanel } from "../components/admin/ObservabilityPanel";
 import { ErrorNote, PageHeader, SkeletonRows, Stat } from "../components/qf";
 import { Tabs, TabDef } from "../components/Tabs";
 import { useLoad } from "../lib/useLoad";
+import { useMay } from "../lib/auth";
 
 const STATE: Record<string, { label: string; variant: "teal" | "indigo" | "gray" | "rose" }> = {
   on: { label: "On", variant: "teal" },
@@ -79,11 +81,13 @@ function Azure({ services }: { services: any[] }) {
 }
 
 export default function MetricsPage() {
+  const admin = useMay("admin_actions");
   const [days, setDays] = useState(30);
   const { data, error } = useLoad<any>(`/api/reports/metrics?days=${days}`, [days]);
   const tabs: TabDef[] = data ? [
     { id: "overview", label: "Overview", render: () => <Overview areas={data.areas} azure={data.azure} /> },
     ...data.areas.map((a: any) => ({ id: a.id, label: a.label, render: () => <MetricArea a={a} /> })),
+    ...(admin ? [{ id: "observability", label: "Observability", render: () => <ObservabilityPanel /> }] : []),
     ...(data.azure ? [{ id: "azure", label: "Azure services", render: () => <Azure services={data.azure} /> }] : []),
   ] : [];
   return (

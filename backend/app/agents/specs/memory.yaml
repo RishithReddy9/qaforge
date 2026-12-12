@@ -1,0 +1,11 @@
+agent: memory
+version: 1.0.0
+description: Turns a tester's edits into writing conventions.
+model_tier: fast
+input_schema: Text
+output_schema: MemoryLessons
+rag_scopes: []
+mcp_tools: []
+guardrails:
+- pii_redact
+evals: []

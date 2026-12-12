@@ -19,8 +19,10 @@ TOOL = "code.publish_branch_pr"
 def configured(project: str) -> list[str]:
     """What is missing for a real push (empty = ready). Without GitHub the gate is simply not offered."""
     missing = []
-    if "/" not in repo_setting("github_repo", "GITHUB_REPO", key=project):
-        missing.append("GITHUB_REPO")
+    if "/" not in repo_setting("github_repo", key=project):
+        missing.append("workspace GitHub repository")
+    if not repo_setting("github_branch", key=project):
+        missing.append("workspace GitHub branch")
     if not os.getenv("GITHUB_ACTIONS_TOKEN"):
         missing.append("GITHUB_ACTIONS_TOKEN")
     return missing
@@ -28,7 +30,7 @@ def configured(project: str) -> list[str]:
 
 def publish_pr(state: dict, actor: str, branch: str, files: list[str], title: str, body: str, subject_title: str) -> dict:
     """Open the 'publish_pr' gate and, only if approved, push + open the PR. Returns state updates."""
-    base = repo_setting("github_branch", "GITHUB_BRANCH", "main", key=state["project"]) or "main"
+    base = repo_setting("github_branch", key=state["project"])
     missing = configured(state["project"])
     if missing:
         save_result(state["run_id"], pull_request={"status": "not_configured", "branch": branch,
@@ -37,7 +39,7 @@ def publish_pr(state: dict, actor: str, branch: str, files: list[str], title: st
     set_step(state["run_id"], "publish_pr")
     decision, apr_id = gate(state, "publish_pr", subject_title,
                             {"branch": branch, "files": files, "title": title, "body": body, "base": base,
-                             "repo": repo_setting("github_repo", "GITHUB_REPO", key=state["project"])}, tools=[TOOL])
+                             "repo": repo_setting("github_repo", key=state["project"])}, tools=[TOOL])
     out: dict[str, Any] = {"gate_counts": bump(state, "publish_pr")}
     approved = decision.get("approve", True) and decision.get("status", "approved") == "approved"
     if not approved:

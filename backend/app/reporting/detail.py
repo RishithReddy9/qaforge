@@ -405,7 +405,7 @@ def governance(days: int = 30) -> dict:
     passed = sum(c["passed"] for c in ready["checks"])
     return _report(
         "Governance report",
-        [_stat("Release readiness", "Ready" if ready["ready"] else f"{len(ready['blockers'])} blocker(s)", "teal" if ready["ready"] else "rose",
+        [_stat("Sign-off checks", "Ready" if ready["ready"] else f"{len(ready['blockers'])} blocker(s)", "teal" if ready["ready"] else "rose",
                ready["environment"]),
          _stat("Checks passing", f"{passed}/{len(ready['checks'])}", "teal" if passed == len(ready["checks"]) else "amber"),
          _stat("Changes awaiting approval", len(pending), "amber" if pending else "teal"),
@@ -429,12 +429,12 @@ def governance(days: int = 30) -> dict:
 
 
 # ================================================================================ observability
-def observability(days: int = 30) -> dict:
+def observability(days: int = 30, project: str = "") -> dict:
     from app.reporting import metrics
 
-    area = metrics.observe(days, wsx.current())
+    area = metrics.observe(days, project or wsx.current())
     stats = [_stat(x["label"], x["value"], x["tone"], x["hint"]) for x in area["stats"]]
-    return _report("Observability report", stats, area["tables"], note=f"Last {days} days. {area['note']}")
+    return _report("Observability report", stats, area["tables"], note=f"{area['scope']}. Last {days} days. {area['note']}")
 
 
 # ================================================================================ catalogue and rendering
@@ -447,7 +447,7 @@ CATALOGUE: dict[str, tuple[str, Any, str | None, bool]] = {
     "security": ("Access and security", security, "admin_actions", False),
     "cost": ("Cost and model usage", cost, "admin_actions", False),
     "governance": ("Governance", governance, None, False),
-    "observability": ("Observability", observability, None, False),
+    "observability": ("Observability", observability, "admin_actions", True),
 }
 
 
@@ -459,6 +459,8 @@ def build(name: str, *, project: str = "", story: str = "", ci_run: str = "", da
         return triage(project, ci_run)
     if name == "evals":
         return eval_trend(max(days, 180))
+    if name == "observability":
+        return observability(days, project)
     return CATALOGUE[name][1](days)
 
 

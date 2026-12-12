@@ -164,9 +164,11 @@ def test_bad_coverage_files_are_rejected(fmt, text):
 def test_coverage_is_stored_per_run_module_and_file():
     coverage.store(WS, "run-1", "abc1234def", "cobertura", parse.parse("cobertura", COBERTURA), ["app/a.py"],
                    {"modules": {"core": {"paths": ["app/"]}}})
-    out = coverage.summary(WS)
-    assert out["measured"] and out["overall"] == {"pct": 50.0, "covered": 2, "total": 4}
-    assert out["modules"] == [{"name": "core", "pct": 50.0, "covered": 2, "total": 4}]
+    with session_scope() as s:
+        rows = s.scalars(select(CoverageReport).where(CoverageReport.workspace_key == WS, CoverageReport.ci_run_id == "run-1"))
+        assert {(r.scope, r.name, r.lines_covered, r.lines_total) for r in rows} == {
+            ("run", "", 2, 4), ("module", "core", 2, 4), ("file", "app/a.py", 2, 4),
+        }
     assert coverage.for_commit(WS, "abc1234def999")["files"] == {"app/a.py": (2, 4)}
     assert coverage.for_commit(WS, "ffff999") is None              # never borrow another commit's numbers
 
@@ -187,6 +189,7 @@ def test_ci_sync_downloads_the_coverage_artifact():
     from app.services.ops import sync_ci
     coverage._no_file.clear()
     sync_ci("PAY")
-    out = coverage.summary("PAY")
-    assert out["measured"] and out["demo"] is True and 0 < out["overall"]["pct"] < 100
-    assert any(m["name"] == "payments.refunds" for m in out["modules"])
+    with session_scope() as s:
+        rows = list(s.scalars(select(CoverageReport).where(CoverageReport.workspace_key == "PAY")))
+    assert any(r.scope == "run" and r.demo and 0 < r.lines_covered < r.lines_total for r in rows)
+    assert any(r.scope == "file" and r.name == "app/refunds.py" for r in rows)

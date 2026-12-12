@@ -1,9 +1,8 @@
-"""Creating workspaces, membership, suggestions for the set-up wizard and the set-up health checklist."""
+"""Creating workspaces, membership, and the set-up health checklist."""
 from __future__ import annotations
 
 import os
 import re
-from difflib import SequenceMatcher
 from pathlib import Path
 from typing import Optional
 
@@ -13,12 +12,14 @@ from app.core.config import settings
 from app.core.observability import audit
 from app.db.models import AppProfile, SyncRun, User, Workspace, WorkspaceMember
 from app.db.session import session_scope
-from app.workspaces.context import MAPPING_FIELDS, mapping
+from app.workspaces.context import MAPPING_FIELDS, app_url, mapping, set_app_url, source_dir
 
 KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{1,19}$")
 REPO_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9-]*/[A-Za-z0-9._-]+$")
 REF_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._/-]{0,119}$")
 WORKFLOW_RE = re.compile(r"^[A-Za-z0-9._-]{1,115}\.ya?ml$|^[A-Za-z0-9._/-]{1,120}$")
+REQUIRED_MAPPING = {"confluence_space": "Confluence space", "github_repo": "GitHub repository",
+                    "github_branch": "GitHub branch"}
 
 
 class WorkspaceError(Exception):
@@ -28,14 +29,28 @@ class WorkspaceError(Exception):
 
 
 def to_dict(w: Workspace, members: Optional[list[str]] = None) -> dict:
-    d = {"key": w.key, "name": w.name, "jira_project": w.key, "is_default": w.key == settings.default_project,
+    name = w.key if w.created_by == "system" and w.name == f"{w.key} (default)" else w.name
+    d = {"key": w.key, "name": name, "jira_project": w.key, "app_url": app_url(w.key),
          **{f: getattr(w, f) or "" for f in MAPPING_FIELDS}, "created_by": w.created_by, "created_at": w.created_at.isoformat() + "Z"}
+    d["configured"] = not missing_settings(d)
     if members is not None:
         d["members"] = members
     return d
 
 
-def all_keys() -> list[str]:
+def missing_settings(data: dict) -> list[str]:
+    return [label for field, label in REQUIRED_MAPPING.items() if not (data.get(field) or "").strip()]
+
+
+def is_configured(key: str) -> bool:
+    with session_scope() as s:
+        row = s.get(Workspace, key)
+        return row is not None and to_dict(row)["configured"]
+
+
+def all_keys(*, configured_only: bool = False) -> list[str]:
+    if configured_only:
+        return [row["key"] for row in list_workspaces() if row["configured"]]
     with session_scope() as s:
         return list(s.scalars(select(Workspace.key).order_by(Workspace.key)))
 
@@ -102,11 +117,25 @@ def _check_exists(key: str, fields: dict) -> None:
         raise WorkspaceError(f"Could not check the selection against the connected system: {e}", 502)
 
 
+def _check_url(url) -> str:
+    url = str(url or "").strip()
+    if url and not re.match(r"^https?://[^\s]{3,500}$", url):
+        raise WorkspaceError("Application address must start with http:// or https://")
+    return url
+
+
+def _require_mapping(fields: dict) -> None:
+    if missing := missing_settings(fields):
+        raise WorkspaceError(f"Configure {', '.join(missing)} before saving the workspace.")
+
+
 def create(jira_project: str, name: str, data: dict, user: str) -> dict:
     key = (jira_project or "").strip().upper()
     if not KEY_RE.match(key):
         raise WorkspaceError("Pick a Jira project: its key is 2-20 capital letters, digits or underscores")
     fields = _validate(key, data)
+    url = _check_url(data.get("app_url"))
+    _require_mapping(fields)
     _check_exists(key, fields)
     with session_scope() as s:
         if s.get(Workspace, key):
@@ -114,6 +143,8 @@ def create(jira_project: str, name: str, data: dict, user: str) -> dict:
         w = Workspace(key=key, name=(name or key).strip()[:200], created_by=user, **fields)
         s.add(w)
         s.flush()
+        if url:
+            set_app_url(key, url)
         out = to_dict(w, [])
     audit(user, "workspace_created", key, fields)
     return out
@@ -122,7 +153,13 @@ def create(jira_project: str, name: str, data: dict, user: str) -> dict:
 def update(key: str, name: Optional[str], data: dict, user: str) -> dict:
     """All mapping fields are saved together; a field that is not sent keeps its value."""
     current = get(key)
-    fields = _validate(key, {**{f: current[f] for f in MAPPING_FIELDS}, **{k: v for k, v in data.items() if v is not None}})
+    data = dict(data)
+    supplied_url = data.pop("app_url", None)
+    url = current["app_url"] if supplied_url is None else _check_url(supplied_url)
+    fields = _validate(key, {**{f: current[f] for f in MAPPING_FIELDS}, **{k: v for k, v in data.items() if v is not None and k in MAPPING_FIELDS}})
+    if fields["github_repo"] != current["github_repo"] and not data.get("github_branch"):
+        raise WorkspaceError("Choose a branch for the new GitHub repository.")
+    _require_mapping(fields)
     _check_exists(key, fields)
     changed = {f: fields[f] for f in MAPPING_FIELDS if fields[f] != current[f]}
     with session_scope() as s:
@@ -131,6 +168,8 @@ def update(key: str, name: Optional[str], data: dict, user: str) -> dict:
             w.name = name.strip()[:200]
         for f, v in fields.items():
             setattr(w, f, v)
+        if supplied_url is not None:
+            set_app_url(key, url)
     audit(user, "workspace_updated", key, changed)
     return get(key)
 
@@ -152,54 +191,13 @@ def set_members(key: str, usernames: list[str], user: str) -> list[str]:
     return wanted
 
 
-def ensure_default() -> Optional[str]:
-    """First start (or first start after upgrading): the default project becomes a workspace and everyone who already has
-    an account is added to it, so nobody loses access. Later users are added by an admin."""
-    key = settings.default_project
-    with session_scope() as s:
-        if s.scalar(select(Workspace.key).limit(1)):
-            return None
-        s.add(Workspace(key=key, name=f"{key} (default)", created_by="system"))
-        users = list(s.scalars(select(User.username)))
-        for u in users:
-            s.add(WorkspaceMember(workspace_key=key, username=u, added_by="upgrade"))
-    audit("system", "workspace_created", key, {"default": True, "members_added": users})
-    return key
-
-
-# ------------------------------------------------------------------------------------------------ suggestions
-def _score(candidate: str, key: str, name: str) -> float:
-    c = re.sub(r"[^a-z0-9]", "", candidate.lower().split("/")[-1])
-    k, n = key.lower(), re.sub(r"[^a-z0-9]", "", (name or "").lower())
-    if not c:
-        return 0.0
-    if c == k or (n and c == n):
-        return 1.0
-    if n and (n in c or c in n):
-        return 0.85
-    if len(k) >= 3 and (c.startswith(k) or k in c):
-        return 0.75
-    return SequenceMatcher(None, c, n or k).ratio() * 0.7
-
-
-def best_match(options: list[dict], key: str, name: str) -> Optional[str]:
-    """The option whose key or name looks like the Jira project, or None when nothing is close enough."""
-    scored = [(max(_score(str(o["key"]), key, name), _score(str(o.get("name", "")), key, name)), str(o["key"])) for o in options]
-    top = max(scored, default=(0.0, ""))
-    return top[1] if top[0] >= 0.5 else None
-
-
-DEMO_CHOICES = {"jira": [{"key": "PAY", "name": "ShopPay"}], "spaces": [{"key": "QA", "name": "ShopPay QA"}]}
-
-
 def choices() -> dict:
     """What the wizard can pick from, per connected system. A system that cannot be reached reports why."""
     from app.connections import discover
     out: dict = {"jira_projects": [], "confluence_spaces": [], "github_repos": [], "errors": []}
 
-    def load(slot: str, live: bool, fn, demo: list) -> None:
+    def load(slot: str, live: bool, fn) -> None:
         if not live:
-            out[slot] = demo
             return
         try:
             out[slot] = fn({})
@@ -207,24 +205,34 @@ def choices() -> dict:
             out["errors"].append(f"{slot.replace('_', ' ')}: {e}")
 
     cloud = settings.atlassian_mode == "cloud"
-    load("jira_projects", cloud, discover.jira_projects, DEMO_CHOICES["jira"])
-    load("confluence_spaces", cloud, discover.confluence_spaces, DEMO_CHOICES["spaces"])
-    load("github_repos", bool(os.getenv("GITHUB_ACTIONS_TOKEN")), discover.github_repos, [])
+    load("jira_projects", cloud, discover.jira_projects)
+    load("confluence_spaces", cloud, discover.confluence_spaces)
+    load("github_repos", settings.ci_mode == "github", discover.github_repos)
+    if not cloud:
+        out["errors"].append("Connect Jira first, then pick a project.")
     return out
 
 
-def suggest(jira_project: str, name: str = "") -> dict:
-    c = choices()
-    key = jira_project.strip().upper()
-    name = name or next((p["name"] for p in c["jira_projects"] if p["key"] == key), "")
-    repo = best_match(c["github_repos"], key, name)
-    default_branch = next((r.get("default_branch", "main") for r in c["github_repos"] if r["key"] == repo), "")
-    return {"name": name or key,
-            "suggested": {"confluence_space": best_match(c["confluence_spaces"], key, name),
-                          "github_repo": repo, "github_branch": default_branch or None}, "choices": c}
-
-
 # ------------------------------------------------------------------------------------------------ set-up health
+def _reads_quarantine(root: Path) -> bool:
+    """Does any test set-up file mention the quarantine list?"""
+    names = ("conftest.py", "playwright.config.ts", "playwright.config.js", "jest.config.js", "jest.config.ts", "pytest.ini")
+    seen = 0
+    for folder, dirs, files in os.walk(root):
+        dirs[:] = [d for d in dirs if d not in (".git", "node_modules", ".venv", "venv", "dist", "build")]
+        for f in files:
+            if f in names:
+                try:
+                    if "quarantine" in Path(folder, f).read_text(encoding="utf-8", errors="ignore").lower():
+                        return True
+                except OSError:
+                    pass
+        seen += 1
+        if seen > 400:
+            break
+    return False
+
+
 def health() -> dict:
     """What is still missing, in the order a person would fix it."""
     from app.llm.providers import get_provider
@@ -237,26 +245,32 @@ def health() -> dict:
     providers = [p for p in ("genailab", "azure", "groq", "gemini") if get_provider(p).configured]
     add("model", "A real model provider is configured", providers,
         ", ".join(providers) if providers else "set GENAILAB_API_KEY, AZURE_FOUNDRY_API_KEY, GROQ_API_KEY or GEMINI_API_KEY in .env", 1)
-    for cid, title, live, needed in (
-            ("jira", "Jira and Confluence", settings.atlassian_mode == "cloud", ("ATLASSIAN_SITE_URL", "ATLASSIAN_EMAIL", "ATLASSIAN_API_TOKEN")),
-            ("github", "GitHub", settings.ci_mode == "github", ("GITHUB_ACTIONS_TOKEN",))):
+    for cid, title, needed in (("jira", "Jira and Confluence", ("ATLASSIAN_SITE_URL", "ATLASSIAN_EMAIL", "ATLASSIAN_API_TOKEN")),
+                               ("github", "GitHub", ("GITHUB_ACTIONS_TOKEN",))):
         missing = [k for k in needed if not os.getenv(k)]
-        if live:
-            add(cid, f"{title} connected", not missing, "credentials saved" if not missing else f"missing: {', '.join(missing)}", 1)
-        else:
-            add(cid, f"{title} connected", False, "using built-in demo data", 1, required=False)
+        add(cid, f"{title} connected", not missing, "credentials saved" if not missing else f"not connected yet: {', '.join(missing)}", 1)
     spaces = list_workspaces()
-    add("workspace", "A workspace exists", spaces, f"{len(spaces)} workspace(s)", 2)
+    configured = sum(w["configured"] for w in spaces)
+    add("workspace", "At least one workspace is configured", configured, f"{configured} configured workspace(s)" if configured else "select and configure a Jira project in the Workspace step", 2)
     with session_scope() as s:
         for w in spaces:
             k = w["key"]
-            if not w["is_default"]:
-                wanted = [("confluence_space", "Confluence space", settings.atlassian_mode == "cloud"),
-                          ("github_repo", "repository", settings.ci_mode == "github")]
-                gaps = [label for f, label, needed in wanted if needed and not w[f]]
-                if not w["github_repo"] and not w["source_path"]:
-                    gaps.append("repository (or source folder)")
-                add(f"mapping:{k}", f"{k}: mapping is complete", not gaps, "complete" if not gaps else f"not set: {', '.join(gaps)}", 2)
+            missing = missing_settings(w)
+            add(f"mapping:{k}", f"{k}: project settings", not missing, "configured" if not missing else f"complete {', '.join(missing)}", 2)
+            if settings.ci_mode == "github":
+                from app.services.ops import ci_inventory
+
+                inventory = ci_inventory(k)
+                workflows = inventory["workflows"]
+                add(f"ci:{k}", f"{k}: GitHub Actions workflows", bool(workflows) and not inventory["error"],
+                    inventory["error"] or (f"{len(workflows)} detected" if workflows else "No workflows detected. You can start working without CI."),
+                    2, required=False)
+            code = source_dir(k)
+            if code and code.is_dir():
+                reads = _reads_quarantine(code)
+                add(f"quarantine:{k}", f"{k}: tests honour quarantine.json", reads,
+                    "the test setup reads quarantine.json" if reads else
+                    "the repository's tests do not read quarantine.json, so quarantining a test will not skip it", 2, required=False)
             m = mapping(k)
             if m["managed_source"]:
                 have = Path(m["source_path"], ".git").is_dir()

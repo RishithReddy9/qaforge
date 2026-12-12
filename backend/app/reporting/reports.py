@@ -4,6 +4,7 @@ from __future__ import annotations
 import csv
 import html
 import io
+import os
 from datetime import timedelta
 from typing import Any
 
@@ -86,7 +87,7 @@ def readiness_html() -> str:
         ["LLM calls", q["llm_calls_30d"]], ["Tokens", q["tokens_30d"]], ["Cost (USD)", q["cost_usd_30d"]],
         ["Guardrail events", q["guardrail_events_30d"]], ["Approval decisions", q["approval_events_30d"]]])
     body += "<h2>Pending changes</h2>" + (_table(["Kind", "Name", "Since"], [[c["kind"], c["name"], c["ts"]] for c in d["pending_changes"]]) if d["pending_changes"] else "<p>None.</p>")
-    return _page("QAForge release readiness report", body)
+    return _page("QAForge sign-off checks report", body)
 
 
 def run_report_data(run_id: str) -> dict:
@@ -137,22 +138,25 @@ def system_card_data() -> dict:
     pol = policy()
     return {"name": "QAForge", "purpose": "Agentic assistant for software testers: story analysis, test design, failure triage, automation drafts, ask-QA.",
             "environment": settings.gov_environment,
-            "agents": [{"agent": s.agent, "autonomy": s.autonomy, "max_allowed": pol.get("autonomy", {}).get("max_level")} for s in list_specs()],
+            "agents": [{"agent": s.agent, "purpose": s.description} for s in list_specs()],
             "human_oversight": {"approval_required_tools": pol.get("approvals", {}).get("must_require_approval", []),
                                 "four_eyes_gates": pol.get("roles", {}).get("four_eyes_gates", [])},
-            "data_handling": {"external_providers_allowed": settings.allow_external_fallback, "pii_redaction": True,
+            "data_handling": {"external_providers_allowed": settings.allow_external_fallback,
+                              "redaction": "pattern-based (emails, card and account numbers, keys and tokens)",
+                              "names_and_addresses_redacted": bool(os.getenv("AZURE_LANGUAGE_KEY", "").strip()),
                               "retention_days": pol.get("retention_days", {})},
-            "safeguards": ["prompt-injection scanning", "output policy (leak/PII/secret)", "content safety service (optional)",
-                           "red-team suite", "budgets and rate limits", "audit hash chain"],
+            "safeguards": ["a person approves writes to outside systems (list above)", "prompt-injection pattern checks (not complete)",
+                           "output policy on generated text", "per-agent kill switch and daily token budget", "audit log with a hash chain"],
             "evaluation": [{"metric": r.metric, "value": r.value, "passed": r.passed} for r in _eval_rows()],
-            "limitations": ["LLM output can be wrong: all external writes need human approval",
+            "limitations": ["LLM output can be wrong: a person must check it. Rerunning a CI job is the one write without approval",
+                            "Injection detection catches known patterns only",
                             "Sign-in is built in (password + MFA); company SSO needs an identity-aware proxy in front of QAForge"]}
 
 
 def system_card_html() -> str:
     d = system_card_data()
-    body = f"<p>{_e(d['purpose'])}</p><h2>Agents and autonomy</h2>" + _table(["Agent", "Autonomy", "Policy maximum"],
-        [[a["agent"], a["autonomy"], a["max_allowed"]] for a in d["agents"]])
+    body = f"<p>{_e(d['purpose'])}</p><h2>Agents</h2>" + _table(["Agent", "What it does"],
+        [[a["agent"], a["purpose"]] for a in d["agents"]])
     body += "<h2>Human oversight</h2><ul>" + "".join(f"<li>Approval required: {_e(t)}</li>" for t in d["human_oversight"]["approval_required_tools"]) + \
             "".join(f"<li>Second person required for gate: {_e(g)}</li>" for g in d["human_oversight"]["four_eyes_gates"]) + "</ul>"
     body += "<h2>Data handling</h2>" + _table(["Item", "Value"], [[k, v] for k, v in d["data_handling"].items()])

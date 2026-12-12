@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import logging
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,20 +20,9 @@ def connections_file() -> Path:
     return Path(os.getenv("QAFORGE_DATA_DIR", ROOT_DIR / "data")) / "connections.json"
 
 
-def _apply_saved_connections() -> None:
-    """Values saved from the Connections page win over .env (see app/connections/store.py)."""
-    try:
-        import json
-        f = connections_file()
-        if f.exists():
-            for k, v in (json.loads(f.read_text(encoding="utf-8")) or {}).items():
-                if isinstance(v, str):
-                    os.environ[k] = v
-    except Exception:  # noqa: BLE001  (a damaged file must never stop QAForge from starting)
-        pass
-
-
-_apply_saved_connections()
+# the tool-server registry selects on these; the real systems are the only choice
+os.environ["ATLASSIAN_MODE"] = "cloud"
+os.environ["CI_MODE"] = "github"
 
 
 def _bool(name: str, default: bool) -> bool:
@@ -53,16 +43,12 @@ def _int(name: str, default: int) -> int:
 class Settings:
     # --- general ---------------------------------------------------------------------------
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("QAFORGE_DATA_DIR", ROOT_DIR / "data")))
-    demo_mode: bool = field(default_factory=lambda: _bool("QAFORGE_DEMO_MODE", True))
-    default_project: str = field(default_factory=lambda: os.getenv("QAFORGE_DEFAULT_PROJECT", "PAY"))
     api_port: int = field(default_factory=lambda: _int("QAFORGE_API_PORT", 8000))
-    sample_app_port: int = field(default_factory=lambda: _int("SAMPLE_APP_PORT", 8100))
     frontend_origin: str = field(default_factory=lambda: os.getenv("FRONTEND_ORIGIN", "http://localhost:3000"))
 
     # --- providers (A8) --------------------------------------------------------------------
     genailab_base_url: str = field(default_factory=lambda: os.getenv("GENAILAB_BASE_URL", ""))
     genailab_api_key: str = field(default_factory=lambda: os.getenv("GENAILAB_API_KEY", ""))
-    genailab_ssl_verify: bool = field(default_factory=lambda: _bool("GENAILAB_SSL_VERIFY", True))
     genailab_ca_bundle: str = field(default_factory=lambda: os.getenv("GENAILAB_CA_BUNDLE", ""))
     groq_api_key: str = field(default_factory=lambda: os.getenv("GROQ_API_KEY", ""))
     groq_base_url: str = field(default_factory=lambda: os.getenv("GROQ_BASE_URL", "https://api.groq.com/openai/v1"))
@@ -81,10 +67,8 @@ class Settings:
     azure_internal: bool = field(default_factory=lambda: _bool("AZURE_FOUNDRY_INTERNAL", True))
     llm_timeout_s: int = field(default_factory=lambda: _int("LLM_TIMEOUT_S", 90))
 
-    # External fallback (Groq / Gemini) takes data outside TCS GenAI Lab.
-    # Default: on in demo mode, off otherwise. Can be forced with ALLOW_EXTERNAL_FALLBACK.
-    allow_external_fallback: bool = field(default_factory=lambda: _bool(
-        "ALLOW_EXTERNAL_FALLBACK", _bool("QAFORGE_DEMO_MODE", True)))
+    # External fallback (Groq / Gemini) takes data outside the approved boundary. Off unless switched on.
+    allow_external_fallback: bool = field(default_factory=lambda: _bool("ALLOW_EXTERNAL_FALLBACK", False))
     llm_cache_enabled: bool = field(default_factory=lambda: _bool("LLM_CACHE_ENABLED", True))
 
     # --- guardrails ----------------------------------------------------------------------
@@ -112,15 +96,11 @@ class Settings:
     triage_confidence_threshold: float = field(default_factory=lambda: float(os.getenv("TRIAGE_CONFIDENCE_THRESHOLD", "0.7")))
 
     # --- integrations ----------------------------------------------------------------------
-    # mock = built-in mocks; real systems: ATLASSIAN_MODE=cloud, CI_MODE=jenkins|github (cloud)
-    atlassian_mode: str = field(default_factory=lambda: os.getenv("ATLASSIAN_MODE", "mock"))
-    ci_mode: str = field(default_factory=lambda: os.getenv("CI_MODE", "mock"))
     ci_poll_seconds: int = field(default_factory=lambda: _int("CI_POLL_SECONDS", 60))          # cloud CI cannot call us: we poll
     ci_auto_triage_hours: int = field(default_factory=lambda: _int("CI_AUTO_TRIAGE_HOURS", 6))  # only triage failures this fresh
     playwright_mcp_enabled: bool = field(default_factory=lambda: _bool("PLAYWRIGHT_MCP_ENABLED", False))
     project_context_file: str = field(default_factory=lambda: os.getenv("PROJECT_CONTEXT_FILE", ""))
     max_blocking_questions: int = field(default_factory=lambda: int(os.getenv("MAX_BLOCKING_QUESTIONS", "3")))
-    app_under_test_url: str = field(default_factory=lambda: os.getenv("APP_UNDER_TEST_URL", "http://localhost:8100/"))
 
     # --- governance ----------------------------------------------------------------------
     gov_environment: str = field(default_factory=lambda: os.getenv("GOV_ENVIRONMENT", "demo").lower())   # demo | production
@@ -135,11 +115,18 @@ class Settings:
     cookie_secure: bool = field(default_factory=lambda: _bool("QAFORGE_COOKIE_SECURE", False))    # true when served over HTTPS
     cookie_samesite: str = field(default_factory=lambda: os.getenv("QAFORGE_COOKIE_SAMESITE", "lax").lower())   # lax | none (cross-site hosting, needs HTTPS)
     bootstrap_token: str = field(default_factory=lambda: os.getenv("QAFORGE_BOOTSTRAP_TOKEN", ""))  # needed to create the first admin from a non-local machine
-    api_token: str = field(default_factory=lambda: os.getenv("QAFORGE_API_TOKEN", ""))            # service token (IDE plugin / scripts)
-    webhook_token: str = field(default_factory=lambda: os.getenv("QAFORGE_WEBHOOK_TOKEN", ""))    # CI webhooks from other machines
 
     # --- observability ------------------------------------------------------------------
     log_level: str = field(default_factory=lambda: os.getenv("LOG_LEVEL", "INFO"))
+
+    # Read-only facts: a system is either connected or not.
+    @property
+    def atlassian_mode(self) -> str:
+        return "cloud" if os.getenv("ATLASSIAN_SITE_URL") and os.getenv("ATLASSIAN_API_TOKEN") else ""
+
+    @property
+    def ci_mode(self) -> str:
+        return "github" if os.getenv("GITHUB_ACTIONS_TOKEN") else ""
 
     @property
     def db_path(self) -> Path:
@@ -157,10 +144,22 @@ class Settings:
     def evidence_dir(self) -> Path:
         return self.data_dir / "evidence"
 
-    @property
-    def sample_app_dir(self) -> Path:
-        return ROOT_DIR / "sample-app"
-
 
 settings = Settings()
 settings.data_dir.mkdir(parents=True, exist_ok=True)
+
+
+def _apply_saved_connections() -> None:
+    from app.connections.persistence import ConnectionStoreError, read
+
+    try:
+        values = read(connections_file(), migrate=True)
+    except ConnectionStoreError as error:
+        logging.getLogger(__name__).error("%s", error)
+        return
+    from app.connections.persistence import CONNECTION_ENV_KEYS
+
+    os.environ.update({key: value for key, value in values.items() if key in CONNECTION_ENV_KEYS})
+
+
+_apply_saved_connections()

@@ -5,6 +5,7 @@ Exit code 1 if any metric is below its threshold in thresholds.yaml (used by `de
 from __future__ import annotations
 
 import json
+import os
 import re
 import sys
 from datetime import datetime
@@ -12,13 +13,14 @@ from pathlib import Path
 
 HERE = Path(__file__).parent
 sys.path.insert(0, str(HERE.parent / "backend"))
+sys.path.insert(0, str(HERE))
+import demo_data  # noqa: E402  (sets the demo project and sample app before the app reads its settings)
 
 import yaml  # noqa: E402
 
 from app.agents.design_agents import Critic, RequirementsAnalyst, TestDesigner  # noqa: E402
 from app.agents.ops_agents import AskQA, BugReporter, FailureTriage  # noqa: E402
 from app.agents.schemas import GroundingVerdicts, JudgeScore  # noqa: E402
-from app.core.config import settings  # noqa: E402
 from app.core.observability import RunContext, run_context, setup_logging  # noqa: E402
 from app.db.models import EvalResult, KnowledgeChunk  # noqa: E402
 from app.db.session import init_db, session_scope  # noqa: E402
@@ -29,7 +31,9 @@ from app.rag.retriever import retriever  # noqa: E402
 from app.reporting import eval_meta  # noqa: E402
 from app.testing import library  # noqa: E402
 
-PROJECT = settings.default_project
+demo_data.use_doubles()
+
+PROJECT = os.getenv("EVAL_PROJECT", "PAY")     # the golden stories live in the synthetic fixture
 NIGHTLY_PREFIXES = ("foundry.",)     # thresholds for the nightly Azure AI Foundry job (evals/azure_safety.py); not part of this gate
 ARTIFACTS: dict = {}          # outputs of earlier evals that the DeepEval step scores (story, cases, bug drafts)
 
@@ -336,6 +340,10 @@ def main() -> int:
         print(f"FAIL  {k:36} {'MISSING':>6}   (did not run: check that the cases for this metric were produced)")
     meta = eval_meta.current()          # real models or not, and which version of the golden sets
     with session_scope() as s:
+        for k, th in thresholds.items():     # a metric that produced no value is stored as failed, never left out
+            if k not in results:
+                s.add(EvalResult(suite=k.split(".")[0], metric=k, value=0.0, threshold=th, passed=False,
+                                 details={"missing": True, "_meta": meta}))
         for k, v in results.items():
             if k.startswith("_details"):
                 continue

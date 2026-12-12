@@ -1,7 +1,6 @@
 """Which workspace is active right now, and what it maps to.
 
-Order of truth: a running workflow/job (its RunContext.project) > `use(key)` set by a request or background job >
-the default project. The browser only ever *asks* for a workspace; WorkspaceMiddleware checks membership first."""
+The workspace comes from the running task or an explicit selection checked by WorkspaceMiddleware."""
 from __future__ import annotations
 
 import contextvars
@@ -56,7 +55,7 @@ def active_key() -> str:
     run = current_run.get()
     if run and run.project:
         return run.project
-    return _active.get() or settings.default_project
+    return _active.get() or ""
 
 
 def access() -> Optional[Access]:
@@ -66,11 +65,10 @@ def access() -> Optional[Access]:
 def current() -> str:
     """The workspace of this request. 403 when the signed-in person is not a member of any."""
     a = _access.get()
-    if a is None:                      # not an HTTP request (tests calling functions, background jobs)
-        return active_key()
-    if not a.active:
-        raise HTTPException(403, "You are not a member of any workspace yet. Ask an admin to add you.")
-    return a.active
+    key = active_key() if a is None else a.active
+    if not key:
+        raise HTTPException(409, "Choose a configured workspace. An admin can configure projects in Setup.")
+    return key
 
 
 def check(key: str, what: str = "Not found") -> str:
@@ -83,19 +81,13 @@ def check(key: str, what: str = "Not found") -> str:
 
 
 def mapping(key: Optional[str] = None) -> dict:
-    """Everything an MCP tool needs to know about a workspace. Sent with EVERY tool call.
-
-    The default workspace may leave fields blank: the tool server then uses the value from .env (existing set-ups keep
-    working). Any other workspace never falls back, so it can never read another workspace's repository or project.
-
-    A workspace with a repository and no folder of its own uses the copy QAForge clones (`managed_source`)."""
-    import os
+    """Read the selected workspace's saved mapping. Use a managed clone when no source folder was provided."""
 
     from app.db.models import Workspace
     from app.db.session import session_scope
 
     key = key or active_key()
-    out = {"key": key, "is_default": key == settings.default_project, "jira_project": key, **{f: "" for f in MAPPING_FIELDS},
+    out = {"key": key, "jira_project": key, **{f: "" for f in MAPPING_FIELDS},
            "managed_source": False}
     try:
         with session_scope() as s:
@@ -104,7 +96,7 @@ def mapping(key: Optional[str] = None) -> dict:
                 out.update({f: getattr(w, f) or "" for f in MAPPING_FIELDS})
     except Exception:  # noqa: BLE001  (table not created yet: first start)
         pass
-    if out["github_repo"] and not out["source_path"] and not (out["is_default"] and os.getenv("CODE_REPO_PATH")):
+    if out["github_repo"] and not out["source_path"]:
         from app.workspaces.repo import managed_dir
         out["source_path"], out["managed_source"] = str(managed_dir(key, out["github_repo"])), True
     return out
@@ -112,19 +104,38 @@ def mapping(key: Optional[str] = None) -> dict:
 
 def source_dir(key: Optional[str] = None):
     """The folder holding the workspace's source code, or None when it has none."""
-    import os
     from pathlib import Path
 
     m = mapping(key)
     if m["source_path"]:
         return Path(m["source_path"])
-    if m["is_default"]:
-        return Path(os.getenv("CODE_REPO_PATH") or settings.sample_app_dir)
     return None
 
 
-def repo_setting(field: str, env: str, default: str = "", key: Optional[str] = None) -> str:
-    """A mapped value with the .env fallback that only the default workspace gets."""
-    import os
-    m = mapping(key)
-    return m[field] or (os.getenv(env, default) if m["is_default"] else "")
+def _urls_file():
+    return settings.data_dir / "workspace_app_urls.json"
+
+
+def app_url(key: Optional[str] = None) -> str:
+    """The address of the application this workspace tests. '' when nobody has set it: there is no fallback app."""
+    import json
+    key = key or active_key()
+    try:
+        saved = json.loads(_urls_file().read_text(encoding="utf-8")).get(key, "")
+    except (OSError, ValueError):
+        saved = ""
+    return saved
+
+
+def set_app_url(key: str, url: str) -> None:
+    import json
+    try:
+        data = json.loads(_urls_file().read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        data = {}
+    data[key] = url
+    _urls_file().write_text(json.dumps(data, indent=1), encoding="utf-8")
+
+
+def repo_setting(field: str, key: Optional[str] = None) -> str:
+    return mapping(key)[field]

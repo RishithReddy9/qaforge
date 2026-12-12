@@ -20,12 +20,13 @@ export function usePoll<T = any>(path: string | null, ms = 2500, active: (d: T |
   }, [path]);
 
   useEffect(() => {
+    if (!path) return;
     load();
     const t = setInterval(() => {
       if (activeRef.current(dataRef.current)) load();
     }, ms);
     return () => clearInterval(t);
-  }, [load, ms]);
+  }, [load, ms, path]);
 
   const dataRef = useRef<T | null>(null);
   dataRef.current = data;

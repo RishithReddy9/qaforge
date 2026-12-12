@@ -68,7 +68,7 @@ def deterministic_profile(app_key: str, sc: dict, name: str = "", repo_url: str 
     port = sc.get("port")
     return {
         "app_key": app_key, "name": name or app_key, "description": "",
-        "repo": {"url": repo_url or sc["git"]["remote"], "local_path": sc["path"], "default_branch": sc["git"]["branch"] or "main"},
+        "repo": {"url": repo_url or sc["git"]["remote"], "local_path": sc["path"], "default_branch": sc["git"]["branch"]},
         "stack": {"languages": list(sc["languages"]), "frameworks": sc["frameworks"], "test_frameworks": sc["test_frameworks"]},
         "run": {**sc["commands"], "base_url": base_url or (f"http://localhost:{port}" if port else ""), "health_path": "/health"},
         "environments": [{"name": "local", "base_url": base_url or (f"http://localhost:{port}" if port else ""), "notes": ""}],
@@ -80,12 +80,11 @@ def deterministic_profile(app_key: str, sc: dict, name: str = "", repo_url: str 
     }
 
 
-def _refine(profile: dict, sc: dict, user: str) -> dict:
+def _refine(profile: dict, sc: dict, app_key: str) -> dict:
     """The AI may only improve DESCRIPTIVE fields. Commands, paths and URLs always come from the scan or the human."""
     try:
-        from app.core.config import settings
         from app.onboarding.agent import AppOnboarder
-        res = AppOnboarder(settings.default_project).describe(profile, sc)
+        res = AppOnboarder(app_key).describe(profile, sc)
     except Exception as e:  # noqa: BLE001
         profile["open_questions"].append(f"AI description step was skipped ({type(e).__name__}); fill the descriptions by hand.")
         return profile
@@ -107,7 +106,7 @@ def draft(app_key: str, path: str, user: str, repo_url: str = "", name: str = ""
     p = check_path(path)
     sc = scanner.scan(str(p))
     prof = deterministic_profile(app_key, sc, name, repo_url, base_url)
-    prof = _refine(prof, sc, user)
+    prof = _refine(prof, sc, app_key)
     prof["open_questions"] = list(dict.fromkeys(prof["open_questions"] + [f"Please provide: {g}" for g in gaps(prof)]))
     with session_scope() as s:
         last = s.scalar(select(AppProfile.version).where(AppProfile.app_key == app_key).order_by(AppProfile.version.desc()).limit(1)) or 0

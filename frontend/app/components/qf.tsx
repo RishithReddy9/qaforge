@@ -160,10 +160,12 @@ export function Empty({ children, action }: { children: ReactNode; action?: Reac
 
 export function ErrorNote({ error }: { error: string | null }) {
   if (!error) return null;
+  const message = /^(failed to fetch|networkerror|load failed|network request failed)\b/i.test(error)
+    ? "Could not connect to QAForge. Try refreshing the page." : error;
   return (
     <Alert variant="destructive" className="mb-4 border-rose/30 bg-rose-soft">
       <AlertCircle aria-hidden />
-      <AlertDescription className="text-rose">Can&apos;t reach the QAForge API ({error}). Is the backend running on port 8000?</AlertDescription>
+      <AlertDescription className="text-rose">{message}</AlertDescription>
     </Alert>
   );
 }

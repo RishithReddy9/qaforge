@@ -101,6 +101,8 @@ def ensure(key: str) -> dict:
     url = clone_url(repo)
     target = managed_dir(key, repo)
     branch = m["github_branch"]
+    if not branch:
+        raise RepoError("Choose a branch for this workspace in Setup.")
     if (target / ".git").is_dir():
         _git(["fetch", "--prune", "origin"], url, target)
         action = "updated"
@@ -116,9 +118,6 @@ def ensure(key: str) -> dict:
             raise
         action = "cloned"
         audit("sync", "repository_cloned", key, {"repo": repo})
-    if not branch:
-        head = _git(["symbolic-ref", "--short", "refs/remotes/origin/HEAD"], url, target).strip()
-        branch = head.removeprefix("origin/")
     # this copy belongs to QAForge: make it match GitHub. Local qaforge/* branches waiting to be pushed are kept.
     _git(["checkout", "--force", "-B", branch, f"origin/{branch}"], url, target)
     for old in target.parent.iterdir():          # copies of a repository this workspace no longer uses

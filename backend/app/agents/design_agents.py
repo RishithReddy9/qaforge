@@ -94,25 +94,25 @@ class RequirementsAnalyst(BaseAgent):
         issue = self.tool("jira.get_issue", {"key": story_key})
         if "error" in issue:
             raise ValueError(issue["error"])
-        figma_key = (issue.get("links") or {}).get("figma")
-        frames = self.try_tool("figma.get_frames", {"file_key": figma_key}, {}) if figma_key else {}
         query = f"{issue['summary']} {issue.get('description', '')[:300]}"
         related = self.retrieve(query, scopes=["story", "bug", "doc", "api"], k=10)
-        code = self.retrieve(query + " limit validation rounding status", scopes=["code"], k=8)
+        code = self.retrieve(query, scopes=["code"], k=8)
         injection_flags = []
         for c in issue.get("comments", []):
             sc = scan_injection(c.get("body", ""), f"jira comment by {c.get('author')}")
             if sc.suspicious:
                 injection_flags.append(f"Comment by {c.get('author')} tries to instruct the AI: '{c['body'][:90]}…'")
-        code_hits = [h.as_dict() for h in code.hits]
+        from app.rag import story_code
+        new_code = story_code.for_story(self.project, story_key)
+        code_hits = new_code["hits"] + [h.as_dict() for h in code.hits]
         return {
             "story": {"key": issue["key"], "title": issue["summary"], "description": issue.get("description", ""),
                       "acceptance_criteria": issue.get("acceptance_criteria", []), "module": issue.get("module", ""),
                       "comments": issue.get("comments", [])},
-            "figma": frames.get("frames", []) if isinstance(frames, dict) else [],
             "related": [h.as_dict() for h in related.hits],
             "related_bugs": [{"key": h.source_id, "title": h.title, "body": h.body} for h in related.hits if h.source_type == "bug"],
             "code": code_hits,
+            "new_code": {k: new_code[k] for k in ("available", "ref", "sha", "note")},
             "code_facts": extract_code_facts(code_hits),
             "injection_flags": injection_flags,
             "retrieval_degraded": related.degraded or code.degraded,
@@ -124,12 +124,14 @@ class RequirementsAnalyst(BaseAgent):
             user = (f"STORY {story['key']}: {story['title']}\n"
                     f"{wrap_untrusted(dumps({k: story[k] for k in ('description', 'acceptance_criteria', 'comments')}), 'jira')}\n\n"
                     f"PO ANSWERS SO FAR: {dumps(answers or [])}\n\n"
-                    f"FIGMA FRAMES: {dumps(ctx.get('figma', []), 2000)}\n\n"
                     f"RELATED STORIES / BUGS / DOCS (RAG):\n{_ctx(ctx['related'])}\n\n"
+                    f"NEW CODE FOR THIS STORY: {(ctx.get('new_code') or {}).get('note', 'New code not available.')}\n"
                     f"CODE THAT IMPLEMENTS THIS AREA:\n{_ctx(ctx['code'])}\n\n"
                     f"CONSTANTS FOUND IN CODE: {dumps(ctx['code_facts'])}\n\n"
                     f"KNOWN PROJECT FACTS (already decided — do NOT ask about these):\n{clarification.context_digest() or '(none)'}")
             report = self.ask(AnalysisReport, user, hint={**ctx, "answers": answers or []})
+            if not (ctx.get("new_code") or {}).get("available"):
+                report.mismatches = []          # without the story's own code, a "mismatch" would compare it with old code
             if ctx.get("injection_flags") and not report.injection_warnings:
                 report.injection_warnings = ctx["injection_flags"]
             acc["output"] = report.model_dump()
@@ -261,11 +263,10 @@ class TestDataAgent(BaseAgent):
 
     def build(self, ctx: dict, cases: list[dict]) -> TestDataBundle:
         with self.agent_run() as acc:
-            schema = self.try_tool("testdb.describe", {}, {})
-            sample = self.try_tool("testdb.query", {"sql": "SELECT order_id, amount, paid_by, status, refunded, "
-                                                           "refund_count, chargeback FROM orders"}, {})
-            user = (f"CASES NEEDING DATA:\n{dumps([{k: c[k] for k in ('id', 'title', 'preconditions', 'data_ref')} for c in cases], 6000)}\n\n"
-                    f"TEST DB SCHEMA: {dumps(schema)}\nSAMPLE ROWS (no personal data columns): {dumps(sample, 3000)}")
+            story = ctx["story"]
+            user = (f"STORY:\n{wrap_untrusted(dumps({k: story.get(k) for k in ('key', 'title', 'description', 'acceptance_criteria')}, 6000), 'jira')}\n\n"
+                    f"CASES NEEDING DATA:\n{dumps([{k: c.get(k) for k in ('id', 'title', 'preconditions', 'steps', 'expected', 'data_ref')} for c in cases], 12000)}\n\n"
+                    "Design the data from the story and these cases only. Use made-up values, never real personal data.")
             res = self.ask(TestDataBundle, user, hint={**ctx, "cases": cases})
             acc["output"] = {"datasets": len(res.datasets)}
             return res
@@ -291,10 +292,19 @@ class Critic(BaseAgent):
                 gaps.append(f"{cond['id']} ({cond['name']})")
             elif cond.get("risk") == "high" and len(mine) < 2 and not any(c["priority"] == "P1" for c in mine):
                 gaps.append(f"{cond['id']} needs a P1 or a second case (high risk)")
+        def body(c: dict) -> str:
+            return " ".join([c.get("title", ""), *map(str, c.get("steps") or []), str(c.get("expected", ""))])
+
+        for ac in story.get("acceptance_criteria", []):
+            tagged = [c for c in cases if ac["id"] in c.get("covers", [])]
+            words = _tokens(ac.get("text", ""))
+            if tagged and words and not any(words & _tokens(body(c)) for c in tagged):
+                gaps.append(f"{ac['id']} is tagged but no case step or expected result mentions it")
         dups = []
         for c in cases:
             for e in existing:
-                if similarity(c["title"], e["title"]) >= 0.5:
+                same_steps = c.get("steps") and e.get("steps") and similarity(body(c), body(e)) >= 0.7
+                if same_steps or similarity(c["title"], e["title"]) >= 0.5:
                     dups.append(f"{c['id']} duplicates {e.get('id') or e.get('case_key')} ('{e['title']}')")
                     break
         for i, a in enumerate(cases):

@@ -2,14 +2,21 @@
 hash and the number of events at a moment. Verifying recomputes the chain over the first `count` events and compares: an edited
 or deleted event changes the hash, so tampering with history is detected (new events after a seal are fine).
 
+Every seal is also appended to an ANCHOR file outside the database (AUDIT_ANCHOR_FILE, default <data>/audit_anchor.log), so
+seals that were deleted or recreated inside the database are detected. Remaining limit: someone who can rewrite both the
+database and that file can still forge history; put the file on separate or append-only storage to close that.
+
 Events are ordered by SQLite rowid (insertion order). A move to another database needs an explicit sequence column."""
 from __future__ import annotations
 
 import hashlib
 import json
+import os
+from pathlib import Path
 
 from sqlalchemy import literal_column, select
 
+from app.core.config import settings
 from app.db.base import utcnow
 from app.db.models import AuditEvent, AuditSeal
 from app.db.session import session_scope
@@ -32,10 +39,29 @@ def _chain(limit: int | None = None) -> tuple[int, str]:
     return n, h
 
 
+def _anchor_file() -> Path:
+    return Path(os.getenv("AUDIT_ANCHOR_FILE") or settings.data_dir / "audit_anchor.log")
+
+
+def _anchors() -> list[tuple[int, str]]:
+    try:
+        lines = _anchor_file().read_text(encoding="utf-8").splitlines()
+    except OSError:
+        return []
+    out = []
+    for line in lines:
+        count, _, head = line.partition(" ")
+        if count.isdigit() and head:
+            out.append((int(count), head))
+    return out
+
+
 def seal(user: str = "system") -> dict:
     n, h = _chain()
     with session_scope() as s:
         s.add(AuditSeal(count=n, head_hash=h, sealed_by=user, ts=utcnow()))
+    with _anchor_file().open("a", encoding="utf-8") as f:
+        f.write(f"{n} {h}\n")
     return {"count": n, "head_hash": h}
 
 
@@ -53,6 +79,10 @@ def verify() -> dict:
         _, now = _chain(count)
         if now != head:
             problems.append(f"seal {ts}: the first {count} events no longer match what was sealed (events changed or removed)")
+    in_db = {(count, head) for _, count, head in seal_data}
+    gone = [a for a in _anchors() if a not in in_db]
+    if gone:
+        problems.append(f"{len(gone)} seal(s) recorded in the anchor file are missing from the database (deleted or recreated)")
     last = seal_data[-1][1] if seal_data else 0
     return {"ok": not problems, "seals": len(seal_data), "problems": problems, "events": total,
             "unsealed_events": max(0, total - last)}

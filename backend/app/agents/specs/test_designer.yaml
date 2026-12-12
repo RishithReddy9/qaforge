@@ -13,10 +13,6 @@ rag_scopes:
 - code
 mcp_tools:
 - jira.search
-limits:
-  max_steps: 8
-  max_tokens: 90000
-  timeout_s: 240
 guardrails:
 - pii_redact
 - schema_check
@@ -26,4 +22,3 @@ evals:
 - dup_rate
 - tester_acceptance
 - judge_score
-autonomy: L1

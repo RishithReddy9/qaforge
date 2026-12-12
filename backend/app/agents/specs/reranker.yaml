@@ -1,0 +1,11 @@
+agent: reranker
+version: 1.0.0
+description: Re-orders search results by relevance.
+model_tier: fast
+input_schema: Text
+output_schema: Ranking
+rag_scopes: []
+mcp_tools: []
+guardrails:
+- pii_redact
+evals: []

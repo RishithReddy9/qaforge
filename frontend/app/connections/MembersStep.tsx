@@ -20,11 +20,22 @@ export function MembersStep({ workspaces, selected, onSaved }: { workspaces: { k
   const [users, setUsers] = useState<any[]>([]);
   const [members, setMembers] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
-  const current = key || workspaces[0]?.key || "";
+  const current = workspaces.some((workspace) => workspace.key === key) ? key : "";
+  const [loadedKey, setLoadedKey] = useState("");
 
   useEffect(() => { if (selected) setKey(selected); }, [selected]);
   useEffect(() => { if (me?.auth_enabled) get("/api/auth/users").then((r) => setUsers(r.users)).catch((e) => toast(e.message, "error")); }, [me?.auth_enabled]); // eslint-disable-line react-hooks/exhaustive-deps
-  useEffect(() => { if (current) get(`/api/workspaces/${current}`).then((w) => setMembers(w.members)).catch((e) => toast(e.message, "error")); }, [current]); // eslint-disable-line react-hooks/exhaustive-deps
+  useEffect(() => {
+    setLoadedKey("");
+    if (!current) return;
+    let currentRequest = true;
+    get(`/api/workspaces/${current}`).then((w) => {
+      if (!currentRequest) return;
+      setMembers(w.members);
+      setLoadedKey(current);
+    }).catch((e) => { if (currentRequest) toast(e.message, "error"); });
+    return () => { currentRequest = false; };
+  }, [current, toast]);
 
   const save = async () => {
     setBusy(true);
@@ -43,10 +54,11 @@ export function MembersStep({ workspaces, selected, onSaved }: { workspaces: { k
       <div className="mb-4 max-w-sm space-y-1.5">
         <Label htmlFor="member-ws">Workspace</Label>
         <NativeSelect id="member-ws" className="w-full" value={current} onChange={(e) => setKey(e.target.value)}>
+          <option value="">Choose a workspace</option>
           {workspaces.map((w) => <option key={w.key} value={w.key}>{w.key} · {w.name}</option>)}
         </NativeSelect>
       </div>
-      <ul className="grid gap-2 sm:grid-cols-2">
+      {current && loadedKey === current && <ul className="grid gap-2 sm:grid-cols-2">
         {users.map((u) => {
           const admin = u.role === "admin";
           return (
@@ -60,9 +72,9 @@ export function MembersStep({ workspaces, selected, onSaved }: { workspaces: { k
             </li>
           );
         })}
-      </ul>
+      </ul>}
       <div className="mt-4 flex items-center gap-3">
-        <Button disabled={busy} onClick={save}>Save members</Button>
+        <Button disabled={busy || !current || loadedKey !== current} onClick={save}>Save members</Button>
         <Link href="/users" className="text-sm text-primary underline">Add a new user →</Link>
       </div>
     </CardContent></Card>

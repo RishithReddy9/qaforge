@@ -162,12 +162,7 @@ def is_external(provider: str) -> bool:
 
 
 def _genailab_verify():
-    if settings.genailab_ca_bundle:
-        return settings.genailab_ca_bundle
-    if not settings.genailab_ssl_verify:
-        log.warning("GENAILAB_SSL_VERIFY=false: TLS verification is DISABLED for TCS GenAI Lab")
-        return False
-    return True
+    return settings.genailab_ca_bundle or True
 
 
 @lru_cache(maxsize=None)

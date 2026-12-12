@@ -1,14 +1,15 @@
 # QAForge — notes for Claude Code
 
 QAForge is an agentic QA platform: Jira stories → clarifying questions → test cases (critic loop) → human review →
-the test library (QAForge's own) + automation + pull request → test results → CI failure triage → release gate. **A person approves every step that writes to
-an outside system.** It is a personal hackathon project (sample/demo data only, no company data) deployed on Azure.
+the test library (QAForge's own) + automation + pull request → test results → CI failure triage → test evidence. It is web-only: testers and leads do everything in the web page, against real
+Jira/Confluence Cloud, GitHub and GitHub Actions. Nothing in the product is specific to the demo app. **A person approves every step that writes to
+an outside system** (the only exception is rerunning a CI job). It is a personal hackathon project (sample/demo data only, no company data) deployed on Azure.
 
 **Priorities, in this order:** Safety · Security · Evals · Governance · Reporting. Features that do not serve these or the
 core flow above are not wanted. When in doubt, cut, don't add.
 
-Design: `docs/QAForge_Solution_Design.pdf` · Architecture: `docs/ARCHITECTURE.md` · Roadmap for you: `docs/ROADMAP.md` ·
-Workspaces, sync, coverage: `docs/WORKSPACES.md`.
+Design: `docs/QAForge_Solution_Design.pdf` · Architecture: `docs/ARCHITECTURE.md` · Tester guide: `docs/TESTER_GUIDE.md` ·
+Admin setup: `docs/ADMIN_SETUP.md` · Roadmap for you: `docs/ROADMAP.md`.
 
 ## Stack
 Python 3.12+ / FastAPI / SQLAlchemy (SQLite) / LangGraph (SQLite checkpointer) / MCP Python SDK v2
@@ -28,8 +29,8 @@ numpy + FTS5 for RAG / Next.js 16 + React 19 + Tailwind 4 frontend. Deployed on 
 The application always calls real models. The old `QAFORGE_LLM_MODE`, `llm/mock.py` and `settings.is_mock_llm` are gone.
 Tests install a fake provider from `backend/tests/support/fake_llm.py` (`fake_llm.install()` in `conftest.py`); it lives
 in `tests/` only. Agents pass the structured data behind a prompt as `inputs=` to `gateway.complete()`; real providers ignore it,
-the fake uses it. Never add a code path in `app/` that returns canned model output. The built-in Jira/CI
-*simulators* (`mcp-servers/*_mock.py`, `ATLASSIAN_MODE=mock` etc.) are demo data for tools, not a model mode; keep them.
+the fake uses it. Never add a code path in `app/` that returns canned model output. The Jira/CI simulators are no longer part of
+the product: they are test doubles under `backend/tests/doubles/`. There is no demo mode.
 
 ## Rules
 1. Agents ask for a **tier**; models only in `backend/app/llm/models.yaml`.
@@ -45,7 +46,7 @@ the fake uses it. Never add a code path in `app/` that returns canned model outp
 9. Database: **only add new tables** (`create_all` does not alter existing ones). Never rename/alter columns.
 10. Secrets: never commit `.env`, never print keys, never ask for keys in chat. Name the `.env` key to set instead.
 11. TLS: never recommend disabling verification. Behind an inspecting proxy the trace exporter uses the OS certificate store.
-12. Auth/MFA/roles: `docs/AUTH_AND_ROLES.md`. Sessions are httpOnly cookies + `X-QAForge-CSRF: 1`. `QAFORGE_AUTH=off` means roles are not enforced.
+12. Auth/MFA/roles: `docs/ADMIN_SETUP.md`. Sessions are httpOnly cookies + `X-QAForge-CSRF: 1`. `QAFORGE_AUTH=off` means roles are not enforced.
 13. Python on the office laptop uses the OLD `scripts/dev.py`: never make the app depend on changes to it. Docs use `pip`/`python`.
 
 ## Workspaces
@@ -62,11 +63,15 @@ the fake uses it. Never add a code path in `app/` that returns canned model outp
     folder a person chose (`source_path`).
 
 ## Product surface (sidebar)
-Work: Dashboard, Stories, Test cases (grouped by story), Review queue, Triage board, Ask-QA · Trust: Release gate, Metrics, Safety, Evals,
-Governance & security, Reports · Operate: Setup (connect, workspace, members, describe the app), Operations (incl. Observability, Sync),
-Developer tools (download every report), Users. Header: workspace switcher.
-Removed on purpose: Test drive, AI app testing, Notifications, mock mode, manual re-ingest, code scanning / security findings / AI code
-review, a separate Security page, Langfuse and generic OTLP export (traces go to Azure Application Insights only).
+Tester menu: My work (home), Stories, Test cases (grouped by story), Failures, Test evidence, Ask, Reports.
+Admin: **AI oversight** (Safety, Evals, Governance & security, Metrics, Operations incl. Observability and Sync), Setup, Users.
+Screens use plain words ("approval", "failure sorting"); testers do not see run ids, model tiers, tokens or agent names.
+In-app notices in "My work" are wanted. No email or chat notifications.
+Test evidence warns and never blocks. Do not call anything else "release readiness".
+Removed on purpose: Jenkins, Slack, demo mode, QAForge's own MCP server for IDEs, `QAFORGE_API_TOKEN`, webhooks, the CI
+release-gate client, the autonomy setting, Developer tools page (merged into Reports), Test drive, AI app testing, mock mode,
+manual re-ingest, code scanning / security findings / AI code review, Langfuse and generic OTLP export (traces go to Azure
+Application Insights only).
 Automation is never part of test generation: a person starts it for a story after its cases are published (`workflows/automation.py`).
 AI-specific checks run automatically for stories about AI features (`agents/ai_checks.py`).
 Metrics page = `app/reporting/metrics.py` (one shape per area, one view). Cost = token counts × list prices in `models.yaml`

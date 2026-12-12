@@ -11,17 +11,11 @@ mcp_tools:
 - jira.add_comment
 - ci.rerun_job
 - ci.quarantine_test
-- slack.post_message
 - jira.create_issue
 - code.create_branch_with_patch
-limits:
-  max_steps: 60
-  max_tokens: 400000
-  timeout_s: 900
 guardrails:
 - budget
 - approval_for_writes
 - audit
 evals:
 - end_to_end_demo
-autonomy: L2

@@ -39,13 +39,7 @@ class BaseAgent:
             raise ValueError(f"No spec for agent {self.name}")
         self.spec: AgentSpec = spec
 
-    # ------------------------------------------------------------------ settings / autonomy
-    @property
-    def autonomy(self) -> str:
-        with session_scope() as s:
-            st = s.get(AgentSetting, self.name)
-            return (st.autonomy if st and st.autonomy else self.spec.autonomy)
-
+    # ------------------------------------------------------------------------- settings
     def _check_enabled(self) -> None:
         with session_scope() as s:
             st = s.get(AgentSetting, self.name)
@@ -75,7 +69,7 @@ class BaseAgent:
         status, err = "ok", ""
         try:
             with span(f"agent:{self.name}{(':' + label) if label else ''}", "agent", agent=self.name,
-                      version=self.spec.version, autonomy=self.spec.autonomy):
+                      version=self.spec.version):
                 yield acc
         except Exception as e:
             status, err = "error", f"{type(e).__name__}: {e}"[:1000]

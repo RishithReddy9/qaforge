@@ -1,5 +1,5 @@
 {
- "_about": "Inline-evidence triage cases, two per label, including look-alikes (timeout that is environment vs locator, assertion that is flaky vs product bug). The evidence is synthetic: no CI data is needed.",
+ "_about": "Inline-evidence triage cases, two per label, including look-alikes (timeout that is environment vs locator, assertion that is flaky vs product bug). The evidence is synthetic: no CI data is needed. The cases prefixed lib-, clinic-, school- and travel- are from non-payments domains.",
  "cases": [
   {
    "id": "pb-rounding",
@@ -238,6 +238,104 @@
      "fail",
      "fail",
      "fail"
+    ],
+    "changed_files": [],
+    "commits": [],
+    "diff": "",
+    "dom_before": null,
+    "dom_after": null
+   }
+  },
+  {
+   "id": "lib-bug-due",
+   "expected": "product_bug",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_loan_due_date_is_14_days",
+    "error": "AssertionError: expected due date 2026-03-15 but got 2026-03-14",
+    "log_tail": "POST /loans 201 {'due': '2026-03-14'}",
+    "retries": "3/3 retries failed",
+    "history": [
+     "pass",
+     "pass",
+     "fail",
+     "fail"
+    ],
+    "changed_files": [
+     "library/loans.py"
+    ],
+    "commits": [
+     "Simplify due date calculation"
+    ],
+    "diff": "-    due = start + timedelta(days=14)\n+    due = start + timedelta(days=13)",
+    "dom_before": null,
+    "dom_after": null
+   }
+  },
+  {
+   "id": "clinic-locator",
+   "expected": "script_locator",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_book_appointment",
+    "error": "TimeoutError: waiting for locator('#book-now') (30000ms)",
+    "log_tail": "page loaded 200; form visible; no element matches #book-now",
+    "retries": "3/3 retries failed",
+    "history": [
+     "pass",
+     "pass",
+     "pass",
+     "fail"
+    ],
+    "changed_files": [
+     "web/booking.html"
+    ],
+    "commits": [
+     "Rename booking button"
+    ],
+    "diff": "-<button id=\"book-now\">Book</button>\n+<button data-testid=\"confirm-booking\">Book</button>",
+    "dom_before": "<button id=\"book-now\">Book</button>",
+    "dom_after": "<button data-testid=\"confirm-booking\">Book</button>"
+   }
+  },
+  {
+   "id": "school-env",
+   "expected": "environment",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_student_login",
+    "error": "ConnectionError: connection refused: auth-service:8443",
+    "log_tail": "GET /health on auth-service failed; 14 other tests in the run failed with the same error",
+    "retries": "3/3 retries failed",
+    "history": [
+     "pass",
+     "pass",
+     "pass",
+     "fail"
+    ],
+    "changed_files": [],
+    "commits": [],
+    "diff": "",
+    "dom_before": null,
+    "dom_after": null
+   }
+  },
+  {
+   "id": "travel-flaky",
+   "expected": "flaky",
+   "evidence": {
+    "ci_run_id": "RUN-GOLD",
+    "test": "test_search_results_load",
+    "error": "TimeoutError: waiting for 10 flight rows (5000ms)",
+    "log_tail": "9 rows rendered at 4.9s, the 10th at 5.2s",
+    "retries": "passed on retry 1",
+    "history": [
+     "pass",
+     "fail",
+     "pass",
+     "pass",
+     "fail",
+     "pass"
     ],
     "changed_files": [],
     "commits": [],
