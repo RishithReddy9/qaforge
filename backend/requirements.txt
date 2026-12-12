@@ -27,4 +27,4 @@ azure-monitor-opentelemetry-exporter==1.0.0b44
 # Optional extras (uncomment as needed)
 # presidio-analyzer presidio-anonymizer                        # PII_ENGINE=presidio (+ python -m spacy download en_core_web_lg)
 # pytest-playwright                                            # browser tests: python scripts/dev.py browsers
-truststore>=0.10
+truststore>=0.10.5
