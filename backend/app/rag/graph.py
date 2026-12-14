@@ -24,12 +24,6 @@ def neighbors(node_type: str, node_id: str) -> list[dict]:
         return [{"src": f"{r.src_type}:{r.src_id}", "rel": r.rel, "dst": f"{r.dst_type}:{r.dst_id}"} for r in rows]
 
 
-def items_in_module(module: str, item_type: str) -> list[str]:
-    with session_scope() as s:
-        return list(s.scalars(select(TraceLink.src_id).where(TraceLink.rel == "in_module", TraceLink.dst_id == module,
-                                                             TraceLink.src_type == item_type)))
-
-
 def graph_for_requirement(key: str) -> dict:
     """Nodes/edges around a requirement, 2 hops (used by the coverage map)."""
     nodes, edges, frontier = {f"requirement:{key}"}, [], [("requirement", key)]

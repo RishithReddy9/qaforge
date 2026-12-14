@@ -43,7 +43,6 @@ def _int(name: str, default: int) -> int:
 class Settings:
     # --- general ---------------------------------------------------------------------------
     data_dir: Path = field(default_factory=lambda: Path(os.getenv("QAFORGE_DATA_DIR", ROOT_DIR / "data")))
-    api_port: int = field(default_factory=lambda: _int("QAFORGE_API_PORT", 8000))
     frontend_origin: str = field(default_factory=lambda: os.getenv("FRONTEND_ORIGIN", "http://localhost:3000"))
 
     # --- providers (A8) --------------------------------------------------------------------
@@ -135,14 +134,6 @@ class Settings:
     @property
     def checkpoint_path(self) -> Path:
         return self.data_dir / "checkpoints.db"
-
-    @property
-    def mock_state_dir(self) -> Path:
-        return self.data_dir / "mock_state"
-
-    @property
-    def evidence_dir(self) -> Path:
-        return self.data_dir / "evidence"
 
 
 settings = Settings()

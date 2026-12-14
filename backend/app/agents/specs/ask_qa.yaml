@@ -1,5 +1,5 @@
 agent: ask_qa
-version: 1.0.0
+version: 1.1.0
 description: Answers testers' questions from the team's knowledge base, with citations.
 model_tier: fast
 input_schema: Question
@@ -11,9 +11,7 @@ rag_scopes:
 - doc
 - api
 - code
-mcp_tools:
-- confluence.search
-- jira.search
+mcp_tools: []
 guardrails:
 - scope_check
 - pii_redact

@@ -92,10 +92,12 @@ def test_new_evals_run_and_every_metric_they_produce_has_a_threshold():
     """Runs the new eval functions against the test-only fake model: proves plumbing, key names and ranges, not model quality."""
     ev = _load_evals()
     results: dict = {}
-    ev.eval_story(results)
-    ev.eval_grounding(results)
-    ev.eval_triage_labels(results)
-    ev.eval_askqa(results)
+    from app.workspaces import context as wsx
+    with wsx.use(ev.PROJECT):                 # run_evals.main() runs inside the eval workspace too
+        ev.eval_story(results)
+        ev.eval_grounding(results)
+        ev.eval_triage_labels(results)
+        ev.eval_askqa(results)
     gate = yaml.safe_load((EVALS / "thresholds.yaml").read_text())
     produced = {k for k in results if not k.startswith("_")}
     for prefix in ("grounding.", "askqa.", "triage.label", "triage.min_label", "triage.confident"):

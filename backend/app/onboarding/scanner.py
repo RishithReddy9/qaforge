@@ -177,13 +177,25 @@ def scan(path: str) -> dict:
             seg = "/".join(parts[parts.index("pages") + 1:])
             pages.append("/" + re.sub(r"(/index)?\.(tsx|jsx|js)$", "", seg))
 
+    def _dir_modules(base: Path) -> list[dict]:
+        out = []
+        for d in sorted(p for p in base.iterdir() if p.is_dir() and p.name not in SKIP_DIRS and not p.name.startswith((".", "_"))):
+            n = sum(1 for f in files if f.suffix in LANG and d in f.parents)
+            if n:
+                out.append({"name": d.name, "path": rel(d), "files": n})
+        return out
+
     base_dirs = [d for d in ("src", "app", "backend/app", "lib", "packages", "services") if (root / d).is_dir()]
     mroot = root / base_dirs[0] if base_dirs else root
-    modules = []
-    for d in sorted(p for p in mroot.iterdir() if p.is_dir() and p.name not in SKIP_DIRS and not p.name.startswith((".", "_"))):
-        n = sum(1 for f in files if f.suffix in LANG and d in f.parents)
-        if n:
-            modules.append({"name": d.name, "path": rel(d), "files": n})
+    modules = _dir_modules(mroot)
+    if not modules:
+        direct = sorted(p for p in mroot.iterdir() if p.is_file() and p.suffix in LANG and not p.name.startswith("_"))
+        if direct and (len(direct) <= 15 or mroot == root):
+            modules = [{"name": f.stem, "path": rel(f), "files": 1} for f in direct[:15]]
+        elif direct:
+            modules = [{"name": mroot.name, "path": rel(mroot), "files": len(direct)}]
+        elif mroot != root:
+            modules = _dir_modules(root)
 
     test_dirs = sorted({rel(f.parent) if f.parent != root else "." for f in files if any(
         part in TEST_DIR_NAMES for part in f.relative_to(root).parts[:-1]) and f.suffix in LANG})

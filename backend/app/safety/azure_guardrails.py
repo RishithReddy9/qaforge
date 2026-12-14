@@ -25,7 +25,6 @@ import httpx
 
 from app.core.config import settings
 from app.core.observability import audit, guardrail_event
-from app.safety.content_safety import SafetyResult
 
 log = logging.getLogger("qaforge.guardrails.azure")
 
@@ -45,6 +44,14 @@ _PII_LABEL = {"person": "PERSON", "phonenumber": "PHONE", "email": "EMAIL", "add
 
 
 # ------------------------------------------------------------------------------------------- results
+@dataclass
+class SafetyResult:
+    """Text moderation (Hate, SelfHarm, Sexual, Violence): blocked at or above CONTENT_SAFETY_THRESHOLD."""
+    blocked: bool
+    categories: dict[str, int] = field(default_factory=dict)
+    unavailable: bool = False
+
+
 @dataclass
 class ShieldResult:
     prompt_attack: bool = False

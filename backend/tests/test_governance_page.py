@@ -51,7 +51,9 @@ def test_audit_export_is_for_admins_and_cannot_run_formulas(on, monkeypatch):  #
 
 
 def test_governance_and_observability_reports_export():
+    from app.workspaces import context as wsx
     for name in ("governance", "observability"):
-        r = detail.build(name, days=30)
+        with wsx.use("PAY"):                     # reports are always for the workspace the person has open
+            r = detail.build(name, days=30)
         assert r["stats"] and r["sections"]
         assert detail.to_pdf(r)[:4] == b"%PDF" and r["title"] in detail.to_html(r)

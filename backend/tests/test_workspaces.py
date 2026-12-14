@@ -3,9 +3,8 @@ from __future__ import annotations
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select
+from sqlalchemy import delete, func, select
 
-from app.core.config import settings
 from app.db.models import (Approval, AuditEvent, Defect, Requirement, SyncRun, Workspace, WorkspaceMember, WorkflowRun)
 from app.db.session import session_scope
 from app.main import app
@@ -15,6 +14,7 @@ from app.testing import library
 from app.workspaces import context as wsx
 from app.workspaces import service as workspaces
 from tests.test_auth import H, _client_for, no_mfa, on, post, setup_admin  # noqa: F401  (`on` switches sign-in on)
+from tests.support.workspaces import MAPPING, approved, make_workspace  # noqa: E402
 
 OTHER = "SHOPB"
 
@@ -23,7 +23,7 @@ def _wipe():
     sync.wait_idle(OTHER)
     sync.wait_idle("PAY")
     with session_scope() as s:
-        s.execute(delete(Workspace))
+        s.execute(delete(Workspace).where(Workspace.key != "PAY"))      # PAY is the configured workspace every test shares
         s.execute(delete(WorkspaceMember))
         for r in s.scalars(select(WorkflowRun).where(WorkflowRun.project == OTHER)):
             s.execute(delete(Approval).where(Approval.run_id == r.id))
@@ -45,10 +45,10 @@ def people(monkeypatch):
     no_mfa(monkeypatch)
     admin = TestClient(app)
     setup_admin(admin)
-    workspaces.ensure_default()
+    make_workspace("PAY", members=("ada",))          # an admin configured PAY in Setup
     tester = _client_for("tess", "tester", monkeypatch)
     lead = _client_for("lena", "lead", monkeypatch)
-    workspaces.create(OTHER, "Shop B", {}, "ada")
+    workspaces.create(OTHER, "Shop B", {**MAPPING, "confluence_space": "SHOPB", "github_repo": "demo/shop-b"}, "ada")
     with session_scope() as s:
         s.add(Requirement(project=OTHER, external_id="SHOPB-1", title="Secret story"))
         run = WorkflowRun(id="run_other_ws", workflow="story_to_tests", project=OTHER, subject="SHOPB-1", status="waiting_approval")
@@ -82,11 +82,17 @@ def test_a_project_sent_by_the_browser_is_ignored(people):
 
 
 @pytest.mark.parametrize("path", ["/api/stories/SHOPB-1", "/api/coverage/SHOPB-1", "/api/runs/run_other_ws",
-                                  "/api/runs/run_other_ws/trace", "/api/approvals/apr_other_ws", "/api/reports/run/run_other_ws",
+                                  "/api/approvals/apr_other_ws", "/api/reports/run/run_other_ws",
                                   "/api/reports/run/run_other_ws.html"])
 def test_objects_of_another_workspace_look_like_they_do_not_exist(people, path):
     assert people.tester.get(path).status_code == 404
     assert people.lead.get(path).status_code == 404
+
+
+def test_run_traces_are_for_admins_whatever_the_workspace(people):
+    for run in ("run_other_ws", "run_that_does_not_exist"):          # same answer either way: nothing to probe
+        assert people.tester.get(f"/api/runs/{run}/trace").status_code == 403
+        assert people.lead.get(f"/api/runs/{run}/trace").status_code == 403
 
 
 def test_metrics_cover_only_a_workspace_the_person_belongs_to(people):
@@ -95,7 +101,10 @@ def test_metrics_cover_only_a_workspace_the_person_belongs_to(people):
     assert page["workspace"] == "PAY"
     for path in ("/api/governance/dashboard", "/api/admin/observability", "/api/reports/detail/observability"):
         assert people.tester.get(path, headers=in_ws(OTHER)).status_code == 403, path
-    assert people.tester.get("/api/governance/dashboard", headers=in_ws("PAY")).json()["stats"]["approvals_waiting"] == 0
+    with session_scope() as s:                  # what PAY really has waiting (other tests may leave some): never SHOPB's
+        pay_waiting = s.scalar(select(func.count()).select_from(Approval).join(WorkflowRun, WorkflowRun.id == Approval.run_id)
+                               .where(WorkflowRun.project == "PAY", Approval.status == "pending"))
+    assert people.tester.get("/api/governance/dashboard", headers=in_ws("PAY")).json()["stats"]["approvals_waiting"] == pay_waiting
     theirs = people.admin.get("/api/governance/dashboard", headers=in_ws(OTHER)).json()["stats"]
     assert theirs["approvals_waiting"] == 1 and theirs["workspace"] == OTHER
     assert people.tester.post("/api/stories/SHOPB-1/automate", json={}, headers=H).status_code == 404
@@ -112,7 +121,7 @@ def test_nothing_in_another_workspace_can_be_changed(people):
 def test_a_signed_in_person_with_no_workspace_gets_nothing(people):
     with session_scope() as s:
         s.execute(delete(WorkspaceMember).where(WorkspaceMember.username == "tess"))
-    for path in ("/api/stories", "/api/runs", "/api/approvals", "/api/insights"):
+    for path in ("/api/stories", "/api/runs", "/api/approvals", "/api/defects"):
         assert people.tester.get(path).status_code == 403, path
 
 
@@ -143,15 +152,14 @@ def test_a_workspace_with_a_bad_mapping_is_refused(people, field, value):
 
 
 def test_one_workspace_per_jira_project(people):
-    assert post(people.admin, "/api/workspaces", jira_project=OTHER).status_code == 409
+    assert post(people.admin, "/api/workspaces", jira_project=OTHER, **MAPPING).status_code == 409
 
 
-def test_upgrade_creates_the_default_workspace_with_existing_users(monkeypatch):
-    no_mfa(monkeypatch)
-    setup_admin(TestClient(app))
-    assert workspaces.ensure_default() == "PAY"
-    assert workspaces.get("PAY")["members"] == ["ada"]
-    assert workspaces.ensure_default() is None
+def test_there_is_no_default_workspace_until_an_admin_configures_one():
+    from app.workspaces import service
+    with pytest.raises(service.WorkspaceError):
+        service.create("NOMAP", "Unconfigured", {}, "ada")            # every required setting must be picked first
+    assert "NOMAP" not in service.all_keys()
 
 
 # ------------------------------------------------------------------------------------------------ the tool layer
@@ -184,7 +192,8 @@ def test_an_approval_from_one_workspace_authorises_nothing_in_another(people):
 def test_setup_health_says_what_is_missing(people):
     h = people.admin.get("/api/setup/health").json()
     items = {i["id"]: i for i in h["items"]}
-    assert not items[f"mapping:{OTHER}"]["ok"] and "source folder" in items[f"mapping:{OTHER}"]["detail"]
+    assert items[f"mapping:{OTHER}"]["ok"]                                       # every required setting was picked
+    assert not items[f"code:{OTHER}"]["ok"] and "not downloaded" in items[f"code:{OTHER}"]["detail"]
     assert not items[f"members:{OTHER}"]["ok"] and items["members:PAY"]["ok"]
     assert h["ready"] is False and h["missing"] >= 2
 
@@ -263,8 +272,9 @@ def test_sync_panel_and_button_are_for_leads_and_admins(people, monkeypatch):
 
 
 def test_incremental_fetch_returns_only_recent_changes():
-    with wsx.use(settings.default_project):
-        mcp_gateway.call("orchestrator", "jira.add_comment", {"key": "PAY-460", "body": "changed just now"})
+    with wsx.use("PAY"):
+        mcp_gateway.call("orchestrator", "jira.add_comment", {"key": "PAY-460", "body": "changed just now"},
+                         approval_id=approved(["jira.add_comment"]))
         recent = mcp_gateway.call("ingestion", "jira.list_all", {"project": "PAY", "updated_since_minutes": 5})["issues"]
         every = mcp_gateway.call("ingestion", "jira.list_all", {"project": "PAY"})["issues"]
     assert "PAY-460" in {i["key"] for i in recent} and len(recent) < len(every)

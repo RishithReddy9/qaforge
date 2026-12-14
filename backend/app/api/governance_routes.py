@@ -9,39 +9,14 @@ from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.report_routes import require_all_workspaces
-from app.core.config import settings
 from app.core.observability import audit
 from app.db.models import EvalResult
 from app.db.session import session_scope
 from app.governance import dashboard, audit_seal, registry, release, retention
-from app.governance.policy import is_production, policy
-from app.governance.readiness import compliance_checks, release_readiness
-from app.governance.roles import enforced, require_role, resolve_user, role_of
+from app.governance.roles import require_role, resolve_user
 from app.workspaces import context as wsx
 
 router = APIRouter(prefix="/api")
-
-
-@router.get("/governance/policy")
-def get_policy() -> dict:
-    return {"environment": settings.gov_environment, "production": is_production(), "roles_enforced": enforced(),
-            "trust_proxy_user": settings.gov_trust_proxy_user, "policy": policy()}
-
-
-@router.get("/governance/whoami")
-def whoami(request: Request, user: str = "") -> dict:
-    u = resolve_user(request, user)
-    return {"user": u, "role": role_of(u), "roles_enforced": enforced()}
-
-
-@router.get("/governance/compliance")
-def compliance() -> list[dict]:
-    return compliance_checks()
-
-
-@router.get("/governance/readiness")
-def readiness() -> dict:
-    return release_readiness()
 
 
 @router.get("/governance/dashboard")

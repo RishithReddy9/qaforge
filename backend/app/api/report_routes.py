@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import HTMLResponse, PlainTextResponse, Response
+from fastapi.responses import HTMLResponse, Response
 
 from app.evaluation import online
 from app.governance import release as releases
@@ -132,13 +132,6 @@ def card_json() -> dict:
 @router.get("/system-card.html", response_class=HTMLResponse)
 def card_html() -> str:
     return reports.system_card_html()
-
-
-@router.get("/audit.csv", response_class=PlainTextResponse)
-def audit_csv(request: Request, days: int = 30) -> PlainTextResponse:
-    require_role(request, "admin_actions")
-    return PlainTextResponse(reports.audit_csv(days), media_type="text/csv",
-                             headers={"Content-Disposition": "attachment; filename=qaforge-audit.csv"})
 
 
 def require_all_workspaces() -> None:

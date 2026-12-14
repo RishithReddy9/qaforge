@@ -100,12 +100,6 @@ def confluence_spaces(values: dict) -> list[dict]:
     return out
 
 
-def issue_types(values: dict, project: str) -> list[str]:
-    site, auth = _jira(values)
-    d = _get(f"{site}/rest/api/2/issue/createmeta/{project}/issuetypes", auth=auth)
-    return [t["name"] for t in (d.get("issueTypes") or d.get("values") or [])]
-
-
 def github_repos(values: dict) -> list[dict]:
     tok = _val(values, "GITHUB_ACTIONS_TOKEN")
     if not tok:

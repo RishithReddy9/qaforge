@@ -8,18 +8,16 @@ import re
 import subprocess
 import sys
 from pathlib import Path
-from typing import Optional
 
 import yaml
 from sqlalchemy import select
 
 from app.core.config import ROOT_DIR
 from app.core.observability import audit
-from app.db.models import CIRunDetail, Defect, GateOverride, GateRun, KnowledgeChunk, QuarantinedTest, TestResult, TestRun
+from app.db.models import CIRunDetail, Defect, GateRun, KnowledgeChunk, QuarantinedTest, TestResult, TestRun
 from app.db.session import session_scope
 from app.gate import analyzer
 from app.governance.policy import policy as gov_policy
-from app.governance.roles import person
 
 
 class GateError(Exception):
@@ -92,17 +90,9 @@ def ci_revision(project: str, head_sha: str) -> str:
     return hashlib.sha256(json.dumps(facts).encode()).hexdigest()[:16]
 
 
-def _override_for(project: str, head_sha: str) -> Optional[GateOverride]:
-    with session_scope() as s:
-        o = s.scalar(select(GateOverride).where(GateOverride.project == project, GateOverride.head_sha == head_sha).order_by(GateOverride.created_at.desc()))
-        if o:
-            s.expunge(o)
-        return o
-
-
 def evaluate(project: str, facts: dict, user: str, pr: str = "", base_ref: str = "", head_ref: str = "") -> dict:
     if not isinstance(facts, dict) or "files" not in facts or "head_sha" not in facts:
-        raise GateError("facts must come from scripts/qaforge_gate.py (missing files or head_sha)")
+        raise GateError("the collected facts are incomplete (missing files or head_sha)")
     pol = gate_policy()
     from app.work import settings as work_settings
     pol["critical_modules"] = work_settings.critical_modules(project)             # set per workspace
@@ -111,8 +101,7 @@ def evaluate(project: str, facts: dict, user: str, pr: str = "", base_ref: str =
     about = f"{pr} {head_ref} {facts.get('head', '')}".lower()
     ctx["open_p1"] = len([k for k in ctx["open_p1_ids"] if not (k and k.lower() in about)])
     a = analyzer.assess(facts, pol, ctx)
-    ov = _override_for(project, facts["head_sha"]) if a["verdict"] == "WARN" and pol["allow_override"] else None
-    verdict = "OVERRIDDEN" if ov else a["verdict"]
+    verdict = a["verdict"]
     with session_scope() as s:
         row = GateRun(project=project, pr=str(pr or ""), base_ref=base_ref or facts.get("base", ""), head_ref=head_ref or facts.get("head", ""),
                       base_sha=facts.get("base_sha", ""), head_sha=facts["head_sha"], requested_by=user, score=0.0,
@@ -120,7 +109,7 @@ def evaluate(project: str, facts: dict, user: str, pr: str = "", base_ref: str =
         s.add(row)
         s.flush()
         rid = row.id
-        md = analyzer.render(a, facts, rid, {"user": ov.user, "reason": ov.reason} if ov else None)
+        md = analyzer.render(a, facts, rid)
         row.summary = md
     audit(user, "test_evidence_checked", rid, {"verdict": verdict, "impact": a["impact_level"], "head": facts["head_sha"][:8]})
     return {"id": rid, "verdict": verdict, "evidence": a["evidence"], "risk": a["risk"], "impact_level": a["impact_level"], "impact_penalty": a["impact_penalty"],
@@ -132,29 +121,6 @@ def _trim(facts: dict) -> dict:
     g["dependents"] = g.get("dependents", [])[:200]
     g["dependent_tests"] = g.get("dependent_tests", [])[:100]
     return {**facts, "graph": g}
-
-
-def override(run_id: str, user: str, reason: str) -> dict:
-    pol = gate_policy()
-    if not pol["allow_override"]:
-        raise GateError("overrides are switched off by policy")
-    reason = (reason or "").strip()
-    if len(reason) < pol["override_min_reason_chars"]:
-        raise GateError(f"give a written reason of at least {pol['override_min_reason_chars']} characters")
-    with session_scope() as s:
-        r = s.get(GateRun, run_id)
-        if r is None:
-            raise GateError("run not found")
-        if r.verdict not in ("WARN", "BLOCK"):
-            raise GateError(f"only a run with warnings needs a note (this one is {r.verdict})")
-        if pol["override_four_eyes"] and person(r.requested_by) == person(user):
-            raise GateError("four-eyes rule: someone other than the person who started this run must override it")
-        s.add(GateOverride(run_id=run_id, project=r.project, head_sha=r.head_sha, user=user, reason=reason))
-        r.verdict = "OVERRIDDEN"
-        r.summary = analyzer.render(r.assessment, r.facts, run_id, {"user": user, "reason": reason})
-        head = r.head_sha[:8]
-    audit(user, "release_gate_overridden", run_id, {"head": head, "reason": reason[:300]})
-    return get(run_id)
 
 
 def row_dict(r: GateRun, full: bool = False) -> dict:
@@ -176,17 +142,7 @@ def get(run_id: str) -> dict:
         r = s.get(GateRun, run_id)
         if r is None:
             raise GateError("run not found")
-        d = row_dict(r, full=True)
-        d["overrides"] = [{"user": o.user, "reason": o.reason, "at": o.created_at.isoformat() + "Z"}
-                          for o in s.scalars(select(GateOverride).where(GateOverride.run_id == run_id))]
-        return d
-
-
-def check(project: str, head_sha: str) -> dict:
-    """Latest verdict for a commit, for a pipeline that only wants to ask."""
-    with session_scope() as s:
-        r = s.scalar(select(GateRun).where(GateRun.project == project, GateRun.head_sha.like(head_sha + "%")).order_by(GateRun.created_at.desc()))
-        return row_dict(r) if r else {"verdict": "NONE", "head_sha": head_sha}
+        return row_dict(r, full=True)
 
 
 def collect_local(repo: str, base: str, head: str) -> dict:

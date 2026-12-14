@@ -12,6 +12,7 @@ from app.reporting import coverage_report
 from app.testing import library
 from app.workspaces import service as workspaces
 from tests.test_auth import _client_for, no_mfa, on, setup_admin  # noqa: F401  (`on` switches sign-in on)
+from tests.support.workspaces import MAPPING, make_workspace  # noqa: E402
 
 WS = "REPX"
 
@@ -22,7 +23,7 @@ def story_with_cases():
         with session_scope() as s:
             for model in (TestCase, TestExecution, Requirement, WorkflowRun):
                 s.execute(delete(model).where(model.project == WS))
-            s.execute(delete(Workspace))
+            s.execute(delete(Workspace).where(Workspace.key != "PAY"))      # PAY is the configured workspace every test shares
             s.execute(delete(WorkspaceMember))
     wipe()
     with session_scope() as s:
@@ -76,9 +77,9 @@ def test_html_reports_open_and_escape_what_they_show(monkeypatch, path):
 def test_reports_respect_membership_and_roles(monkeypatch):
     no_mfa(monkeypatch)
     setup_admin(TestClient(app))
-    workspaces.ensure_default()
+    make_workspace("PAY", members=("ada",))          # an admin configured PAY in Setup
     tester = _client_for("tess", "tester", monkeypatch)
-    workspaces.create(WS, "Reports", {}, "ada")
+    workspaces.create(WS, "Reports", MAPPING, "ada")
     for path in ("/api/reports/test-coverage?ws=REPX", "/api/reports/test-coverage.pdf?ws=REPX", "/api/reports/run/run_report_x.pdf"):
         assert tester.get(path).status_code == 404, path
     assert tester.get("/api/reports/audit.pdf").status_code == 403

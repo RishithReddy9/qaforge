@@ -87,24 +87,6 @@ def save(values: dict[str, Any], user: str = "system") -> dict:
     return {"changed": changed}
 
 
-def reset(keys: list[str], user: str = "system") -> dict:
-    with persistence.LOCK:
-        saved = _saved()
-        env = _dotenv()
-        restore = set(keys).intersection(ALL_KEYS)
-        for k in restore:
-            saved.pop(k, None)
-        _write(saved)
-        for k in restore:
-            if k in env:
-                os.environ[k] = env[k]
-            else:
-                os.environ.pop(k, None)
-        apply_live()
-    audit(user, "connections_reset", "connections", {"keys": keys})
-    return {"ok": True}
-
-
 def apply_live() -> None:
     os.environ.update({key: value for key, value in _saved().items() if key in ALL_KEYS})
     os.environ["ATLASSIAN_MODE"], os.environ["CI_MODE"] = "cloud", "github"

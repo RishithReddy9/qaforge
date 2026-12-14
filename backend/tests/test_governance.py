@@ -9,7 +9,6 @@ from app.core.observability import audit
 from app.db.models import AuditEvent
 from app.db.session import init_db, session_scope
 from app.governance import audit_seal, registry, retention, roles
-from app.governance.policy import level_ok, max_autonomy_for
 from app.governance.readiness import release_readiness
 
 
@@ -39,11 +38,6 @@ def test_four_eyes_and_gate_permissions():
     assert not ok                                   # tester role and same person
     ok, _ = roles.authorize_gate("alice", "review", run_started_by="alice")
     assert ok
-
-
-def test_autonomy_policy():
-    assert level_ok("L2", "L3") and not level_ok("L3", "L2")
-    assert max_autonomy_for("bug_reporter") in ("L1", "L2", "L3")
 
 
 def test_audit_seal_detects_tampering():

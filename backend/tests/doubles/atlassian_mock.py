@@ -7,7 +7,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[3] / "mcp-servers"))
-from _common import contains, load_state, save_state, workspace_tools, ws, ws_is_default, ws_value  # noqa: E402
+from _common import contains, load_state, save_state, workspace_tools, ws, ws_value  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 app = MCPServer("atlassian-mock")
@@ -30,7 +30,8 @@ def _issue(s: dict, key: str) -> dict | None:
 
 
 def _space() -> str:
-    return ws_value("confluence_space", "CONFLUENCE_SPACE_KEY", "QA")
+    # direct calls (scripts, tests) read the seeded "QA" space; app calls use the workspace's saved space
+    return ws_value("confluence_space", "CONFLUENCE_SPACE_KEY") or ("QA" if ws() is None else "")
 
 
 def _page_visible(page: dict) -> bool:
@@ -111,18 +112,6 @@ def jira_create_issue(summary: str, description: str, type: str = "Bug", priorit
 
 
 @app.tool()
-def jira_transition(key: str, status: str) -> dict:
-    """Change an issue's status."""
-    s = load_state(NAME)
-    issue = _issue(s, key)
-    if not issue:
-        return {"error": "not found"}
-    issue["status"], issue["updated"] = status, _now()
-    save_state(NAME, s)
-    return {"ok": True, "key": key, "status": status}
-
-
-@app.tool()
 def confluence_get_page(page_id: str) -> dict:
     """Get a Confluence page by id."""
     page = load_state(NAME)["confluence"].get(page_id)
@@ -133,7 +122,7 @@ def confluence_get_page(page_id: str) -> dict:
 def confluence_search(query: str = "", updated_since_minutes: int = 0) -> dict:
     """Search Confluence pages. updated_since_minutes > 0 returns only recently changed pages."""
     pages = load_state(NAME)["confluence"].values()
-    if not ws_is_default() and not _space():
+    if not _space():
         return {"pages": []}
     return {"pages": [p for p in pages if _page_visible(p) and _since(p, updated_since_minutes)
                       and (not query or contains(p["title"] + " " + p["body"], query))]}

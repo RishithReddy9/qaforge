@@ -70,6 +70,15 @@ export function DescribeStep({ workspaces, selected, onSaved }: { workspaces: { 
     o[path[path.length - 1]] = v;
     setCur({ ...cur, profile: next });
   };
+  const liveGaps = p ? [
+    ...(!String(p.name || "").trim() ? ["Application name"] : []),
+    ...(!(p.repo?.local_path || p.repo?.url) ? ["The code (a repository or a folder)"] : []),
+    ...(!String(p.run?.test || "").trim() ? ["Command that runs the tests"] : []),
+    ...(!String(p.run?.base_url || "").trim() ? ["Base URL of the app under test"] : []),
+    ...(!(p.modules || []).some((m: any) => String(m?.name || "").trim()) ? ["At least one module"] : []),
+  ] : (cur?.gaps || []);
+  const addModule = () => set(["modules"], [...(p.modules || []), { name: "", path: "", description: "", risk: "low" }]);
+  const removeModule = (idx: number) => set(["modules"], (p.modules || []).filter((_: any, i: number) => i !== idx));
 
   return (
     <div className="space-y-4">
@@ -113,7 +122,7 @@ export function DescribeStep({ workspaces, selected, onSaved }: { workspaces: { 
             )}
           </CardHeader>
           <CardContent>
-            {editable && cur.gaps.length > 0 && <p className="mb-3 text-sm text-amber">Still needed before you can confirm: {cur.gaps.join("; ")}</p>}
+            {editable && liveGaps.length > 0 && <p className="mb-3 text-sm text-amber">Still needed before you can confirm: {liveGaps.join("; ")}</p>}
             <p className="mb-4 rounded-lg bg-muted px-3 py-2 text-sm">
               {cur.code_downloaded && p.repo.url
                 ? <><b className="text-heading">Code read from:</b> {p.repo.url.replace(/^https?:\/\/[^/]+\//, "").replace(/\.git$/, "")}{p.repo.default_branch ? ` (${p.repo.default_branch})` : ""}</>
@@ -133,13 +142,23 @@ export function DescribeStep({ workspaces, selected, onSaved }: { workspaces: { 
               </div>
             </div>
             <p className="mt-3 text-xs text-muted-foreground">Stack: {[...(p.stack.languages || []), ...(p.stack.frameworks || []), ...(p.stack.test_frameworks || [])].join(", ") || "not detected"}</p>
-            <div className="mt-4 text-sm font-semibold text-heading">Modules</div>
-            <Table><TableHeader><TableRow><TableHead>Module</TableHead><TableHead>Description</TableHead><TableHead>Risk</TableHead></TableRow></TableHeader><TableBody>
+            <div className="mt-4 flex items-center justify-between gap-2">
+              <div className="text-sm font-semibold text-heading">Modules</div>
+              {editable && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={addModule}>Add module</Button>}
+            </div>
+            <Table><TableHeader><TableRow><TableHead>Module</TableHead><TableHead>Description</TableHead><TableHead>Risk</TableHead>{editable && <TableHead className="w-16" />}</TableRow></TableHeader><TableBody>
               {(p.modules || []).map((m: any, i: number) => (
-                <TableRow key={m.name}>
-                  <TableCell data-label="Module" className="font-mono text-xs">{m.name}</TableCell>
-                  <TableCell data-label="Description"><Input aria-label={`Description of ${m.name}`} disabled={!editable} value={m.description} onChange={(e) => set(["modules", String(i), "description"], e.target.value)} /></TableCell>
-                  <TableCell data-label="Risk"><NativeSelect aria-label={`Risk of ${m.name}`} size="sm" disabled={!editable} value={m.risk} onChange={(e) => set(["modules", String(i), "risk"], e.target.value)}><option>low</option><option>medium</option><option>high</option></NativeSelect></TableCell>
+                <TableRow key={i}>
+                  <TableCell data-label="Module" className="font-mono text-xs">
+                    {editable
+                      ? <Input aria-label={`Module name ${i + 1}`} className="font-mono text-xs" placeholder="e.g. refunds" value={m.name || ""} onChange={(e) => set(["modules", String(i), "name"], e.target.value)} />
+                      : m.name}
+                  </TableCell>
+                  <TableCell data-label="Description"><Input aria-label={`Description of ${m.name || `module ${i + 1}`}`} disabled={!editable} value={m.description} onChange={(e) => set(["modules", String(i), "description"], e.target.value)} /></TableCell>
+                  <TableCell data-label="Risk"><NativeSelect aria-label={`Risk of ${m.name || `module ${i + 1}`}`} size="sm" disabled={!editable} value={m.risk} onChange={(e) => set(["modules", String(i), "risk"], e.target.value)}><option>low</option><option>medium</option><option>high</option></NativeSelect></TableCell>
+                  {editable && (
+                    <TableCell><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => removeModule(i)}>Remove</Button></TableCell>
+                  )}
                 </TableRow>
               ))}
             </TableBody></Table>
@@ -153,7 +172,7 @@ export function DescribeStep({ workspaces, selected, onSaved }: { workspaces: { 
             {editable && (
               <div className="mt-4 flex flex-wrap items-center gap-2 border-t pt-4">
                 <Input aria-label="Note" className="min-w-48 flex-1" placeholder="Note (optional)" value={note} onChange={(e) => setNote(e.target.value)} />
-                <Button disabled={busy || cur.gaps.length > 0} onClick={confirm}>Confirm profile</Button>
+                <Button disabled={busy || liveGaps.length > 0} onClick={confirm}>Confirm profile</Button>
               </div>
             )}
             {cur.status === "confirmed" && <p className="mt-3 text-xs text-muted-foreground">Confirmed by {cur.confirmed_by} on {fmtDate(cur.confirmed_at)}. The agents use this profile. To change it, use Revise.</p>}

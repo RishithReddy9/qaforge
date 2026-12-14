@@ -6,6 +6,7 @@ from app.db.models import Approval, Assumption, TeamMemory, TestCase
 from app.db.session import session_scope
 from tests.support import fake_llm as mock_llm
 from app.workflows import engine, story_to_tests  # noqa: F401
+from tests.test_workflows import _approve_comment  # noqa: E402
 
 
 def _pay460_questions():
@@ -105,6 +106,7 @@ def test_standard_checks_apply_by_module():
 
 def test_pay460_workflow_asks_few_and_tags_cases():
     rid = engine.start("story_to_tests", "PAY", "PAY-460", {"story_key": "PAY-460"}, wait=True)
+    _approve_comment(rid)                       # the Jira comment with the questions is approved first
     (apr, gate, payload), = _pending(rid)
     assert gate == "clarify"
     assert 1 <= len(payload["questions"]) <= cl.MAX_BLOCKING, payload["question_stats"]
@@ -167,6 +169,7 @@ def test_tagging_backstop_links_cases_to_open_assumptions_only():
 def test_second_run_on_same_story_asks_nothing():
     """Once the PO answered Q-1 and Q-5 they are remembered, so the next run goes straight to review."""
     first = engine.start("story_to_tests", "PAY", "PAY-460", {"story_key": "PAY-460"}, wait=True)
+    _approve_comment(first)
     pend = _pending(first)
     if pend and pend[0][1] == "clarify":      # first run in a fresh database
         apr, _, payload = pend[0]
@@ -174,6 +177,7 @@ def test_second_run_on_same_story_asks_nothing():
         pend = _pending(first)
         engine.resume(first, pend[0][0], {"status": "approved"}, wait=True)
     second = engine.start("story_to_tests", "PAY", "PAY-460", {"story_key": "PAY-460"}, wait=True)
+    _approve_comment(second)                    # open assumptions are still listed in a comment for the PO
     (apr, gate, payload), = _pending(second)
     assert gate == "review", "no clarify gate: every question is answered by context or remembered decisions"
     with session_scope() as s:

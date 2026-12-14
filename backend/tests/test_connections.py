@@ -152,16 +152,16 @@ def _clean():
 
 
 def test_secrets_are_write_only_and_saved_values_apply_live():
-    r = client.put("/api/connections", json={"values": {"ATLASSIAN_MODE": "cloud", "ATLASSIAN_SITE_URL": "https://t.atlassian.net/",
-                                                          "ATLASSIAN_EMAIL": "a@b.c", "ATLASSIAN_API_TOKEN": "TOPSECRET", "JIRA_PROJECT_KEY": "pay"}})
+    r = client.put("/api/connections", json={"values": {"ATLASSIAN_SITE_URL": "https://t.atlassian.net/",
+                                                          "ATLASSIAN_EMAIL": "a@b.c", "ATLASSIAN_API_TOKEN": "TOPSECRET"}})
     assert r.status_code == 200
     st = client.get("/api/connections").json()
     assert "TOPSECRET" not in json.dumps(st)
     assert st["jira"]["ATLASSIAN_API_TOKEN"] == {"kind": "secret", "set": True, "source": "saved"}
     assert st["jira"]["ATLASSIAN_SITE_URL"]["value"] == "https://t.atlassian.net"       # trailing slash removed
-    assert st["jira"]["JIRA_PROJECT_KEY"]["value"] == "PAY"
-    assert settings.atlassian_mode == "cloud"
-    assert "TOPSECRET" in connections_file().read_text()                                # on the server only
+    assert settings.atlassian_mode == "cloud"                                           # always real Jira: there is no mock mode
+    saved = connections_file().read_text()
+    assert "TOPSECRET" not in saved and '"ATLASSIAN_API_TOKEN": "gAAAA' in saved                # on the server only, encrypted
     client.put("/api/connections", json={"values": {"ATLASSIAN_API_TOKEN": ""}})        # blank = keep
     assert client.get("/api/connections").json()["jira"]["ATLASSIAN_API_TOKEN"]["set"]
     client.put("/api/connections", json={"values": {"ATLASSIAN_API_TOKEN": "__clear__"}})
@@ -200,8 +200,13 @@ def test_metadata_address_is_refused():
     assert not r["ok"] and "link-local" in r["detail"]
 
 
-def test_changed_selection_restarts_connectors_without_a_restart():
-    client.put("/api/connections", json={"values": {"CI_MODE": "github"}})
-    assert settings.ci_mode == "github"
-    client.post("/api/connections/reset", json={"keys": ["CI_MODE"]})
-    assert settings.ci_mode == "mock"
+def test_saved_values_apply_without_a_restart_and_clearing_disconnects(monkeypatch):
+    import os
+    from app.mcp_client.gateway import mcp_gateway
+    restarted = []
+    monkeypatch.setattr(mcp_gateway, "reset", lambda: restarted.append(True))
+    client.put("/api/connections", json={"values": {"GITHUB_ACTIONS_TOKEN": "ghp_saved"}})
+    assert os.environ["GITHUB_ACTIONS_TOKEN"] == "ghp_saved" and restarted          # connectors restart on next use
+    assert settings.ci_mode == "github"                                              # connected
+    client.put("/api/connections", json={"values": {"GITHUB_ACTIONS_TOKEN": "__clear__"}})      # the Setup screen's "remove"
+    assert os.environ.get("GITHUB_ACTIONS_TOKEN", "") != "ghp_saved" and settings.ci_mode == ""

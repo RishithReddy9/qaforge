@@ -325,7 +325,7 @@ export function Reports() {
   const reports: [string, string, string, [string, string][]][] = [
     ["AI system checklist", "Checks, eval scores and activity", "/api/reports/readiness.html", [["Export PDF", "/api/reports/readiness.pdf"]]],
     ["AI system card", "What the agents do and how they are controlled", "/api/reports/system-card.html", [["Export PDF", "/api/reports/system-card.pdf"]]],
-    ...(admin ? [["Audit log, last 30 days", "Who did what, and when", "", [["Export PDF", "/api/reports/audit.pdf"], ["CSV", "/api/reports/audit.csv"]]] as [string, string, string, [string, string][]]] : []),
+    ...(admin ? [["Audit log, last 30 days", "Who did what, and when", "", [["Export PDF", "/api/reports/audit.pdf"], ["CSV", "/api/governance/audit/export.csv?days=30"]]] as [string, string, string, [string, string][]]] : []),
   ];
   const runs = useLoad<any[]>("/api/runs?limit=25");
   const link = "text-xs font-semibold text-primary underline underline-offset-2";

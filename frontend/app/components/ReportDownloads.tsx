@@ -22,7 +22,7 @@ const GROUPS: { title: string; blocks: Block[] }[] = [
     { title: "Evals", icon: Gauge, about: "Every quality metric against its threshold, and how it has moved over time.", files: standard("evals") },
     { title: "Governance", icon: Scale, about: "Checks, change decisions with their reasons, human approvals, retention.", files: standard("governance") },
     { title: "Access and security", icon: Lock, about: "Sign-ins, lockouts, active sessions and refused actions.", files: standard("security"), needs: "admin_actions" },
-    { title: "Audit log", icon: ScrollText, about: "The tamper-evident record of who did what.", files: [{ label: "PDF", path: "/api/reports/audit.pdf" }, { label: "CSV", path: "/api/reports/audit.csv" }] },
+    { title: "Audit log", icon: ScrollText, about: "The tamper-evident record of who did what.", files: [{ label: "PDF", path: "/api/reports/audit.pdf" }, { label: "CSV", path: "/api/governance/audit/export.csv?days=30" }] },
   ] },
   { title: "Testing", blocks: [
     { title: "Test coverage", icon: FlaskConical, about: "Functional and non-functional coverage of the application by the generated cases.", scoped: true,

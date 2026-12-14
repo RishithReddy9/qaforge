@@ -15,10 +15,6 @@ class SaveIn(BaseModel):
     values: dict = {}
 
 
-class ResetIn(BaseModel):
-    keys: list[str]
-
-
 class DiscoverIn(BaseModel):
     values: dict = {}
     repo: str = ""
@@ -37,12 +33,6 @@ def save_connections(body: SaveIn, request: Request) -> dict:
         return store.save(body.values, user)
     except ValueError as e:
         raise HTTPException(422, str(e))
-
-
-@router.post("/connections/reset")
-def reset_connections(body: ResetIn, request: Request) -> dict:
-    user = require_role(request, "admin_actions")
-    return store.reset(body.keys, user)
 
 
 @router.post("/connections/test/{system}")

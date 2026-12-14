@@ -10,9 +10,9 @@ from sqlalchemy import func, select
 
 from app.core.config import settings
 from app.db.base import utcnow
-from app.db.models import Approval, AuditEvent, GateOverride
+from app.db.models import Approval, AuditEvent
 from app.db.session import session_scope
-from app.governance import audit_seal, registry
+from app.governance import audit_seal, dashboard, registry
 from app.governance.readiness import release_readiness
 from app.reporting import pdf, reports
 
@@ -26,21 +26,15 @@ def collect(release: str, days: int = 30) -> dict:
                   "decided_at": a.decided_at.isoformat() + "Z" if a.decided_at else ""}
                  for a in s.scalars(select(Approval).where(Approval.created_at >= since, Approval.run_id != "redteam")
                                     .order_by(Approval.created_at.desc()))]
-        overrides = [{"ts": o.created_at.isoformat() + "Z", "project": o.project, "commit": o.head_sha[:12], "user": o.user, "reason": o.reason}
-                     for o in s.scalars(select(GateOverride).where(GateOverride.created_at >= since).order_by(GateOverride.created_at.desc()))]
         total = s.scalar(select(func.count()).select_from(AuditEvent).where(AuditEvent.ts >= since)) or 0
     changes = [c for c in registry.list_changes() if c["status"] == "pending" or c["ts"] >= since.isoformat()]
     return {"release": release, "environment": settings.gov_environment, "generated_at": utcnow().isoformat() + "Z", "window_days": days,
             "readiness": release_readiness(), "evals": registry.eval_evidence(), "redteam": registry.latest_redteam(),
-            "approvals": {"gates": gates, "changes": changes, "overrides": overrides},
-            "audit": {"integrity": audit_seal.verify(), "total_in_window": total, "events": reports.audit_rows(days, MAX_AUDIT)}}
+            "approvals": {"gates": gates, "changes": changes},
+            "audit": {"integrity": audit_seal.verify(), "total_in_window": total, "events": dashboard.audit_rows("", days, MAX_AUDIT)}}
 
 
 # ------------------------------------------------------------------------------------------------ sections
-def _result(ok: Any) -> str:
-    return "PASS" if ok else "FAIL"
-
-
 def _evals_text(change: dict) -> str:
     ev = change["evidence"]
     if not ev:
@@ -67,12 +61,12 @@ def sections(p: dict) -> list[dict]:
 
     rd = p["readiness"]
     add("Sign-off checks", ["Check", "Result", "Severity", "Detail"],
-        [[c["title"], _result(c["passed"]), c["severity"], c["detail"]] for c in rd["checks"]], [4, 1, 1, 5],
+        [[c["title"], pdf.pass_fail(c["passed"]), c["severity"], c["detail"]] for c in rd["checks"]], [4, 1, 1, 5],
         note=f"Verdict: {'READY' if rd['ready'] else 'NOT READY'} ({len(rd['blockers'])} blocker(s), {len(rd['warnings'])} warning(s)).")
 
     ev = p["evals"]
     add("Evaluation scorecard", ["Metric", "Value", "Threshold", "Result"],
-        [[m["metric"], round(m["value"], 3), "-" if m["threshold"] is None else m["threshold"], _result(m["passed"])] for m in ev["metrics"]],
+        [[m["metric"], round(m["value"], 3), "-" if m["threshold"] is None else m["threshold"], pdf.pass_fail(m["passed"])] for m in ev["metrics"]],
         [5, 1, 1, 1], note=f"Run of {ev['eval_ts']}: {ev['passed']}/{ev['total']} metrics passed." if ev["total"] else "",
         empty="No eval run recorded.")
 
@@ -92,14 +86,12 @@ def sections(p: dict) -> list[dict]:
     add("Approvals: changes to prompts, models, tools and policy", ["Artifact", "Status", "Decided by", "Eval evidence", "Note"],
         [[f"{c['kind']}: {c['name']}", c["status"], c["decided_by"] or "-", _evals_text(c), c["note"] or "-"] for c in a["changes"]],
         [4, 1, 2, 3, 3], empty="No changes in this period.")
-    add("Approvals: release gate overrides", ["When", "Project", "Commit", "By", "Reason"],
-        [[o["ts"], o["project"], o["commit"], o["user"], o["reason"]] for o in a["overrides"]], [3, 1, 2, 2, 5], empty="No overrides.")
 
     au = p["audit"]
     v = au["integrity"]
     chain = "intact" if v["ok"] else "TAMPERED: " + "; ".join(v["problems"])
     add("Audit export", ["Time (UTC)", "Actor", "Action", "Target", "Details"],
-        [[e["ts"][:19], e["actor"], e["action"], e["target"], e["details"][:200]] for e in au["events"]], [3, 2, 3, 3, 6],
+        [[e["ts"][:19], e["actor"], e["action"], e["target"], str(e["details"])[:200]] for e in au["events"]], [3, 2, 3, 3, 6],
         note=f"Hash chain {chain} ({v['events']} events, {v['seals']} seal(s), {v['unsealed_events']} not yet sealed). "
              f"Showing the newest {len(au['events'])} of {au['total_in_window']} events from the last {p['window_days']} days.")
     return out

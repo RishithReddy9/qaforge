@@ -1,34 +1,23 @@
-"""Test evidence API (paths keep the old "gate" name): evaluate a change, list runs, record a reviewer's note."""
-from __future__ import annotations
+"""Test evidence API (paths keep the old "gate" name): evaluate a change, list runs, record a reviewer's note.
 
-from typing import Optional
+Facts are always collected by QAForge itself (the workspace repository, or the pull-request watcher): no caller
+can send its own list of changed files."""
+from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
 from app.gate import service
-from app.governance.roles import require_role, resolve_user
+from app.governance.roles import require_role
 from app.workspaces import context as wsx
 
 router = APIRouter(prefix="/api/gate")
-
-
-class EvalIn(BaseModel):
-    facts: dict
-    project: Optional[str] = None
-    pr: str = ""
-    base_ref: str = ""
-    head_ref: str = ""
 
 
 class LocalIn(BaseModel):
     repo: str = ""
     base: str = "HEAD~1"
     head: str = "HEAD"
-
-
-class OverrideIn(BaseModel):
-    reason: str
 
 
 def _wrap(fn, *a, **k):
@@ -41,12 +30,6 @@ def _wrap(fn, *a, **k):
 @router.get("/policy")
 def policy() -> dict:
     return service.gate_policy()
-
-
-@router.post("/evaluate")
-def evaluate(body: EvalIn, request: Request) -> dict:
-    project = wsx.check(body.project.strip().upper(), "No such workspace") if body.project else wsx.current()
-    return _wrap(service.evaluate, project, body.facts, resolve_user(request), body.pr, body.base_ref, body.head_ref)
 
 
 @router.post("/evaluate-local")
@@ -74,10 +57,3 @@ def run(run_id: str) -> dict:
     d = _wrap(service.get, run_id)
     wsx.check(d["project"], "run not found")
     return d
-
-
-@router.post("/runs/{run_id}/override")
-def override(run_id: str, body: OverrideIn, request: Request) -> dict:
-    user = require_role(request, "release_approvers")
-    run(run_id)                                               # membership check
-    return _wrap(service.override, run_id, user, body.reason)

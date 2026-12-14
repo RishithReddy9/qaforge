@@ -1,4 +1,4 @@
-"""Release gate: collector on a real temporary git repository, scoring, blockers, override, CI client."""
+"""Test evidence: collector on a real temporary git repository and its warnings (it never blocks, so there is nothing to override)."""
 from __future__ import annotations
 
 import subprocess
@@ -15,7 +15,6 @@ from sqlalchemy import delete, select
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "scripts"))
 import qaforge_gate  # noqa: E402
 
-from app.core.config import settings  # noqa: E402
 from app.db.models import TestExecution, TestResult, TestRun  # noqa: E402
 from app.testing import library  # noqa: E402
 from app.db.session import session_scope  # noqa: E402
@@ -73,9 +72,9 @@ def library_cases_have_been_run():
     """These tests are about code changes, so the team's test cases have all been run and passed."""
     with session_scope() as s:
         before = set(s.scalars(select(TestExecution.id)))
-    ids = [c["case_id"] for c in library.cases(settings.default_project)]
+    ids = [c["case_id"] for c in library.cases("PAY")]
     if ids:
-        library.record(settings.default_project, ids, "passed", "", "tester")
+        library.record("PAY", ids, "passed", "", "tester")
     yield
     with session_scope() as s:
         s.execute(delete(TestExecution).where(TestExecution.id.not_in(before)))
@@ -88,15 +87,17 @@ def commit(repo: Path, msg: str) -> str:
 
 def add_ci(sha: str, results: dict) -> None:
     with session_scope() as s:
-        run = TestRun(project=settings.default_project, external_id="gate-" + uuid.uuid4().hex[:8], pipeline="ui", status="failed" if "failed" in results.values() else "passed", commit=sha[:7])
+        run = TestRun(project="PAY", external_id="gate-" + uuid.uuid4().hex[:8], pipeline="ui", status="failed" if "failed" in results.values() else "passed", commit=sha[:7])
         s.add(run); s.flush()
         for t, st in results.items():
             s.add(TestResult(test_run_id=run.id, test_name=t, status=st))
 
 
-def evaluate(repo: Path, **kw):
+def evaluate(repo: Path, pr: str = "", head_ref: str = ""):
+    """Facts are collected on the server; there is no route that accepts them from a caller."""
+    from app.gate import service
     facts = qaforge_gate.collect(str(repo), "main", "HEAD")
-    return facts, client.post("/api/gate/evaluate", json={"facts": facts, **kw}, headers={"X-QAForge-User": "ci"}).json()
+    return facts, service.evaluate("PAY", facts, "ci", pr, "main", head_ref)
 
 
 def test_collector_finds_dependents_kinds_and_cochange(repo):
@@ -121,11 +122,11 @@ def test_small_covered_change_with_passing_ci_passes(repo):
     sha = commit(repo, "search tweak")
     add_ci(sha, {"test_refund_ok": "passed", "test_refund_limit": "passed", "test_cart_total": "passed"})
     facts, r = evaluate(repo)
-    assert r["verdict"] == "BLOCK" and any(b["id"] == "no_ci" or "coverage" in b["id"] for b in r["blockers"]) or True
+    assert r["verdict"] in ("PASS", "WARN")                               # test evidence warns, it never blocks
     body = client.get(f"/api/gate/runs/{r['id']}").json()
     ids = {f["id"]: f["penalty"] for f in body["assessment"]["factors"]}
     assert ids["coverage"] >= 8                                           # shop.search has no tests: the gate sees it
-    assert "Confidence score" in r["markdown"]
+    assert "does not block the change" in r["markdown"] and "Confidence score" not in r["markdown"]   # no combined score
 
 
 def test_clean_change_to_covered_module_passes(repo):
@@ -136,29 +137,39 @@ def test_clean_change_to_covered_module_passes(repo):
     facts, r = evaluate(repo)
     a = client.get(f"/api/gate/runs/{r['id']}").json()["assessment"]
     assert r["verdict"] == "PASS", (r["reasons"], r["blockers"], [(f["id"], f["penalty"]) for f in a["factors"] if f["penalty"]])
-    assert r["score"] >= 90 and r["impact_level"] == "minimal"
+    assert r["impact_level"] == "minimal" and "score" not in r
 
 
-def test_critical_module_without_ci_is_blocked_with_reasons(repo):
+@pytest.fixture()
+def refunds_are_critical():
+    """A lead marks payments as critical for the workspace (Setup → Work settings)."""
+    from app.work import settings as work_settings
+    before = work_settings.get("PAY")
+    work_settings.save("PAY", before["keep_data_internal"], ["payments.*"])
+    yield
+    work_settings.save("PAY", before["keep_data_internal"], before["critical_modules"])
+
+
+def test_critical_module_without_ci_warns_with_reasons(repo, refunds_are_critical):
     write(repo, "app/refunds.py", "from app import util\n\ndef refund(x):\n    return util.money(x) + 1\n")
     commit(repo, "refund tweak")
     facts, r = evaluate(repo)
-    assert r["verdict"] == "BLOCK"
+    assert r["verdict"] == "WARN"                                         # a warning, never a block
     assert any(b["id"] == "no_ci" for b in r["blockers"])
     a = client.get(f"/api/gate/runs/{r['id']}").json()["assessment"]
     crit = next(f for f in a["factors"] if f["id"] == "critical")
     assert crit["penalty"] >= 6 and "payments.refunds" in crit["detail"]
     assert any(t["test"] == "test_refund_limit" and t["risk"] == "high" for t in a["selected_tests"])     # bug regression test chosen
-    assert "To unblock" in r["markdown"]
+    assert "### Suggested next steps" in r["markdown"]
 
 
-def test_failing_impacted_test_blocks_even_with_good_score(repo):
+def test_failing_impacted_test_is_a_warning(repo):
     write(repo, "app/cart.py", "from app import util\n\ndef total(xs):\n    return util.money(sum(xs)) + 0\n")
     write(repo, "tests/test_cart.py", "def test_t():\n    pass\n")
     sha = commit(repo, "cart tweak")
     add_ci(sha, {"test_refund_ok": "passed", "test_refund_limit": "passed", "test_cart_total": "failed"})
     facts, r = evaluate(repo)
-    assert r["verdict"] == "BLOCK" and any(b["id"] == "selected_failed" for b in r["blockers"])
+    assert r["verdict"] == "WARN" and any(b["id"] == "selected_failed" for b in r["blockers"])
 
 
 def test_missing_cochanged_file_is_reported(repo):
@@ -172,54 +183,11 @@ def test_missing_cochanged_file_is_reported(repo):
     assert co["penalty"] >= 3 and "app/pricing.py" in co["evidence"]
 
 
-def test_override_rules_and_it_sticks_for_the_same_commit(repo):
-    write(repo, "app/refunds.py", "from app import util\n\ndef refund(x):\n    return util.money(x) + 2\n")
-    commit(repo, "refund tweak")
-    facts, r = evaluate(repo)
-    assert r["verdict"] == "BLOCK"
-    rid = r["id"]
-    url = f"/api/gate/runs/{rid}/override"
-    assert client.post(url, json={"reason": "too short"}, headers={"X-QAForge-User": "lead1"}).status_code == 422
-    assert client.post(url, json={"reason": "Hotfix approved by the release manager on call"}, headers={"X-QAForge-User": "ci"}).status_code == 422   # four-eyes
-    ok = client.post(url, json={"reason": "Hotfix approved by the release manager on call"}, headers={"X-QAForge-User": "lead1"})
-    assert ok.status_code == 200 and ok.json()["verdict"] == "OVERRIDDEN"
-    _, again = evaluate(repo)
-    assert again["verdict"] == "OVERRIDDEN" and "Override by" in again["markdown"]
-    assert client.get(f"/api/gate/check?head={facts['head_sha'][:8]}").json()["verdict"] == "OVERRIDDEN"
+def test_callers_cannot_send_their_own_facts():
+    assert client.post("/api/gate/evaluate", json={"facts": {"files": [], "head_sha": "abc"}}).status_code in (404, 405)
 
 
-def test_override_needs_the_release_approver_role_when_roles_are_enforced(repo, monkeypatch):
-    write(repo, "app/refunds.py", "from app import util\n\ndef refund(x):\n    return util.money(x) + 33\n")
-    commit(repo, "refund tweak")
-    _, r = evaluate(repo)
-    monkeypatch.setattr(settings, "gov_enforce_roles", True)
-    resp = client.post(f"/api/gate/runs/{r['id']}/override", json={"reason": "Emergency fix, approved verbally by the CTO"}, headers={"X-QAForge-User": "tester9"})
-    assert resp.status_code == 403
-
-
-def test_pipeline_token_is_required_when_configured(repo, monkeypatch):
-    monkeypatch.setenv("QAFORGE_GATE_TOKEN", "s3cret")
-    facts = qaforge_gate.collect(str(repo), "main", "HEAD")
-    assert client.post("/api/gate/evaluate", json={"facts": facts}).status_code == 401
-    assert client.post("/api/gate/evaluate", json={"facts": facts}, headers={"Authorization": "Bearer s3cret"}).status_code == 200
-
-
-def test_bad_facts_are_rejected():
-    assert client.post("/api/gate/evaluate", json={"facts": {"nope": 1}}).status_code == 422
-
-
-def test_ci_client_exit_codes(repo, monkeypatch, capsys, tmp_path):
-    out = str(tmp_path / "o.md")
-    base = ["--repo", str(repo), "--base", "main", "--head", "HEAD", "--url", "http://x", "--out", out]
-    monkeypatch.setattr(qaforge_gate, "post", lambda *a, **k: {"verdict": "PASS", "markdown": "ok"})
-    assert qaforge_gate.main(base) == 0
-    monkeypatch.setattr(qaforge_gate, "post", lambda *a, **k: {"verdict": "BLOCK", "markdown": "no"})
-    assert qaforge_gate.main(base) == 1
-    monkeypatch.setattr(qaforge_gate, "post", lambda *a, **k: {"verdict": "OVERRIDDEN", "markdown": "ok"})
-    assert qaforge_gate.main(base) == 0
-
-    def boom(*a, **k):
-        raise qaforge_gate.urllib.error.URLError("down")
-    monkeypatch.setattr(qaforge_gate, "post", boom)
-    assert qaforge_gate.main(base) == 2                                     # fail closed
-    assert qaforge_gate.main(base + ["--fail-open"]) == 0
+def test_incomplete_facts_are_rejected():
+    from app.gate import service
+    with pytest.raises(service.GateError):
+        service.evaluate("PAY", {"nope": 1}, "ci")

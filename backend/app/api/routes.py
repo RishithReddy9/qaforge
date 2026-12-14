@@ -1,7 +1,6 @@
 """REST API used by the web app."""
 from __future__ import annotations
 
-import base64
 from datetime import timedelta
 from typing import Any, Literal, Optional
 
@@ -9,18 +8,18 @@ from fastapi import APIRouter, BackgroundTasks, HTTPException, Query, Request
 from pydantic import BaseModel, Field, model_validator
 from sqlalchemy import case, func, select
 
-from app.agents.ops_agents import AskQA, BugReporter
+from app.agents.ops_agents import AskQA
 from app.db.base import new_id, utcnow
 from app.agents.registry import list_specs
 from app.core.config import settings
 from app.core.observability import audit
-from app.db.models import (AgentRun, Assumption, AgentSetting, Approval, AuditEvent, CIRunDetail, CaseCodeRef, Defect, EvalResult, Failure,
+from app.db.models import (AgentRun, Assumption, AgentSetting, Approval, CIRunDetail, CaseCodeRef, Defect, EvalResult, Failure,
                            GuardrailEvent, KnowledgeChunk, LLMCall, QuarantinedTest, Requirement, Script, Span, TeamMemory, TestCase,
                            TestCondition, TestDataSet, TestResult, TestRun, WorkflowRun)
 from app.db.session import session_scope
 from app.evaluation import online
 from app.governance.roles import require_role, resolve_user
-from app.llm.gateway import ContentBlocked, gateway, load_config
+from app.llm.gateway import ContentBlocked, load_config
 from app.llm.providers import get_provider
 from app.mcp_client.gateway import mcp_gateway
 from app.rag.graph import graph_for_requirement
@@ -426,27 +425,7 @@ def triage(body: TriageReq, user: str = "", project: str = "") -> dict:
     return {"run_ids": ids}
 
 
-# ------------------------------------------------------------------- impact / insights / ask
-class ImpactReq(BaseModel):
-    base: str = "HEAD~1"
-    head: str = "HEAD"
-
-
-@router.post("/impact")
-def impact(body: ImpactReq) -> dict:
-    return ops.run_impact(wsx.current(), body.base, body.head)
-
-
-@router.get("/insights")
-def insights() -> dict:
-    return ops.compute_metrics(wsx.current())
-
-
-@router.post("/insights/report")
-def insights_report() -> dict:
-    return ops.insights_report(wsx.current())
-
-
+# ------------------------------------------------------------------------------- ask
 class AskReq(BaseModel):
     question: str
 
@@ -481,24 +460,6 @@ def ask_feedback(evaluation_id: str, body: AskFeedback, request: Request) -> dic
     if not online.rate_ask(evaluation_id, wsx.current(), resolve_user(request), body.helpful):
         raise HTTPException(404, "Answer not found.")
     return {"helpful": body.helpful}
-
-
-class VoiceReq(BaseModel):
-    filename: str = "note.webm"
-    data_base64: str = ""
-    transcript: str = ""
-
-
-@router.post("/voice-bug")
-def voice_bug(body: VoiceReq) -> dict:
-    """Voice bug report: Whisper (GenAI Lab) transcribes the note, then the Bug Reporter drafts a bug."""
-    text = body.transcript or gateway.transcribe(body.filename, base64.b64decode(body.data_base64 or b""))
-    ev = {"test": "voice-report", "ci_run_id": "manual", "error": text, "log_tail": "", "history": [], "changed_files": [],
-          "commits": [], "diff": ""}
-    project = wsx.current()
-    with wsx.use(project):
-        rep = BugReporter(project).draft(ev, {"category": "product_bug", "explanation": "Reported by tester"})
-    return {"transcript": text, "draft": rep.model_dump()}
 
 
 # ------------------------------------------------------------------------------- defects
@@ -604,14 +565,6 @@ def langfuse_traces(request: Request, days: int = Query(7, ge=1, le=90),
 
     require_role(request, "admin_actions")
     return langfuse.traces(wsx.current(), days, cursor)
-
-
-@router.get("/admin/audit")
-def admin_audit(request: Request, limit: int = 200) -> list[dict]:
-    from app.governance.roles import require_role
-    require_role(request, "admin_actions")
-    with session_scope() as s:
-        return [_row(a) for a in s.scalars(select(AuditEvent).order_by(AuditEvent.ts.desc()).limit(limit))]
 
 
 @router.get("/admin/guardrails")

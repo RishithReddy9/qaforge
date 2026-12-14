@@ -1,4 +1,4 @@
-"""In-memory fakes of the Jira Cloud, Confluence v2 and Jenkins REST endpoints QAForge uses.
+"""In-memory fakes of the Jira Cloud, Confluence v2 and GitHub (Actions, contents, pulls) REST endpoints QAForge uses.
 Used by test_real_connectors.py to exercise the real MCP servers end to end without network access."""
 from __future__ import annotations
 
@@ -11,8 +11,8 @@ import io
 import zipfile
 from xml.sax.saxutils import escape, quoteattr
 
-from fastapi import FastAPI, Request, Response
-from fastapi.responses import JSONResponse, PlainTextResponse
+from fastapi import HTTPException, FastAPI, Request, Response
+from fastapi.responses import JSONResponse
 
 app = FastAPI()
 J: dict[str, Any] = {"issues": {}, "seq": 0}
@@ -49,7 +49,6 @@ BUILDS = {
         case("test_refund_history_pagination", "REGRESSION", "AssertionError: expected 10 rows on page 2, found 9"),
         case("test_partial_refund_valid_amount", "PASSED")],
 }
-JOBS = {"created": False, "triggered": 0}
 
 
 # ------------------------------------------------------------------------------------- Jira
@@ -159,56 +158,8 @@ async def create_page(req: Request):
     return C["pages"][pid]
 
 
-# ---------------------------------------------------------------------------------- Jenkins
-@app.get("/api/json")
-def jenkins_root():
-    return {"mode": "NORMAL", "nodeDescription": "the Jenkins controller"}
-
-
-@app.post("/createItem")
-def create_item():
-    JOBS["created"] = True
-    return PlainTextResponse("")
-
-
-@app.post("/job/{job}/config.xml")
-def update_job(job: str):
-    return PlainTextResponse("")
-
-
-@app.get("/job/{job}/api/json")
-def job_info(job: str):
-    now = int(time.time() * 1000)
-    return {"builds": [{"number": n, "result": "SUCCESS" if n == 1 else "UNSTABLE", "timestamp": now - (5 - n) * 3600_000,
-                        "building": False, "url": f"/job/{job}/{n}/"} for n in sorted(BUILDS, reverse=True)]}
-
-
-@app.get("/job/{job}/{num}/api/json")
-def build_info(job: str, num: int):
-    return {"number": num, "result": "SUCCESS" if num == 1 else "UNSTABLE", "timestamp": int(time.time() * 1000),
-            "building": False, "url": f"/job/{job}/{num}/"}
-
-
-@app.get("/job/{job}/{num}/testReport/api/json")
-def test_report(job: str, num: int):
-    return {"suites": [{"cases": BUILDS[num]}]}
-
-
-@app.get("/job/{job}/{num}/artifact/{path:path}")
-def artifact(job: str, num: int, path: str):
-    if "test_submit_refund_button" in path:
-        return PlainTextResponse(OLD_DOM if num == 1 else NEW_DOM)
-    return PlainTextResponse("<html><body>page</body></html>")
-
-
-@app.post("/job/{job}/build")
-def build(job: str):
-    JOBS["triggered"] += 1
-    return PlainTextResponse("", status_code=201)
-
-
 # --------------------------------------------------------------------------- GitHub Actions
-GH: dict[str, Any] = {"files": {}, "dispatched": 0}
+GH: dict[str, Any] = {"files": {}, "dispatched": 0, "reruns": []}
 
 
 def _junit(n: int) -> str:
@@ -250,21 +201,58 @@ def gh_dispatch(owner: str, repo: str, wf: str):
     return Response(status_code=204)
 
 
+@app.get("/repos/{owner}/{repo}/actions/workflows")
+def gh_workflows(owner: str, repo: str):
+    """QAForge discovers every workflow of the repository first, then lists each one's runs."""
+    return {"total_count": 1, "workflows": [{"id": 1, "name": "ui-tests", "path": ".github/workflows/ui-tests.yml", "state": "active",
+                                             "html_url": f"https://github.com/{owner}/{repo}/actions/workflows/ui-tests.yml"}]}
+
+
+def _gh_run(n: int) -> dict:
+    ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(time.time() - (5 - n) * 3000))
+    return {"id": 1000 + n, "run_number": n, "run_attempt": 1, "workflow_id": 1, "name": "ui-tests",
+            "path": ".github/workflows/ui-tests.yml", "head_branch": "main", "status": "completed",
+            "conclusion": "success" if n == 1 else "failure", "run_started_at": ts, "created_at": ts,
+            "head_sha": f"abc{n}def0123", "html_url": f"https://github.com/o/r/actions/runs/{1000 + n}"}
+
+
 @app.get("/repos/{owner}/{repo}/actions/workflows/{wf}/runs")
 def gh_runs(owner: str, repo: str, wf: str):
-    now = time.time()
-    runs = []
-    for n in sorted(BUILDS):
-        ts = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - (5 - n) * 3000))
-        runs.append({"id": 1000 + n, "run_number": n, "status": "completed", "conclusion": "success" if n == 1 else "failure",
-                     "run_started_at": ts, "created_at": ts, "head_sha": f"abc{n}def0123", "html_url": f"https://github.com/o/r/actions/runs/{1000 + n}"})
-    return {"workflow_runs": sorted(runs, key=lambda r: -r["run_number"])}
+    return {"workflow_runs": [_gh_run(n) for n in sorted(BUILDS, reverse=True)]}
+
+
+@app.get("/repos/{owner}/{repo}/actions/runs/{rid}")
+def gh_run(owner: str, repo: str, rid: int):
+    if rid - 1000 not in BUILDS:
+        raise HTTPException(404, "Not Found")
+    return _gh_run(rid - 1000)
+
+
+@app.post("/repos/{owner}/{repo}/actions/runs/{rid}/rerun-failed-jobs")
+def gh_rerun_failed(owner: str, repo: str, rid: int):
+    GH["reruns"].append(rid)
+    return Response(status_code=201)
+
+
+@app.get("/repos/{owner}/{repo}/actions/runs/{rid}/attempts/{attempt}")
+def gh_run_attempt(owner: str, repo: str, rid: int, attempt: int):
+    """One attempt of a run: QAForge stores every attempt as its own run (gha:<run id>:<attempt>)."""
+    n = rid - 1000
+    if n not in BUILDS or attempt != 1:
+        raise HTTPException(404, "Not Found")
+    return _gh_run(n)
 
 
 @app.get("/repos/{owner}/{repo}/actions/runs/{rid}/artifacts")
 def gh_artifacts(owner: str, repo: str, rid: int, request: Request):
     return {"artifacts": [{"id": rid, "name": "reports", "expired": False,
                            "archive_download_url": f"{str(request.base_url).rstrip('/')}/gh-artifact/{rid}.zip"}]}
+
+
+@app.get("/repos/{owner}/{repo}/actions/artifacts/{rid}/zip")
+def gh_artifact_api(owner: str, repo: str, rid: int, request: Request):
+    """The REST download endpoint QAForge calls (GitHub answers it with a redirect to a signed URL)."""
+    return gh_artifact(rid, request)
 
 
 @app.get("/gh-artifact/{rid}.zip")
@@ -282,7 +270,7 @@ def gh_artifact(rid: int, request: Request):
 
 @app.get("/_gh_state")
 def gh_state():
-    return {"files": sorted(GH["files"]), "dispatched": GH["dispatched"],
+    return {"files": sorted(GH["files"]), "dispatched": GH["dispatched"], "reruns": GH["reruns"],
             "quarantine": base64.b64decode(GH["files"]["quarantine.json"]).decode() if "quarantine.json" in GH["files"] else None}
 
 

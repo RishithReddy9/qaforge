@@ -53,9 +53,10 @@ def compliance_checks() -> list[dict]:
     ext_ok = bool(req.get("external_providers_allowed", False)) or not settings.allow_external_fallback
     checks.append(_chk("no_external_providers", "No data to external providers (Groq, Gemini)", ext_ok,
                        f"ALLOW_EXTERNAL_FALLBACK={settings.allow_external_fallback}", prod_only=True))
-    from app.safety import content_safety
-    checks.append(_chk("content_safety", "Content safety service configured", content_safety.configured(),
-                       "Azure AI Content Safety is configured" if content_safety.configured() else "CONTENT_SAFETY_ENDPOINT / CONTENT_SAFETY_KEY not set",
+    from app.safety import azure_guardrails as _az
+    cs_ready = _az.content_safety_ready()
+    checks.append(_chk("content_safety", "Content safety service configured", cs_ready,
+                       "Azure AI Content Safety is configured" if cs_ready else "CONTENT_SAFETY_ENDPOINT / CONTENT_SAFETY_KEY not set",
                        prod_only=bool(req.get("content_safety_configured", True))))
 
     from app.safety import azure_guardrails, nemo

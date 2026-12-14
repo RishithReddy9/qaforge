@@ -209,9 +209,15 @@ _QA_TERMS = ("test", "testing", "tested", "tester", "bug", "defect", "story", "s
              "failure", "failed", "failing", "jira", "script", "locator", "data", "scenario", "edge", "how do we")
 
 
+def _stem(term: str) -> str:
+    """'refunds' and 'refund' are the same topic: match a term with or without its plural ending."""
+    t = term.lower()
+    return t[:-1] if len(t) > 4 and t.endswith("s") and not t.endswith("ss") else t
+
+
 def in_scope(question: str, extra_terms: Iterable[str] = ()) -> bool:
     q = question.lower()
-    ok = any(re.search(rf"(?<![a-z0-9]){re.escape(t.lower())}(?:s|es)?(?![a-z0-9])", q) for t in (*_QA_TERMS, *extra_terms) if t)
+    ok = any(re.search(rf"(?<![a-z0-9]){re.escape(_stem(t))}(?:s|es)?(?![a-z0-9])", q) for t in (*_QA_TERMS, *extra_terms) if t)
     if not ok:
         guardrail_event("input", "scope_check", "blocked", {"length": len(question)})
     return ok

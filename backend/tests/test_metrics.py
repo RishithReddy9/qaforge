@@ -22,7 +22,7 @@ def _wipe():
     with session_scope() as s:
         s.execute(delete(LLMCall).where(LLMCall.agent == AGENT))
         s.execute(delete(WorkflowRun).where(WorkflowRun.id == "run_metrics"))
-        s.execute(delete(Workspace))
+        s.execute(delete(Workspace).where(Workspace.key != "PAY"))      # PAY is the configured workspace every test shares
         s.execute(delete(WorkspaceMember))
 
 
@@ -102,7 +102,9 @@ def stat(a: dict, label: str):
 
 def test_the_page_shows_every_area_with_real_numbers():
     calls_before = stat(metrics.observe(7, "PAY"), "Model calls")
-    _call(cost_usd=1.25)
+    with session_scope() as s:                    # a workspace's numbers only count calls made in its runs
+        s.merge(WorkflowRun(id="run_metrics", workflow="story_to_tests", project="PAY", subject="PAY-1", cost_usd=0))
+    _call(cost_usd=1.25, run_id="run_metrics")
     page = metrics.build("PAY", 7, True)
     assert [a["id"] for a in page["areas"]] == ["cost", "guardrails", "evaluation"]
     assert stat(metrics.observe(7, "PAY"), "Model calls") == calls_before + 1

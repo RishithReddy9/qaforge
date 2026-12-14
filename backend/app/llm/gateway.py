@@ -338,20 +338,6 @@ class LLMGateway:
                      int((time.perf_counter() - t0) * 1000), pricing.cost_of(ref, tokens, 0), False, "ok", "")
         return arr, ref
 
-    def transcribe(self, filename: str, data: bytes) -> str:
-        if nemo.required():
-            raise nemo.SafetyUnavailable("Use a typed report. Voice input cannot be redacted before transcription in managed safety mode.")
-        ref = load_config()["speech_to_text"]["primary"]
-        provider_name, model = split_ref(ref)
-        if is_external(provider_name) and (_keep_internal() or not settings.allow_external_fallback):
-            raise ValueError("Speech to text would send audio to an external provider, which this workspace does not allow.")
-        t0 = time.perf_counter()
-        with span("transcribe", "llm", model=model):
-            text = get_provider(provider_name).transcribe(model, filename, data)
-        self._record("", "speech_to_text", provider_name, model, [], is_external(provider_name), False, 0, 0,
-                     int((time.perf_counter() - t0) * 1000), pricing.cost_of(ref, 0, 0), False, "ok", "")
-        return text
-
     # -------------------------------------------------------------------- persistence
     def _record(self, agent, tier, provider, model, attempts, external, sensitive, tin, tout, latency, cost,
                 cache_hit, status, error, fallback_used=False, fallback_reason="") -> None:

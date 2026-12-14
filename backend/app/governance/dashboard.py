@@ -33,6 +33,9 @@ GUIDE: dict[str, tuple[str, str, str]] = {
     "no_external_providers": ("Data and safety", "Set ALLOW_EXTERNAL_FALLBACK=false so nothing goes to Groq or Gemini.", ""),
     "content_safety": ("Data and safety", "Set CONTENT_SAFETY_ENDPOINT and CONTENT_SAFETY_KEY.", "/metrics#azure"),
     "azure_guardrails": ("Data and safety", "Set both Content Safety and AI Language, or GUARDRAIL_PROVIDER=local.", "/metrics#azure"),
+    "presidio": ("Data and safety", "pip install -r backend/requirements-safety.txt, then python -m spacy download en_core_web_lg.", ""),
+    "nemo_guardrails": ("Data and safety", "pip install -r backend/requirements-safety.txt and set NEMO_POLICY_BASE_URL, "
+                        "NEMO_POLICY_MODEL and NEMO_POLICY_API_KEY in .env.", ""),
     "evals_passing": ("Quality evidence", "Run the evals and fix what fails: python scripts/dev.py evals", "/evals"),
     "evals_fresh": ("Quality evidence", "Run the evals again: python scripts/dev.py evals", "/evals"),
     "redteam_guard": ("Quality evidence", "Run the red team on the Safety page and fix any attack that gets through.", "/safety"),
@@ -62,7 +65,7 @@ def controls() -> dict:
                   for g, label in GATES.items()],
         "permissions": [{"label": label, "roles": roles.get(key, [])} for key, label in (
             ("governance_approvers", "Approve changes to prompts, models, tools and policy"),
-            ("release_approvers", "Sign off a release or override a blocked gate"),
+            ("release_approvers", "Sign off a release and check test evidence"),
             ("onboarding_approvers", "Confirm an application profile"),
             ("admin_actions", "Stop agents, manage users, seal the audit log, run retention"))],
         "write_tools": sorted(tool_registry().get("approval_required", [])),

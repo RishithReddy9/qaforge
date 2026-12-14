@@ -41,15 +41,6 @@ def session_scope() -> Iterator[Session]:
         s.close()
 
 
-def get_db() -> Iterator[Session]:
-    """FastAPI dependency."""
-    s = SessionLocal()
-    try:
-        yield s
-    finally:
-        s.close()
-
-
 def init_db() -> None:
     from app.db import models  # noqa: F401  (register models)
     from app.db.base import Base

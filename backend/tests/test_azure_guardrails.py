@@ -116,7 +116,7 @@ def test_unreachable_falls_back_to_local_and_logs_it(fake, monkeypatch):
     assert r.suspicious and not r.blocked                                  # the regex decided
     assert "ATTACK" not in wrap_untrusted("fine text", s)
     g, a = events("prompt_shields", s)
-    assert g and all(o == "fallback" for o, _ in g) and a and a[0][1]["reason"].startswith("azure_unreachable")
+    assert g and all(o == "fallback" for o, _ in g) and a and a[0][1]["error_type"] == "ConnectionError"   # the type, never the message
 
 
 def test_repeat_text_is_cached(fake):

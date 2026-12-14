@@ -38,7 +38,6 @@ servers:
 
 approval_required:
   - jira.create_issue
-  - jira.transition
   - jira.add_comment
   - ci.quarantine_test            # commits to the repository
   - code.create_branch_with_patch

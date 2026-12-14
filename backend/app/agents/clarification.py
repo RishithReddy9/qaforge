@@ -349,6 +349,7 @@ def draft_context(project: str) -> str:
     """Ask the fast model to propose glossary terms and decided facts from ingested documents. Returns YAML text that a
     human reviews and pastes into project_context.yaml (never applied automatically)."""
     from app.agents.schemas import ContextDraft
+    from app.guardrails.input_guards import UNTRUSTED_DATA_RULE, wrap_untrusted
     from app.llm.gateway import gateway
     from app.rag.retriever import retriever
     hits = []
@@ -369,8 +370,8 @@ def draft_context(project: str) -> str:
                    "that a tester would otherwise ask the Product Owner (limits, validation rules, message wording, "
                    "who may do what, display formats). Only facts stated explicitly in the documents; one sentence "
                    "each; give each fact an id like F-TOPIC-1 and `keywords`: 2-4 groups of 2-3 lowercase words that "
-                   "a tester's question about that fact would contain. Never invent anything."},
-                  {"role": "user", "content": "\n\n".join(evidence)[:24000]}])
+                   "a tester's question about that fact would contain. Never invent anything.\n" + UNTRUSTED_DATA_RULE},
+                  {"role": "user", "content": wrap_untrusted("\n\n".join(evidence)[:24000], "confluence")}])
     d = res.data.model_dump() if res.data else {"glossary": {}, "facts": []}
     header = ("# DRAFT generated from ingested documents — REVIEW EVERY LINE, then paste into project_context.yaml.\n"
               "# Nothing here is used until you do.\n")

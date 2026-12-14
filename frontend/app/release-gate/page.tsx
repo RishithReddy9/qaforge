@@ -5,9 +5,16 @@ import { get, send, fmtDate } from "../lib/api";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { Badge } from "@/components/ui/badge";
 import { Empty, ErrorNote, PageHeader, SkeletonRows } from "../components/qf";
+import { ImpactCard, impactTone } from "../components/ImpactCard";
 import { useToast } from "../lib/toast";
 import { useMay } from "../lib/auth";
+
+// older checks may carry BLOCK or OVERRIDDEN from before test evidence became warn-only
+const VERDICT: Record<string, [string, "teal" | "amber" | "rose" | "gray"]> = {
+  PASS: ["No warnings", "teal"], WARN: ["Warnings", "amber"], BLOCK: ["Blocked (older check)", "rose"], OVERRIDDEN: ["Reviewed (older check)", "gray"],
+};
 
 export default function ReleaseGate() {
   const [pol, setPol] = useState<any>(null);
@@ -37,12 +44,14 @@ export default function ReleaseGate() {
 
       <Card><CardHeader><CardTitle>Recent checks</CardTitle></CardHeader><CardContent>
         {!pol && !err ? <SkeletonRows /> : runs.length === 0 ? <Empty>No checks yet. Open pull requests are checked automatically.</Empty> : (
-          <Table><TableHeader><TableRow><TableHead>When</TableHead><TableHead>Commit</TableHead><TableHead>Pull request</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
+          <Table><TableHeader><TableRow><TableHead>When</TableHead><TableHead>Commit</TableHead><TableHead>Pull request</TableHead><TableHead>Result</TableHead><TableHead>Impact</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
             {runs.map((r) => (
               <TableRow key={r.id}>
                 <TableCell data-label="When" className="py-2.5 pr-3">{fmtDate(r.created_at)}</TableCell>
                 <TableCell data-label="Commit" className="pr-3 font-mono text-xs">{(r.head_sha || "").slice(0, 8)}</TableCell>
                 <TableCell data-label="Pull request" className="pr-3">{r.pr || "-"}</TableCell>
+                <TableCell data-label="Result" className="pr-3"><Badge variant={VERDICT[r.verdict]?.[1] || "gray"}>{VERDICT[r.verdict]?.[0] || r.verdict || "-"}</Badge></TableCell>
+                <TableCell data-label="Impact" className="pr-3">{r.impact_level ? <Badge variant={impactTone(r.impact_level)}>{r.impact_level}</Badge> : "-"}</TableCell>
                 <TableCell className="text-right"><Button size="sm" variant="outline" onClick={() => open(r.id)}>Open</Button></TableCell>
               </TableRow>))}
           </TableBody></Table>)}
@@ -61,6 +70,8 @@ export default function ReleaseGate() {
               <div><div className="font-extrabold text-heading">Tests affected by this change</div>
                 <ul className="mt-1 list-disc pl-5">{a.selected_tests.map((t: any) => <li key={t.test}>{t.test} <span className="text-muted-foreground">({t.why}; {t.status || "no result"})</span></li>)}</ul></div>)}
           </CardContent></Card>
+
+          <ImpactCard run={sel} threshold={pol?.max_impact_penalty} />
 
           <Card><CardHeader><CardTitle>Code-risk advice</CardTitle></CardHeader><CardContent data-tour="gate-factors">
             {!risks.length ? <Empty>Nothing stands out about this change.</Empty> : (

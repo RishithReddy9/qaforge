@@ -112,7 +112,7 @@ def test_password_rules_and_hash():
 def test_api_needs_a_session_but_health_does_not():
     c = TestClient(app)
     assert c.get("/health").status_code == 200
-    r = c.get("/api/insights")
+    r = c.get("/api/stories")
     assert r.status_code == 401 and r.json()["code"] == "unauthenticated"
     assert c.get("/api/auth/status").json() == {**c.get("/api/auth/status").json(), "auth_enabled": True, "needs_setup": True}
 
@@ -132,11 +132,11 @@ def test_first_admin_setup_runs_once_and_remote_needs_a_token(monkeypatch):
 
 def test_login_session_and_headers_cannot_impersonate(monkeypatch):
     c = admin_client(monkeypatch)
-    assert c.get("/api/insights").status_code == 200
+    assert c.get("/api/stories").status_code == 200
     me = c.get("/api/auth/me", headers={"X-QAForge-User": "someone-else"}).json()
     assert me["username"] == "ada"                                              # the header is ignored once sign-in is on
     assert c.post("/api/auth/logout", headers=H).status_code == 200
-    assert c.get("/api/insights").status_code == 401
+    assert c.get("/api/stories").status_code == 401
 
 
 def test_csrf_header_is_required_for_changes(monkeypatch):
@@ -165,7 +165,7 @@ def test_wrong_passwords_lock_the_account_and_an_admin_unlocks(monkeypatch):
 def test_mfa_is_mandatory_enrolled_then_asked_at_every_login(monkeypatch):
     c = TestClient(app)
     assert setup_admin(c).json()["stage"] == "mfa_enroll"                       # default policy: every role needs MFA
-    blocked = c.get("/api/insights")
+    blocked = c.get("/api/stories")
     assert blocked.status_code == 401 and blocked.json()["code"] == "mfa_enroll"
     setup = c.get("/api/auth/mfa/setup").json()
     assert setup["uri"].startswith("otpauth://totp/QAForge:ada") and setup["secret"]
@@ -174,18 +174,18 @@ def test_mfa_is_mandatory_enrolled_then_asked_at_every_login(monkeypatch):
     r = post(c, "/api/auth/mfa/enable", code=code_now(setup["secret"]))
     assert r.status_code == 200 and len(r.json()["recovery_codes"]) == 10
     secret, codes = setup["secret"], r.json()["recovery_codes"]
-    assert c.get("/api/insights").status_code == 200
+    assert c.get("/api/stories").status_code == 200
     with session_scope() as s:                                                  # the secret is encrypted at rest
         assert secret not in s.scalar(select(User)).mfa_secret_enc
 
     c2, r = login("ada")
     assert r.json()["stage"] == "mfa_required"
-    assert c2.get("/api/insights").status_code == 401
+    assert c2.get("/api/stories").status_code == 401
     before = c2.cookies.get(service.COOKIE)
     assert post(c2, "/api/auth/mfa/verify", code="000000").status_code == 401
     assert post(c2, "/api/auth/mfa/verify", code=code_now(secret, +1)).status_code == 200
     assert c2.cookies.get(service.COOKIE) != before                              # new token after MFA (no session fixation)
-    assert c2.get("/api/insights").status_code == 200
+    assert c2.get("/api/stories").status_code == 200
 
     c3, _ = login("ada")                                                        # the same code cannot be used twice
     assert post(c3, "/api/auth/mfa/verify", code=code_now(secret, +1)).status_code == 401
@@ -228,11 +228,11 @@ def test_sessions_expire_and_can_be_revoked(monkeypatch):
     assert len(sess) == 2 and sum(1 for x in sess if x["current"]) == 1
     sid = next(x["id"] for x in sess if not x["current"])
     assert c.delete(f"/api/auth/sessions/{sid}", headers=H).json()["ok"]
-    assert other.get("/api/insights").status_code == 401
+    assert other.get("/api/stories").status_code == 401
     with session_scope() as s:                                                  # idle too long
         row = s.scalar(select(AuthSession).where(AuthSession.username == "bob"))
         row.last_seen = row.last_seen.replace(year=row.last_seen.year - 1)
-    assert c.get("/api/insights").status_code == 401
+    assert c.get("/api/stories").status_code == 401
 
 
 def test_changing_the_password_ends_other_sessions_and_checks_the_current_one(monkeypatch):
@@ -243,7 +243,7 @@ def test_changing_the_password_ends_other_sessions_and_checks_the_current_one(mo
     assert post(c, "/api/auth/password", current="wrong", new="Another-Pass-77").status_code == 401
     assert post(c, "/api/auth/password", current=PW, new="short").status_code == 422
     assert post(c, "/api/auth/password", current=PW, new="Another-Pass-77").status_code == 200
-    assert c.get("/api/insights").status_code == 200 and other.get("/api/insights").status_code == 401
+    assert c.get("/api/stories").status_code == 200 and other.get("/api/stories").status_code == 401
     assert login("bob")[1].status_code == 401 and login("bob", "Another-Pass-77")[1].status_code == 200
 
 
@@ -255,12 +255,12 @@ def test_new_users_must_change_the_temporary_password_and_roles_follow_governanc
     assert temp and out["user"]["role"] == "lead"
     c, r = login("lena", temp)
     assert r.json()["must_change_password"]
-    blocked = c.get("/api/insights")
+    blocked = c.get("/api/stories")
     assert blocked.status_code == 403 and blocked.json()["code"] == "must_change_password"
     assert post(c, "/api/auth/password", current=temp, new=PW).status_code == 200
-    assert c.get("/api/insights").status_code == 403                            # signed in, but not in any workspace yet
+    assert c.get("/api/stories").status_code == 403                            # signed in, but not in any workspace yet
     join_default_workspace("lena")
-    assert c.get("/api/insights").status_code == 200
+    assert c.get("/api/stories").status_code == 200
     me = c.get("/api/auth/me").json()
     assert me["role"] == "lead" and me["permissions"]["gates"]["heal"] and not me["permissions"]["manage_users"]
     assert c.get("/api/auth/users").status_code == 403                          # only admins manage users
@@ -282,8 +282,8 @@ def test_gate_decisions_use_the_signed_in_role_and_name(monkeypatch):
     assert r.status_code == 200
     with session_scope() as s:
         assert s.get(WorkflowRun, r.json()["run_id"]).created_by == "bob"          # the body name is ignored
-    assert post(c, "/api/gate/runs/none/override", reason="x" * 30).status_code in (403, 422)
-    assert c.get("/api/governance/whoami", params={"user": "ada"}).json() == {"user": "bob", "role": "tester", "roles_enforced": True}
+    me = c.get("/api/auth/me", params={"user": "ada"}).json()                     # a name in the request is ignored too
+    assert me["username"] == "bob" and me["role"] == "tester"
 
 
 def test_admin_guards(monkeypatch):
@@ -306,37 +306,20 @@ def test_admin_guards(monkeypatch):
 
 
 # ------------------------------------------------------------------------------- machine callers and other modes
-def test_ci_tokens_and_webhooks(monkeypatch):
-    anon = TestClient(app)
-    monkeypatch.setenv("QAFORGE_GATE_TOKEN", "gate-secret")
-    assert anon.post("/api/gate/evaluate", json={"facts": {}}).status_code == 401
-    r = anon.post("/api/gate/evaluate", json={"facts": {"nope": 1}}, headers={"Authorization": "Bearer gate-secret"})
-    assert r.status_code == 422                                                  # authenticated, then the facts are rejected
-    assert anon.get("/api/insights", headers={"Authorization": "Bearer gate-secret"}).status_code == 401      # token is only for the gate
-    monkeypatch.setattr(settings, "api_token", "svc-secret")
-    assert anon.get("/api/insights", headers={"Authorization": "Bearer svc-secret"}).status_code == 200
-    # webhooks: local machines pass; other machines need QAFORGE_WEBHOOK_TOKEN
-    remote = TestClient(app, client=("203.0.113.9", 5000))
-    assert remote.post("/api/webhooks/ci", json={}).status_code == 401
-    monkeypatch.setattr(settings, "webhook_token", "hook-secret")
-    assert remote.post("/api/webhooks/ci", json={}, headers={"X-QAForge-Webhook-Token": "hook-secret"}).status_code == 200
-    assert anon.post("/api/webhooks/ci", json={}).status_code == 401           # a token is configured now: even local calls need it
-
-
 def test_sso_proxy_identity_when_trusted(monkeypatch):
     c = TestClient(app)
     assert c.get("/api/auth/me", headers={"X-Forwarded-User": "priya"}).status_code == 401
     monkeypatch.setattr(settings, "gov_trust_proxy_user", True)
-    assert c.get("/api/insights", headers={"X-Forwarded-User": "priya"}).status_code == 403     # known, but in no workspace
+    assert c.get("/api/stories", headers={"X-Forwarded-User": "priya"}).status_code == 403     # known, but in no workspace
     join_default_workspace("priya")
-    assert c.get("/api/insights", headers={"X-Forwarded-User": "priya"}).status_code == 200
+    assert c.get("/api/stories", headers={"X-Forwarded-User": "priya"}).status_code == 200
     assert c.get("/api/auth/me", headers={"X-Forwarded-User": "priya"}).json()["username"] == "priya"
 
 
 def test_sign_in_off_keeps_the_old_behaviour(monkeypatch):
     monkeypatch.setattr(settings, "auth_enabled", False)
     c = TestClient(app)
-    assert c.get("/api/insights").status_code == 200
+    assert c.get("/api/stories").status_code == 200
     me = c.get("/api/auth/me", headers={"X-QAForge-User": "demo"}).json()
     assert me["username"] == "demo" and not me["auth_enabled"]
     assert post(c, "/api/auth/users", username="x", password=PW).status_code == 409

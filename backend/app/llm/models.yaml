@@ -13,7 +13,7 @@
 # configured model against the providers' live model lists.
 
 tiers:
-  reasoning:      # analyst, test designer, critic, triage explanations, orchestrator planning
+  reasoning:      # analyst, test designer, critic, triage explanations
     primary: genailab/genailab-maas-gpt-5.4
     fallbacks: ["azure/${AZURE_DEPLOYMENT_REASONING|AZURE_DEPLOYMENT}", groq/openai/gpt-oss-120b, gemini/gemini-3.6-flash, gemini/gemini-3.5-flash-lite]
   code:           # automation engineer, self-healing
@@ -33,9 +33,6 @@ tiers:
 embeddings:
   primary: genailab/azure/genailab-maas-text-embedding-3-large
   dim: 3072
-
-speech_to_text:
-  primary: genailab/azure/genailab-maas-whisper
 
 # Per-model capabilities and prices (USD per 1M tokens). Prices are public list prices checked on 2026-12-10;
 # change them to your own rate card if you are billed differently. 0 = unknown (the Metrics page says so).

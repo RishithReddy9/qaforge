@@ -35,10 +35,6 @@ def deepeval_status() -> tuple[bool, str]:
     return True, ""
 
 
-def deepeval_available() -> bool:
-    return deepeval_status()[0]
-
-
 @dataclass
 class MetricSpec:
     name: str

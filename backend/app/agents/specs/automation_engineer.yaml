@@ -1,5 +1,5 @@
 agent: automation_engineer
-version: 1.0.0
+version: 1.1.0
 description: Turns approved cases into Playwright (Python) tests using the team's page objects, validates them in
   a sandbox and proposes a branch + patch.
 model_tier: code
@@ -10,7 +10,6 @@ rag_scopes:
 mcp_tools:
 - code.list_files
 - code.read_file
-- code.search
 - code.create_branch_with_patch
 - code.publish_branch_pr
 - browser.*

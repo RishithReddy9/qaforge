@@ -10,7 +10,7 @@ import os
 from collections import Counter, defaultdict
 from datetime import timedelta
 from statistics import median
-from typing import Any, Iterable
+from typing import Iterable
 
 from sqlalchemy import func, or_, select
 
@@ -22,15 +22,11 @@ from app.governance import registry
 from app.llm import pricing
 from app.llm.providers import get_provider
 from app.reporting import pdf
-from app.reporting.detail import _drill, _group
+from app.reporting.detail import _drill, _group, _stat
 from app.safety import azure_guardrails
 
 AZURE_RULES = {"prompt_shields": "Prompt Shields", "text_moderation": "Text moderation", "groundedness": "Groundedness",
                "protected_material": "Protected material", "pii_detection": "PII detection"}
-
-
-def _stat(label: str, value: Any, tone: str = "navy", hint: str = "") -> dict:
-    return {"label": label, "value": value, "tone": tone, "hint": hint}
 
 
 def _area(id_: str, label: str, stats: list, charts: list = (), tables: list = (), note: str = "", scope: str = "All workspaces") -> dict:

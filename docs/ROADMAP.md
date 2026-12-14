@@ -31,7 +31,7 @@ deploy to staging → smoke test → manual approval (GitHub Environment) → pr
 
 ## 3. Azure guardrails (second layer behind the existing regex guards)
 _Done: `backend/app/safety/azure_guardrails.py`, see `docs/AZURE_GUARDRAILS.md`. Still to do: check current free-tier limits and the preview API versions before enabling._
-Add `GUARDRAIL_PROVIDER=local|azure|both` and an adapter next to `backend/app/safety/content_safety.py`:
+`GUARDRAIL_PROVIDER=local|azure|both` (all Azure calls, moderation included, go through `azure_guardrails.py`):
 | Azure service | Use |
 |---|---|
 | Content Safety – Prompt Shields | injection in user input and in Jira/Confluence text (document attacks) |

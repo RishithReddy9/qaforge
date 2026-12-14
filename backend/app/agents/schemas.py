@@ -266,29 +266,6 @@ class HealProposal(BaseModel):
     _c = field_validator("confidence", mode="before")(lambda cls, v: _unit(v))
 
 
-# ---------------------------------------------------------------------- Impact Analyzer
-class ImpactedTest(BaseModel):
-    test: str
-    reason: str
-    risk: Literal["low", "medium", "high"]
-
-    _r = field_validator("risk", mode="before")(lambda cls, v: _level(v, ("low", "medium", "high"), "medium"))
-
-
-class ImpactResult(BaseModel):
-    changed_modules: list[str]
-    selected_tests: list[ImpactedTest]
-    summary: str
-
-
-# ---------------------------------------------------------------------------- Insights
-class InsightsReport(BaseModel):
-    headline: str
-    highlights: list[str]
-    risks: list[str]
-    recommendation: str
-
-
 # ---------------------------------------------------------------------------- Ask-QA
 class QAAnswer(BaseModel):
     answer: str
@@ -296,18 +273,6 @@ class QAAnswer(BaseModel):
     confidence: float = Field(ge=0, le=1, default=0.7)
 
     _c = field_validator("confidence", mode="before")(lambda cls, v: _unit(v))
-
-
-# ----------------------------------------------------------- Orchestrator planning
-class PlanStep(BaseModel):
-    step: str
-    agent: str
-    parallel_group: Optional[str] = None
-
-
-class RunPlan(BaseModel):
-    goal: str
-    steps: list[PlanStep]
 
 
 # ------------------------------------------------------------------------ eval judge

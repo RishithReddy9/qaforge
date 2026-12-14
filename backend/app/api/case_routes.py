@@ -36,7 +36,3 @@ def record(body: ResultIn, request: Request) -> dict:
     """Any member of the workspace may record a result; the name comes from their session and it is audited."""
     return {"recorded": _wrap(library.record, wsx.current(), body.case_ids, body.status, body.notes, resolve_user(request))}
 
-
-@router.get("/{case_id}/history")
-def history(case_id: str) -> list[dict]:
-    return _wrap(library.history, wsx.current(), case_id)

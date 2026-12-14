@@ -5,7 +5,7 @@ from __future__ import annotations
 import ast
 import json
 import re
-from typing import Iterable, Optional, Type, TypeVar
+from typing import Iterable, Type, TypeVar
 
 from pydantic import BaseModel, ValidationError
 
@@ -129,6 +129,3 @@ def check_generated_python(code: str, filename: str = "<generated>", project_imp
                     {"file": filename, "issues": issues})
     return result
 
-
-def first_error(e: Optional[Exception]) -> str:
-    return f"{type(e).__name__}: {e}"[:300] if e else ""

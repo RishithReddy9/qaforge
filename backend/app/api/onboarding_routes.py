@@ -2,8 +2,6 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Optional
-
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel
 
@@ -48,11 +46,6 @@ def _own_profile(pid: str) -> dict:
         raise HTTPException(404, "profile not found")
     wsx.check(prof["app_key"], "profile not found")
     return prof
-
-
-@router.get("/roots")
-def roots() -> dict:
-    return {"allowed_roots": [str(r) for r in service.allowed_roots()]}
 
 
 @router.post("/apps/draft")
@@ -126,18 +119,6 @@ def revise(key: str, request: Request) -> dict:
         return service.revise(key, resolve_user(request))
     except KeyError:
         raise HTTPException(404, "this app has no confirmed profile yet")
-
-
-@router.get("/apps/{key}/versions")
-def versions(key: str) -> list[dict]:
-    wsx.check(key)
-    return service.versions(key)
-
-
-@router.get("/apps/{key}/active")
-def active(key: str) -> Optional[dict]:
-    wsx.check(key)
-    return service.active(key)
 
 
 @router.get("/apps/{key}/drift")

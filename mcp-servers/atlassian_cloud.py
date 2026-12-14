@@ -1,6 +1,6 @@
 """Real Jira + Confluence (Atlassian Cloud) MCP server.
 
-Talks to the Jira Cloud REST API (issues, enhanced JQL search /search/jql, comments, transitions) and the
+Talks to the Jira Cloud REST API (issues, enhanced JQL search /search/jql, comments) and the
 Confluence Cloud REST API v2 (spaces, pages) with an Atlassian account email + API token.
 
 
@@ -181,20 +181,6 @@ def jira_create_issue(summary: str, description: str, type: str = "Bug", priorit
             else:
                 return _err(e)
     return {"error": "could not create issue"}
-
-
-@app.tool()
-def jira_transition(key: str, status: str) -> dict:
-    """Move an issue to a status (by transition or target status name)."""
-    try:
-        ts = api().get(f"/rest/api/2/issue/{_own(key)}/transitions").get("transitions", [])
-        t = next((t for t in ts if t["name"].lower() == status.lower() or t["to"]["name"].lower() == status.lower()), None)
-        if not t:
-            return {"error": f"No transition to '{status}'. Available: {[t['to']['name'] for t in ts]}"}
-        api().post(f"/rest/api/2/issue/{key}/transitions", json={"transition": {"id": t["id"]}})
-        return {"ok": True, "key": key, "status": t["to"]["name"]}
-    except ApiError as e:
-        return _err(e)
 
 
 # --------------------------------------------------------------------------- Confluence v2

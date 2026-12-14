@@ -16,6 +16,7 @@ from app.reporting import detail
 from app.testing import library
 from app.workspaces import service as workspaces
 from tests.test_auth import _client_for, no_mfa, on, setup_admin  # noqa: F401  (`on` switches sign-in on)
+from tests.support.workspaces import MAPPING, make_workspace  # noqa: E402
 
 WS = "DETX"
 METRIC = "zz.report_metric"
@@ -29,7 +30,7 @@ def _wipe():
         s.execute(delete(EvalResult).where(EvalResult.metric == METRIC))
         s.execute(delete(LLMCall).where(LLMCall.agent == "report_probe"))
         s.execute(delete(GuardrailEvent).where(GuardrailEvent.run_id == "run_det_events"))
-        s.execute(delete(Workspace))
+        s.execute(delete(Workspace).where(Workspace.key != "PAY"))      # PAY is the configured workspace every test shares
         s.execute(delete(WorkspaceMember))
 
 
@@ -156,9 +157,9 @@ def test_who_may_see_which_report(monkeypatch):
     no_mfa(monkeypatch)
     admin = TestClient(app)
     setup_admin(admin)
-    workspaces.ensure_default()
+    make_workspace("PAY", members=("ada",))          # an admin configured PAY in Setup
     tester = _client_for("tess", "tester", monkeypatch)
-    workspaces.create(WS, "Detail", {}, "ada")
+    workspaces.create(WS, "Detail", MAPPING, "ada")
     for name in ("security", "cost"):
         for suffix in ("", ".pdf", ".html"):
             assert tester.get(f"/api/reports/detail/{name}{suffix}").status_code == 403, name + suffix

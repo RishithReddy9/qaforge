@@ -174,10 +174,20 @@ def _cache_dir(run: dict) -> Path:
     return CACHE / scope / f"{run['id']}-{run.get('run_attempt', 1)}"
 
 
-def _artifacts(run: dict) -> list[dict]:
+def _attempt_artifacts(run: dict) -> list[dict]:
     start = _started(run)
     return [a for a in _pages(f"/actions/runs/{run['id']}/artifacts", "artifacts")
-            if not a.get("expired") and (run.get("run_attempt", 1) == 1 or (start and a.get("created_at", "").removesuffix("Z") >= start))]
+            if run.get("run_attempt", 1) == 1 or (start and a.get("created_at", "").removesuffix("Z") >= start)]
+
+
+def _artifacts(run: dict) -> list[dict]:
+    return [a for a in _attempt_artifacts(run) if not a.get("expired")]
+
+
+def _no_results_reason(run: dict) -> str:
+    """Why a finished run has no results: 'expired' when GitHub deleted every artifact it uploaded."""
+    arts = _attempt_artifacts(run)
+    return "expired" if arts and all(a.get("expired") for a in arts) else "no_report"
 
 
 def _results(run: dict) -> list[dict]:
@@ -268,7 +278,7 @@ def ci_get_run(run_id: str) -> dict:
             return {"error": f"{run_id} was not found in this repository"}
         results = [{k: v for k, v in t.items() if k != "trace"} for t in _results(r)]
         return {**_run_info(r), "id": run_id, "results": results,
-                "evidence": "reported" if results else "pending" if _status(r) == "running" else "no_report"}
+                "evidence": "reported" if results else "pending" if _status(r) == "running" else _no_results_reason(r)}
     except ApiError as e:
         return {"error": str(e)}
 

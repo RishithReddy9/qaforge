@@ -7,7 +7,6 @@ import fnmatch
 from typing import Any, Optional
 
 DEFAULTS: dict[str, Any] = {
-    "min_score": 90,                     # release confidence must be at least this
     "max_impact_penalty": 12,            # impact (size + blast radius + critical + risky + coupling + hotspots) must stay under this
     "require_ci_evidence": True,         # a finished CI run for this exact commit is mandatory
     "max_open_p1": 0,
@@ -16,9 +15,6 @@ DEFAULTS: dict[str, Any] = {
     "min_source_lines_for_tests": 30,    # a source change this big must come with a test change
     "min_changed_coverage": 80,          # target line coverage (%) of changed files, when CI measured it
     "require_p1_tests_passed": True,     # every P1 test case in the library must have a recent pass (manual or CI)
-    "allow_override": True,
-    "override_four_eyes": True,          # the person who overrides must not be the one who started the run
-    "override_min_reason_chars": 20,
 }
 IMPACT_FACTORS = {"size", "blast", "critical", "risky", "coupling", "hotspots", "unmapped"}
 
@@ -255,11 +251,9 @@ def next_steps(a: dict) -> list[str]:
     return steps[:6]
 
 
-def render(a: dict, facts: dict, run_id: str = "", override: Optional[dict] = None) -> str:
+def render(a: dict, facts: dict, run_id: str = "") -> str:
     out = [f"## QAForge test evidence: {'warnings' if a['blockers'] else 'no warnings'}", "",
            f"Commit `{facts.get('head_sha', '')[:8]}`. This is a warning only; it does not block the change.", ""]
-    if override:
-        out += [f"Reviewed by **{override['user']}**: {override['reason']}", ""]
     tot = facts.get("totals", {})
     dm, im = a["direct_modules"], a["indirect_modules"]
     out += ["### Change", f"- {tot.get('files', 0)} file(s), +{tot.get('added', 0)} / -{tot.get('deleted', 0)} lines.",

@@ -16,6 +16,7 @@ from app.sync import service as sync
 from app.workspaces import context as wsx
 from app.workspaces import repo, service as workspaces
 from tests.test_auth import H, _client_for, no_mfa, on, setup_admin  # noqa: F401  (`on` switches sign-in on)
+from tests.support.workspaces import MAPPING  # noqa: E402
 
 KEY = "CLONE"
 TOKEN = "ghp_CLONETOKEN1234567890abcdefgh"
@@ -32,7 +33,7 @@ def clean():
     def wipe():
         sync.wait_idle(KEY)
         with session_scope() as s:
-            s.execute(delete(Workspace))
+            s.execute(delete(Workspace).where(Workspace.key != "PAY"))      # PAY is the configured workspace every test shares
             s.execute(delete(WorkspaceMember))
         if (repo.root() / KEY).exists():
             repo._remove(repo.root() / KEY)
@@ -57,6 +58,9 @@ def github(tmp_path, monkeypatch):
     monkeypatch.setenv("GITHUB_CLONE_URL", str(tmp_path / "hub"))
     monkeypatch.setenv("GITHUB_ACTIONS_TOKEN", TOKEN)
     monkeypatch.delenv("CODE_REPO_PATH", raising=False)
+    # saving a workspace checks the repository exists on GitHub: answer from the local stand-in, never the network
+    from app.connections import discover
+    monkeypatch.setattr(discover, "github_repos", lambda values: [{"key": "demo/shop"}, {"key": "demo/does-not-exist"}])
     return type("G", (), {"dev": dev, "bare": bare})
 
 
@@ -68,7 +72,7 @@ def push(g, name: str, text: str) -> None:
 
 
 def test_a_repository_is_cloned_and_then_kept_up_to_date(github):
-    workspaces.create(KEY, "Clone", {"github_repo": "demo/shop"}, "ada")
+    workspaces.create(KEY, "Clone", {**MAPPING, "github_repo": "demo/shop"}, "ada")
     first = repo.ensure(KEY)
     folder = Path(first["path"])
     assert first["managed"] and (folder / "app.py").exists() and wsx.source_dir(KEY) == folder
@@ -83,7 +87,7 @@ def test_a_repository_is_cloned_and_then_kept_up_to_date(github):
 
 
 def test_the_token_is_not_written_into_the_clone(github):
-    workspaces.create(KEY, "Clone", {"github_repo": "demo/shop"}, "ada")
+    workspaces.create(KEY, "Clone", {**MAPPING, "github_repo": "demo/shop"}, "ada")
     folder = Path(repo.ensure(KEY)["path"])
     config = (folder / ".git" / "config").read_text(encoding="utf-8")
     assert TOKEN not in config and "symlinks = false" in config
@@ -91,7 +95,7 @@ def test_the_token_is_not_written_into_the_clone(github):
 
 def test_a_folder_chosen_by_a_person_is_never_touched(github, tmp_path, monkeypatch):
     monkeypatch.setenv("ONBOARDING_ROOTS", str(tmp_path))
-    workspaces.create(KEY, "Clone", {"github_repo": "demo/shop", "source_path": str(github.dev)}, "ada")
+    workspaces.create(KEY, "Clone", {**MAPPING, "github_repo": "demo/shop", "source_path": str(github.dev)}, "ada")
     (github.dev / "uncommitted.py").write_text("x = 1\n", encoding="utf-8")
     (github.dev / "app.py").write_text("my local edit\n", encoding="utf-8")
     assert repo.ensure(KEY)["managed"] is False
@@ -100,7 +104,7 @@ def test_a_folder_chosen_by_a_person_is_never_touched(github, tmp_path, monkeypa
 
 
 def test_a_repository_that_cannot_be_cloned_fails_the_sync_with_the_reason(github, monkeypatch):
-    workspaces.create(KEY, "Clone", {"github_repo": "demo/does-not-exist"}, "ada")
+    workspaces.create(KEY, "Clone", {**MAPPING, "github_repo": "demo/does-not-exist"}, "ada")
     monkeypatch.setattr(sync.time, "sleep", lambda s: None)
     out = sync.run_sync(KEY)
     assert out["status"] == "failed" and any(e.startswith("Repository:") for e in out["errors"]), out
@@ -110,7 +114,7 @@ def test_a_repository_that_cannot_be_cloned_fails_the_sync_with_the_reason(githu
 
 
 def test_sync_downloads_the_code_and_indexes_it(github):
-    workspaces.create(KEY, "Clone", {"github_repo": "demo/shop"}, "ada")
+    workspaces.create(KEY, "Clone", {**MAPPING, "github_repo": "demo/shop"}, "ada")
     out = sync.run_sync(KEY, full=True)
     assert out["counts"]["code_files"] == 1, out
 
@@ -119,7 +123,7 @@ def test_a_lead_describes_the_application_without_typing_a_folder(github, monkey
     no_mfa(monkeypatch)
     setup_admin(TestClient(app))
     lead = _client_for("lena", "lead", monkeypatch)
-    workspaces.create(KEY, "Clone", {"github_repo": "demo/shop"}, "ada")
+    workspaces.create(KEY, "Clone", {**MAPPING, "github_repo": "demo/shop"}, "ada")
     with session_scope() as s:
         s.add(WorkspaceMember(workspace_key=KEY, username="lena"))
     head = {**H, "X-QAForge-Workspace": KEY}

@@ -1,5 +1,5 @@
 agent: bug_reporter
-version: 1.0.0
+version: 1.1.0
 description: Searches for duplicates and drafts a structured bug report with evidence; files it in Jira after approval.
 model_tier: fast
 input_schema: TriagedFailure
@@ -8,8 +8,6 @@ rag_scopes:
 - bug
 - story
 mcp_tools:
-- jira.search
-- jira.get_issue
 - jira.create_issue
 guardrails:
 - pii_redact

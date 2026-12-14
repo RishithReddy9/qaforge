@@ -9,7 +9,5 @@ def test_reports_render_and_escape():
         r = c.get(path)
         assert r.status_code == 200 and "<html" in r.text and "http://" not in r.text.split("<body>")[0]
     assert c.get("/api/reports/readiness").json()["readiness"]["checks"]
-    assert c.get("/api/reports/audit.csv").text.startswith("ts,actor,action")
+    assert c.get("/api/governance/audit/export.csv").text.startswith("time (UTC),who,action")      # the one audit export
     assert c.get("/api/reports/run/nope").status_code == 404
-    assert c.get("/api/governance/readiness").status_code == 200
-    assert c.get("/api/governance/whoami", headers={"X-QAForge-User": "bob"}).json()["user"] == "bob"

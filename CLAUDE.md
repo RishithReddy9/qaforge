@@ -70,8 +70,9 @@ In-app notices in "My work" are wanted. No email or chat notifications.
 Test evidence warns and never blocks. Do not call anything else "release readiness".
 Removed on purpose: Jenkins, Slack, demo mode, QAForge's own MCP server for IDEs, `QAFORGE_API_TOKEN`, webhooks, the CI
 release-gate client, the autonomy setting, Developer tools page (merged into Reports), Test drive, AI app testing, mock mode,
-manual re-ingest, code scanning / security findings / AI code review, Langfuse and generic OTLP export (traces go to Azure
-Application Insights only).
+manual re-ingest, code scanning / security findings / AI code review, generic OTLP export.
+Traces go to Azure Application Insights and, when `LANGFUSE_*` is set, to Langfuse (`core/observability.py`). Both get
+metadata only (`_OTEL_FIELDS`: agent, tier, model, tokens, cost, status), never prompts, answers or ticket text.
 Automation is never part of test generation: a person starts it for a story after its cases are published (`workflows/automation.py`).
 AI-specific checks run automatically for stories about AI features (`agents/ai_checks.py`).
 Metrics page = `app/reporting/metrics.py` (one shape per area, one view). Cost = token counts × list prices in `models.yaml`

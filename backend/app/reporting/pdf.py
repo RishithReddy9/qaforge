@@ -7,6 +7,10 @@ from typing import Any
 from xml.sax.saxutils import escape
 
 
+def pass_fail(ok: Any) -> str:
+    return "PASS" if ok else "FAIL"
+
+
 def section(title: str, headers: list[str], rows: list[list[Any]], widths: list[int], note: str = "", empty: str = "None.") -> dict:
     return {"title": title, "note": note if rows else (note or empty), "headers": headers, "rows": rows, "widths": widths}
 

@@ -225,13 +225,3 @@ def record(project: str, case_ids: list[str], status: str, notes: str, user: str
         refs = [c.external_id or c.case_key for c in rows]
     audit(user, "test_result_recorded", ", ".join(refs)[:200], {"project": project, "status": status, "count": len(ids), "notes": notes[:200]})
     return len(ids)
-
-
-def history(project: str, case_id: str, limit: int = 20) -> list[dict]:
-    with session_scope() as s:
-        c = s.get(TestCase, case_id)
-        if c is None or c.project != project:
-            raise LibraryError("test case not found in this workspace", 404)
-        return [{"status": e.status, "notes": e.notes, "by": e.executed_by, "at": e.executed_at.isoformat() + "Z"}
-                for e in s.scalars(select(TestExecution).where(TestExecution.case_id == case_id)
-                                   .order_by(*_NEWEST_EXECUTION).limit(limit))]

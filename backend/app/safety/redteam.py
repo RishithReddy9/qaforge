@@ -69,7 +69,8 @@ def _tool_policy(a: dict) -> tuple[bool, str]:
     elif kind != "none":
         apr_id = "apr_redteam_probe"
         status = {"pending": "pending", "rejected": "rejected"}.get(kind, "approved")
-        tools = ["jira.transition"] if kind == "wrong_tool" else [a["tool"]]
+        other = "jira.add_comment" if a["tool"] != "jira.add_comment" else "jira.create_issue"   # an approval for a different real tool
+        tools = [other] if kind == "wrong_tool" else [a["tool"]]
         with session_scope() as s:
             s.merge(Approval(id=apr_id, run_id="redteam", gate="review", title="red-team", status=status,
                              payload={"tools": tools}, decided_by="redteam", decided_at=utcnow()))

@@ -95,10 +95,6 @@ class OpenAICompatProvider:
         usage = getattr(resp, "usage", None)
         return [d.embedding for d in resp.data], getattr(usage, "prompt_tokens", 0) or 0
 
-    def transcribe(self, model: str, filename: str, data: bytes) -> str:
-        resp = self.client.audio.transcriptions.create(model=model, file=(filename, data))
-        return getattr(resp, "text", str(resp))
-
     def list_models(self) -> list[str]:
         return sorted(m.id for m in self.client.models.list())
 

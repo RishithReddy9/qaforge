@@ -1,7 +1,7 @@
 """Workflow: automate a story's published test cases. A person starts it with the Automate button, after the cases
 have been reviewed and published: write scripts → review them (second person) → open a pull request.
 
-Once the scripts are approved, their cases show as automated in the library, and CI results fill in by themselves."""
+A case shows as automated in the library only once its tests are merged and have passed in CI (app/testing/library.py)."""
 from __future__ import annotations
 
 import re

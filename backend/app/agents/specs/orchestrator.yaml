@@ -1,21 +1,16 @@
 agent: orchestrator
-version: 1.0.0
-description: Plans the task graph, assigns specialist agents, merges outputs, enforces budgets, publishes approved
-  work.
-model_tier: reasoning
-input_schema: Goal
-output_schema: RunPlan
+version: 1.2.0
+description: The workflow actor for approved writes the workflows make themselves (the analysis comment on a story,
+  the retest after a fix). It makes no model calls; the steps of each workflow are fixed in code.
+model_tier: fast
+input_schema: none
+output_schema: none
 rag_scopes: []
+# least privilege: only the tools the workflows call as the orchestrator (story_to_tests._comment, ops.retest_on_fix)
 mcp_tools:
-- jira.get_issue
 - jira.add_comment
 - ci.rerun_job
-- ci.quarantine_test
-- jira.create_issue
-- code.create_branch_with_patch
 guardrails:
 - budget
 - approval_for_writes
 - audit
-evals:
-- end_to_end_demo

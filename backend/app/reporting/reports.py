@@ -1,9 +1,7 @@
 """Report builders. Every HTML report is a single file (inline CSS, no network) so it can be emailed or archived."""
 from __future__ import annotations
 
-import csv
 import html
-import io
 import os
 from datetime import timedelta
 from typing import Any
@@ -114,24 +112,6 @@ def run_report_html(run_id: str) -> str:
     body += "<h2>Model calls</h2>" + _table(["Agent", "Tier", "Model", "Provider", "Status", "Tokens", "Fallback"],
         [[c["agent"], c["tier"], c["model"], c["provider"], c["status"], c["tokens"], c["fallback"]] for c in d["llm"]])
     return _page(f"QAForge run report: {r['workflow']} / {r['subject']}", body)
-
-
-def audit_rows(days: int = 30, limit: int = 5000) -> list[dict]:
-    with session_scope() as s:
-        q = select(AuditEvent).where(AuditEvent.ts >= utcnow() - timedelta(days=days)).order_by(AuditEvent.ts.desc()).limit(limit)
-        return [{"ts": a.ts.isoformat(), "actor": a.actor, "action": a.action, "target": a.target, "run_id": a.run_id or "",
-                 "details": str(a.details)[:500]} for a in s.scalars(q)]
-
-
-def audit_csv(days: int = 30) -> str:
-    rows = audit_rows(days)
-    buf = io.StringIO()
-    w = csv.DictWriter(buf, fieldnames=["ts", "actor", "action", "target", "run_id", "details"])
-    w.writeheader()
-    # a cell starting with = + - @ is run as a formula by Excel, and actor/target/details can carry user text
-    w.writerows({k: "'" + v if isinstance(v, str) and v.startswith(("=", "+", "-", "@", "\t", "\r")) else v for k, v in r.items()}
-                for r in rows)
-    return buf.getvalue()
 
 
 def system_card_data() -> dict:

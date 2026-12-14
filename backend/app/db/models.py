@@ -15,13 +15,6 @@ def _id(prefix: str):
 
 
 # ------------------------------------------------------------------------------------- domain
-class Project(Base):
-    __tablename__ = "projects"
-    key: Mapped[str] = mapped_column(String(20), primary_key=True)
-    name: Mapped[str] = mapped_column(String(200))
-    description: Mapped[str] = mapped_column(Text, default="")
-
-
 class Requirement(Base):
     __tablename__ = "requirements"
     id: Mapped[str] = _id("req_")
@@ -409,17 +402,6 @@ class AgentSetting(Base):
     max_tokens: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
 
 
-class Job(Base):
-    __tablename__ = "jobs"
-    id: Mapped[str] = _id("job_")
-    kind: Mapped[str] = mapped_column(String(60))
-    payload: Mapped[dict] = mapped_column(JSON, default=dict)
-    status: Mapped[str] = mapped_column(String(20), default="queued")
-    error: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
-
-
 class EvalResult(Base):
     __tablename__ = "eval_results"
     id: Mapped[str] = _id("ev_")
@@ -531,21 +513,10 @@ class GateRun(Base):
     score: Mapped[float] = mapped_column(Float, default=0.0)
     impact_penalty: Mapped[float] = mapped_column(Float, default=0.0)
     impact_level: Mapped[str] = mapped_column(String(20), default="")
-    verdict: Mapped[str] = mapped_column(String(20), default="")            # PASS | BLOCK | OVERRIDDEN
+    verdict: Mapped[str] = mapped_column(String(20), default="")            # PASS | WARN (older runs: BLOCK | OVERRIDDEN)
     assessment: Mapped[dict] = mapped_column(JSON, default=dict)
     facts: Mapped[dict] = mapped_column(JSON, default=dict)
     summary: Mapped[str] = mapped_column(Text, default="")
-    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-
-class GateOverride(Base):
-    __tablename__ = "gate_overrides"
-    id: Mapped[str] = _id("govr_")
-    run_id: Mapped[str] = mapped_column(String(40), index=True)
-    project: Mapped[str] = mapped_column(String(20), index=True)
-    head_sha: Mapped[str] = mapped_column(String(60), index=True)
-    user: Mapped[str] = mapped_column(String(80))
-    reason: Mapped[str] = mapped_column(Text)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 

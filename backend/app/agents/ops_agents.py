@@ -1,5 +1,5 @@
-"""Execution-side agents: Automation Engineer, Self-Healing, Failure Triage, Bug Reporter, Impact Analyzer,
-Insights and Ask-QA."""
+"""Execution-side agents: Automation Engineer, Self-Healing, Failure Triage, Bug Reporter and
+Ask-QA."""
 from __future__ import annotations
 
 import re
@@ -8,9 +8,9 @@ from typing import Optional
 
 from app.agents import clarification
 from app.agents.base import BaseAgent, dumps
-from app.agents.schemas import (BugReport, HealProposal, ImpactResult, InsightsReport, QAAnswer, ScriptBundle,
+from app.agents.schemas import (BugReport, HealProposal, QAAnswer, ScriptBundle,
                                 TriageResult)
-from app.core.observability import guardrail_event, span
+from app.core.observability import guardrail_event
 from app.guardrails.input_guards import in_scope, scan_injection, wrap_untrusted
 from app.guardrails.output_guards import check_generated_python
 from app.rag.retriever import format_context
@@ -236,52 +236,6 @@ class BugReporter(BaseAgent):
                                  "duplicate_reason", "steps_to_reproduce", "evidence"), "bug_report")
             acc["output"] = rep.model_dump()
             return rep
-
-
-# ------------------------------------------------------------------------------ impact
-class ImpactAnalyzer(BaseAgent):
-    name = "impact_analyzer"
-
-    def analyse(self, base: str = "HEAD~1", head: str = "HEAD") -> tuple[ImpactResult, dict]:
-        with self.agent_run() as acc:
-            diff = self.tool("code.get_diff", {"base": base, "head": head})
-            files = diff.get("files", [])
-            from app.rag.ingest import module_map
-            mm = module_map(self.project)
-            modules, candidates = [], []
-            for mod, cfg in (mm.get("modules") or {}).items():
-                if any(f.startswith(p) for f in files for p in cfg.get("paths", [])):
-                    modules.append(mod)
-                    for t in cfg.get("tests", []):
-                        candidates.append({"test": t, "reason": f"Covers {mod} (changed)", "risk": "medium"})
-            for mod in modules:
-                bugs = self.retrieve(f"{mod} bug regression", scopes=["bug"], k=5)
-                for b in bugs.hits:
-                    if (b.meta or {}).get("module") == mod:
-                        for t in (mm["modules"][mod].get("regression_for_bugs") or {}).get(b.source_id, []):
-                            candidates.append({"test": t, "reason": f"Regression for {b.source_id}", "risk": "high"})
-            seen, uniq = set(), []
-            for c in candidates:
-                if c["test"] not in seen:
-                    seen.add(c["test"])
-                    uniq.append(c)
-            user = (f"CHANGED FILES: {files}\nMODULES: {modules}\nDIFF:\n{wrap_untrusted(diff.get('diff', '')[:5000], 'git')}\n\n"
-                    f"CANDIDATE TESTS: {dumps(uniq)}")
-            res = self.ask(ImpactResult, user, hint={"changed_files": files, "modules": modules, "candidates": uniq})
-            all_tests = sorted({t for cfg in (mm.get("modules") or {}).values() for t in cfg.get("tests", [])})
-            acc["output"] = res.model_dump()
-            return res, {"changed_files": files, "all_tests": all_tests}
-
-
-# ----------------------------------------------------------------------------- insights
-class Insights(BaseAgent):
-    name = "insights"
-
-    def report(self, metrics: dict) -> InsightsReport:
-        with self.agent_run() as acc:
-            res = self.ask(InsightsReport, f"METRICS: {dumps(metrics)}", hint={"metrics": metrics})
-            acc["output"] = res.model_dump()
-            return res
 
 
 class AskQA(BaseAgent):

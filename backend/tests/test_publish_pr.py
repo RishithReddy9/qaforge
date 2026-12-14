@@ -64,8 +64,8 @@ def env(tmp_path, fake_url, monkeypatch):
     (work / "tests" / "test_a.py").write_text("def test_a():\n    pass\n")
     sh(work, "checkout", "-q", "-b", "main")
     sh(work, "add", "-A"); sh(work, "commit", "-qm", "init"); sh(work, "push", "-q", "-u", "origin", "main")
-    monkeypatch.setattr(code_local, "REPO", work)
     monkeypatch.setenv("GITHUB_REPO", SLUG)
+    monkeypatch.setenv("GITHUB_BRANCH", "main")               # direct calls: the base a workspace would have saved
     monkeypatch.setenv("GITHUB_ACTIONS_TOKEN", TOKEN)
     monkeypatch.setenv("GITHUB_API_URL", fake_url)
     monkeypatch.setenv("CODE_REPO_PATH", str(work))
@@ -84,6 +84,16 @@ def remote_branches(env) -> str:
 
 
 # ---------------------------------------------------------------------------------------------------------- the tool
+def test_create_branch_supports_utf8_characters(env):
+    r = code_local.code_create_branch_with_patch(
+        "qaforge/pay-utf8",
+        [{"path": "tests/test_currency.py", "content": "# Total: \u20b91,200 — pass\ndef test_rupee():\n    assert '\u20b9' == '\\u20b9'\n"}],
+        "QAForge: UTF-8 test",
+    )
+    assert r.get("ok"), r
+    assert "\u20b9" in r["patch"]
+
+
 def test_push_and_pr_created(env):
     b = branch(env)
     r = code_local.code_publish_branch_pr(b, "QAForge: tests for PAY-1", "body text", "main")
@@ -157,6 +167,7 @@ from typing import TypedDict  # noqa: E402
 from langgraph.graph import END, START, StateGraph  # noqa: E402
 
 from app.workflows import publish  # noqa: E402
+from tests.support.workspaces import make_workspace  # noqa: E402
 
 
 class ProbeState(TypedDict, total=False):
@@ -192,9 +203,12 @@ def _result(run_id):
 
 @pytest.fixture()
 def gateway_on_env(env):
-    mcp_gateway.reset()            # MCP server processes restart with the test's CODE_REPO_PATH and GITHUB_* variables
+    """Calls through the gateway use the workspace's saved settings, so PAY points at the test repository meanwhile."""
+    make_workspace("PAY", github_repo=SLUG, github_branch="main", source_path=str(env.work))
+    mcp_gateway.reset()            # MCP server processes restart with the test's GITHUB_* variables
     yield
     mcp_gateway.reset()
+    make_workspace("PAY")
 
 
 def probe(env, user="dev1", name="qaforge/probe"):
@@ -285,18 +299,21 @@ def test_failed_push_is_reported_in_the_result(env, gateway_on_env):
 
 
 @pytest.fixture()
-def sample_env(env, tmp_path):
+def sample_env(env, tmp_path, gateway_on_env):          # after gateway_on_env, so PAY points at the sample app
     """The bundled sample app (a git repo with test code) cloned next to a bare remote, for the two complete workflows."""
     import shutil
     w = tmp_path / "sample"
-    shutil.copytree(ROOT / "sample-app", w, ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".pytest_cache", "reports"))
+    shutil.copytree(ROOT / "sample-app", w, ignore=shutil.ignore_patterns("node_modules", "__pycache__", ".pytest_cache", "reports", ".git"))
+    sh(w, "init", "-q", "-b", "sample")                  # the sample app ships inside QAForge's repository, not as its own
+    sh(w, "add", "-A"); sh(w, "commit", "-qm", "sample app")
     cur = sh(w, "branch", "--show-current")
     sh(w, "remote", "add", "origin", str(env.remote))
     sh(w, "push", "-q", "origin", f"{cur}:{cur}")
     import os
     os.environ["CODE_REPO_PATH"] = str(w)
     os.environ["GITHUB_BRANCH"] = cur
-    code_local.REPO = w
+    make_workspace("PAY", github_repo=SLUG, github_branch=cur, source_path=str(w))
+    mcp_gateway.reset()
     yield type("S", (), {"work": w, "remote": env.remote, "base": cur})
     os.environ.pop("GITHUB_BRANCH", None)
 
@@ -325,30 +342,36 @@ def test_publish_then_automate_opens_a_pr_and_the_cases_show_as_automated(sample
         if gate == "clarify":
             engine.resume(rid, apr, {"status": "answered", "answers": [{"id": q["id"], "answer": "ok"} for q in payload["questions"]]}, wait=True)
         else:
-            engine.resume(rid, apr, {"status": "approved", "decisions": []}, wait=True)
+            engine.resume(rid, apr, {"status": "approved", "decisions": [], "default": "approve"}, wait=True)
     assert not _pending(rid) and "automation" not in _result(rid)          # publishing never starts automation by itself
 
     mine = automation.candidates("PAY", "PAY-450")
     assert mine and all(c["automation"] == "manual" for c in mine)
-    run, n = automation.begin("PAY", "PAY-450", "dev1", wait=True)
+    from app.agents.ops_agents import AutomationEngineer
+    from app.workspaces import context as wsx
+    with wsx.use("PAY"):                                     # the repository is read through the workspace's tools
+        targets = AutomationEngineer("PAY").targets()       # test types and frameworks detected in the repository
+    assert targets, "the sample app's tests must be detected"
+    target = targets[0]["id"]
+    with wsx.use("PAY"):                                     # as the API does: inside the person's workspace
+        run, n = automation.begin("PAY", "PAY-450", "dev1", wait=True, target_id=target)
     (apr, gate, payload), = _pending(run)
     assert gate == "automation" and payload["covers"] and n == len(payload["covers"])
     waiting = {c["id"]: c["automation"] for c in library.cases("PAY")}
     assert {waiting[x] for x in payload["covers"]} == {"awaiting_approval"}
-    with pytest.raises(library.LibraryError, match="already in progress"):
-        automation.begin("PAY", "PAY-450", "dev1")
+    with pytest.raises(library.LibraryError, match="already in progress"), wsx.use("PAY"):
+        automation.begin("PAY", "PAY-450", "dev1", target_id=target)
 
     engine.resume(run, apr, {"status": "approved"}, user="lead1", wait=True)
     done = {c["id"]: c for c in library.cases("PAY")}
-    assert all(done[x]["automation"] == "automated" and done[x]["automated_tests"] for x in payload["covers"])
-    library.link_automation("PAY", {})                                     # a sync before the merge keeps them
-    assert {c["id"]: c["automation"] for c in library.cases("PAY")}[payload["covers"][0]] == "automated"
+    # "automated" only once the tests are merged and have passed in CI: an approved branch is not that yet
+    assert all(done[x]["automation"] == "manual" for x in payload["covers"])
 
     (apr, gate, publish), = _pending(run)
-    assert gate == "publish_pr" and publish["branch"] == "qaforge/pay-450-tests" and publish["files"]
+    assert gate == "publish_pr" and publish["branch"].startswith("qaforge/pay-450-tests-") and publish["files"]   # one branch per run
     engine.resume(run, apr, {"status": "approved"}, user="lead2", wait=True)
     res = _result(run)
-    assert res["automation"]["branch"] == "qaforge/pay-450-tests"
+    assert res["automation"]["branch"] == publish["branch"]
     assert res["pull_request"]["status"] == "opened" and res["pull_request"]["pr_url"].endswith("/pull/1"), res
 
 

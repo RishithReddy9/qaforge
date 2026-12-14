@@ -1,5 +1,5 @@
 agent: test_designer
-version: 1.0.0
+version: 1.1.0
 description: Builds the list of test conditions, then designs test cases per condition using equivalence classes,
   boundary values, decision tables, state transitions and past bugs.
 model_tier: reasoning
@@ -11,8 +11,7 @@ rag_scopes:
 - story
 - doc
 - code
-mcp_tools:
-- jira.search
+mcp_tools: []
 guardrails:
 - pii_redact
 - schema_check

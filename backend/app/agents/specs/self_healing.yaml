@@ -1,5 +1,5 @@
 agent: self_healing
-version: 1.0.0
+version: 1.1.0
 description: Finds a stable replacement for a broken locator using DOM snapshots and proposes the fix as a branch
   + patch.
 model_tier: code
@@ -8,7 +8,6 @@ output_schema: HealProposal
 rag_scopes:
 - code
 mcp_tools:
-- ci.get_test_evidence
 - code.read_file
 - code.search
 - code.create_branch_with_patch

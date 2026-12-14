@@ -71,7 +71,7 @@ def test_draft_edit_confirm_version_and_use(sample):
     rev = client.post("/api/onboarding/apps/SHOP/revise").json()
     assert rev["version"] == 2 and rev["status"] == "draft"
     c2 = client.post(f"/api/onboarding/profiles/{rev['id']}/confirm", json={}).json()
-    vs = client.get("/api/onboarding/apps/SHOP/versions").json()
+    vs = service.versions("SHOP")
     assert [v["status"] for v in vs] == ["confirmed", "superseded"] and c2["version"] == 2
 
 
@@ -91,7 +91,22 @@ def test_verify_reports_missing_pieces(sample):
     assert any(c["check"] == "The code can be read" and c["ok"] for c in checks)
 
 
+def test_scan_finds_flat_modules_inside_app_dir(tmp_path):
+    root = tmp_path / "flat"
+    (root / "app").mkdir(parents=True)
+    (root / "tests").mkdir()
+    (root / "requirements.txt").write_text("fastapi\npytest\n")
+    (root / "app" / "__init__.py").write_text("")
+    (root / "app" / "main.py").write_text("from fastapi import FastAPI\napp = FastAPI()\n")
+    (root / "app" / "refunds.py").write_text("def refund(): pass\n")
+    (root / "tests" / "test_refunds.py").write_text("def test_r(): pass\n")
+
+    sc = scanner.scan(str(root))
+    assert {m["name"] for m in sc["modules"]} == {"main", "refunds"}
+
+
 def test_readiness_has_onboarding_warning_not_blocker():
-    r = client.get("/api/governance/readiness").json()
+    from app.governance.readiness import release_readiness
+    r = release_readiness()
     c = next(x for x in r["checks"] if x["id"] == "app_onboarded")
     assert c["severity"] == "warning"

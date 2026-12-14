@@ -2,7 +2,7 @@
 // App-specific building blocks that have no shadcn/ui equivalent (a verdict banner, a big-number stat, a page header, a score ring).
 // Everything generic (Card, Button, Badge, Table, Tabs, Input...) is used straight from components/ui.
 import { AlertCircle, Inbox } from "lucide-react";
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode } from "react";
 import { Alert, AlertDescription } from "@/components/ui/alert";
 import { Badge } from "@/components/ui/badge";
 import { Empty as ShadEmpty, EmptyContent, EmptyHeader, EmptyMedia, EmptyTitle } from "@/components/ui/empty";
@@ -16,35 +16,6 @@ export function SkeletonRows({ rows = 4 }: { rows?: number }) {
 
 type Tone = "ok" | "warn" | "bad" | "primary";
 const RING: Record<Tone, string> = { ok: "stroke-teal text-teal", warn: "stroke-amber text-amber", bad: "stroke-rose text-rose", primary: "stroke-primary text-primary" };
-
-/** Circular score with a tick at the pass mark. Fixed viewBox, sized by the wrapper class; draws itself on mount. */
-export function ScoreRing({ value, threshold, label = "score", className = "size-40" }: { value: number; threshold?: number; label?: string; className?: string; size?: number }) {
-  const S = 150, r = S / 2 - 10, c = 2 * Math.PI * r, v = Math.max(0, Math.min(100, value));
-  const pass = threshold ?? 80;
-  const tone: Tone = v >= pass ? "ok" : v >= pass - 15 ? "warn" : "bad";
-  const [drawn, setDrawn] = useState(0);
-  useEffect(() => { const t = requestAnimationFrame(() => setDrawn(v)); return () => cancelAnimationFrame(t); }, [v]);
-  // the svg is rotated -90deg so 0 is at the top; the tick is drawn in the same rotated space
-  const a = ((threshold ?? 0) / 100) * 2 * Math.PI;
-  return (
-    <div className={cn("relative inline-grid place-items-center", className)} role="img" aria-label={`${label} ${v} out of 100${threshold !== undefined ? `, pass mark ${threshold}` : ""}`}>
-      <svg viewBox={`0 0 ${S} ${S}`} className="size-full -rotate-90">
-        <circle cx={S / 2} cy={S / 2} r={r} fill="none" strokeWidth="10" className="stroke-border" />
-        <circle cx={S / 2} cy={S / 2} r={r} fill="none" strokeWidth="10" strokeLinecap="round" strokeDasharray={c} strokeDashoffset={c * (1 - drawn / 100)}
-          className={cn("transition-[stroke-dashoffset] duration-1000 ease-out", RING[tone])} />
-        {threshold !== undefined && (
-          <line x1={S / 2 + (r - 9) * Math.cos(a)} y1={S / 2 + (r - 9) * Math.sin(a)} x2={S / 2 + (r + 9) * Math.cos(a)} y2={S / 2 + (r + 9) * Math.sin(a)}
-            strokeWidth="3" strokeLinecap="round" className="stroke-foreground" />
-        )}
-      </svg>
-      <div className="absolute text-center">
-        <div className={cn("font-display text-5xl font-extrabold leading-none tabular-nums", RING[tone].split(" ")[1])}>{Math.round(v)}</div>
-        <div className="mt-1 font-mono text-[10px] uppercase tracking-widest text-muted-foreground">{threshold !== undefined ? `pass ${threshold}` : label}</div>
-      </div>
-    </div>
-  );
-}
-
 export type BadgeTone = "teal" | "indigo" | "amber" | "rose" | "gray" | "navy";
 
 export function statusTone(s?: string): BadgeTone {

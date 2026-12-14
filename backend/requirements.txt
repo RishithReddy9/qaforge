@@ -18,11 +18,11 @@ reportlab>=4.2,<5            # release evidence pack as PDF
 segno>=1.6                 # draws the MFA QR code (optional: without it the manual key is shown)
 
 # tracing to Azure Application Insights (used only when APPLICATIONINSIGHTS_CONNECTION_STRING is set)
-# pinned together: newer opentelemetry-sdk releases removed names the exporter still imports
-opentelemetry-api==1.38.0
-opentelemetry-sdk==1.38.0
-opentelemetry-exporter-otlp-proto-http==1.38.0
-azure-monitor-opentelemetry-exporter==1.0.0b44
+# pinned together: azure-monitor-opentelemetry-exporter 1.0.0b61 requires opentelemetry-sdk~=1.45.2 (also satisfies fastapi)
+opentelemetry-api==1.45.3
+opentelemetry-sdk==1.45.3
+opentelemetry-exporter-otlp-proto-http==1.45.3
+azure-monitor-opentelemetry-exporter==1.0.0b61
 
 # Optional extras (uncomment as needed)
 # presidio-analyzer presidio-anonymizer                        # PII_ENGINE=presidio (+ python -m spacy download en_core_web_lg)

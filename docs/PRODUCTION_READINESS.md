@@ -7,9 +7,9 @@ This page maps the four mandatory areas to what QAForge does, where it lives, an
 |---|---|---|
 | Prompt-injection scan on all untrusted text (tickets, logs, questions) | `app/safety`, `guardrails` | red-team suite |
 | Output policy: system-prompt leak block, PII and secret redaction | `safety/output_policy.py` | `tests/test_redteam.py` |
-| Optional Azure AI Content Safety on model output | `safety/content_safety.py` (`CONTENT_SAFETY_*`) | readiness check `content_safety` |
+| Optional Azure AI Content Safety on model output | `safety/azure_guardrails.py → moderate()` (`CONTENT_SAFETY_*`, `GUARDRAIL_PROVIDER=azure\|both`) | readiness check `content_safety` |
 | Provider content-filter errors never fall back to another model | `llm/gateway.py` | `tests/test_safety.py` |
-| Writes need a human approval (Jira create/transition, code patches) | MCP gateway + policy | readiness check `approvals_enforced` |
+| Writes need a human approval (Jira issues and comments, code patches) | MCP gateway + policy | readiness check `approvals_enforced` |
 | Red-team suite: 19 guard attacks (always) plus model-layer attacks (live models only) | `python -m app.safety.redteam` (run from `backend/`), Safety page | eval keys `safety.*` |
 
 ## 2. Evals
@@ -29,10 +29,10 @@ Policy lives in `backend/app/governance/policy.yaml` (policy-as-code).
 
 ## 4. Reporting
 Reports page, or directly:
-* `/api/reports/readiness.html` (and `/readiness` JSON): release readiness plus scorecard
+* `/api/reports/readiness.html` (and `/readiness` JSON): AI system checklist (sign-off checks) plus scorecard
 * `/api/reports/system-card.html`: AI system card (agents, oversight, data handling, limitations)
 * `/api/reports/run/<run_id>.html`: per-run decisions, audit trail and model calls
-* `/api/reports/audit.csv`: audit export
+* `/api/governance/audit/export.csv`: audit export (the one CSV of the audit log; Governance → Audit trail)
 
 ## Application onboarding
 See `docs/ADMIN_SETUP.md`. Readiness warns when an application has no confirmed profile.

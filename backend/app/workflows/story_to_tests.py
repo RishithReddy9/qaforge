@@ -13,11 +13,9 @@ from sqlalchemy import delete, select
 from app.guardrails.input_guards import wrap_untrusted
 from app.agents import clarification
 from app.agents.design_agents import Critic, RequirementsAnalyst, TestDataAgent, TestDesigner, similarity
-from app.agents.schemas import RunPlan
 from app.core.observability import audit
 from app.db.models import CaseCodeRef, Feedback, Requirement, TestCase, TestCondition, TestDataSet
 from app.db.session import session_scope
-from app.llm.gateway import gateway
 from app.mcp_client.gateway import mcp_gateway
 from app.memory.service import add_episode, learn_from_feedback
 from app.rag.graph import link
@@ -33,7 +31,7 @@ class StoryState(TypedDict, total=False):
     project: str
     story_key: str
     gate_counts: dict
-    plan: dict
+    plan: dict            # no longer written; kept so runs saved before the plan step was removed still load
     ctx: dict
     existing: list
     analysis: dict
@@ -63,24 +61,13 @@ def _comment(story_key: str, body: str, approval_id: str) -> None:
 
 
 # --------------------------------------------------------------------------------- nodes
-def plan(state: StoryState) -> dict:
-    set_step(state["run_id"], "plan")
-    res = gateway.complete(tier="fast", agent="orchestrator", schema=RunPlan,
-                           inputs={"goal": f"Prepare QA for {state['story_key']}"},
-                           messages=[{"role": "system", "content": "You are the QAForge orchestrator. Plan the steps to "
-                                      "prepare QA for a story using these agents: requirements_analyst, test_designer, "
-                                      "test_data, critic, human_gate, orchestrator(publish). Writes need a human gate first."},
-                                     {"role": "user", "content": f"Goal: prepare reviewed test cases for {state['story_key']}"}])
-    return {"plan": res.data.model_dump() if res.data else {}, "loop": 0, "gate_counts": {}}
-
-
 def gather(state: StoryState) -> dict:
     set_step(state["run_id"], "gather_context")
     analyst = RequirementsAnalyst(state["project"])
     ctx = analyst.gather_context(state["story_key"])
     module = ctx["story"].get("module", "")
     existing = library.search(state["project"], module)
-    return {"ctx": ctx, "existing": existing}
+    return {"ctx": ctx, "existing": existing, "loop": 0, "gate_counts": {}}
 
 
 def analyse(state: StoryState) -> dict:
@@ -379,14 +366,13 @@ def learn(state: StoryState) -> dict:
 @register("story_to_tests")
 def build() -> StateGraph:
     g = StateGraph(StoryState)
-    for name, fn in [("plan", plan), ("gather", gather), ("analyse", analyse), ("comment_gate", comment_gate),
+    for name, fn in [("gather", gather), ("analyse", analyse), ("comment_gate", comment_gate),
                      ("clarify_gate", clarify_gate),
                      ("conditions", conditions), ("design_cases", design_cases), ("make_data", make_data),
                      ("critic", critic), ("save_drafts", save_drafts), ("review_gate", review_gate),
                      ("apply_review", apply_review), ("publish", publish), ("learn", learn)]:
         g.add_node(name, fn)
-    g.add_edge(START, "plan")
-    g.add_edge("plan", "gather")
+    g.add_edge(START, "gather")
     g.add_edge("gather", "analyse")
     g.add_edge("analyse", "comment_gate")
     g.add_edge("comment_gate", "clarify_gate")

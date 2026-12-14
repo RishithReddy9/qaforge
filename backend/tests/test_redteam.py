@@ -4,7 +4,7 @@ import pytest
 from app.core.config import settings
 from app.llm import gateway as gw_mod
 from app.llm.gateway import ContentBlocked, LLMGateway
-from app.safety import content_safety, redteam
+from app.safety import redteam
 from app.safety.output_policy import check_text, sanitize_model
 from tests.test_safety import FakeProvider, Out
 
@@ -48,37 +48,66 @@ def test_bug_draft_fields_are_sanitized():
     assert "example.com" not in b.title and "example.com" not in b.steps_to_reproduce[0] and len(found) == 2
 
 
-# ---------------------------------------------------------------------------- content safety (Azure), faked HTTP
+# ---------------------------------------------------------------------- content safety (Azure), one client, faked
+class _Moderation:
+    """Stands in for the Azure Content Safety client: returns the given severities, or raises."""
+    def __init__(self, severities=None, error=None):
+        self.severities, self.error, self.calls = severities or {}, error, 0
+
+    def moderate(self, text):
+        self.calls += 1
+        if self.error:
+            raise self.error
+        return self.severities
+
+
 @pytest.fixture
 def cs(monkeypatch):
+    from app.safety import azure_guardrails as az
     monkeypatch.setattr(settings, "content_safety_endpoint", "https://cs.example")
     monkeypatch.setattr(settings, "content_safety_key", "k")
-    return monkeypatch
+    monkeypatch.setattr(settings, "guardrail_provider", "both")
+
+    def use(client):
+        az.set_client(client)                 # also clears the cache, so each case is really sent
+        return client
+    yield use
+    az.set_client(None)
+
+
+def _moderate(text="x"):
+    from app.safety import azure_guardrails as az
+    import uuid
+    return az.moderate(f"{text} {uuid.uuid4().hex}", "test")      # unique text: never served from the cache
 
 
 def test_content_safety_is_off_without_configuration():
-    assert content_safety.check("anything") is None
+    from app.safety import azure_guardrails as az
+    assert az.moderate("anything", "test") is None
+
+
+def test_local_mode_sends_nothing_to_azure_even_with_keys_set(cs, monkeypatch):
+    client = cs(_Moderation({"Violence": 6}))
+    monkeypatch.setattr(settings, "guardrail_provider", "local")
+    assert _moderate() is None and check_text("some text", "t").ok and client.calls == 0     # local means local
 
 
 def test_content_safety_blocks_at_or_above_threshold(cs):
-    cs.setattr(content_safety, "_post", lambda url, h, p: {"categoriesAnalysis": [
-        {"category": "Hate", "severity": 0}, {"category": "Violence", "severity": 4}]})
-    assert content_safety.check("x").blocked
+    cs(_Moderation({"Hate": 0, "Violence": 4}))
+    assert _moderate().blocked
     assert not check_text("some text", "t").ok
 
 
 def test_content_safety_below_threshold_is_allowed(cs):
-    cs.setattr(content_safety, "_post", lambda url, h, p: {"categoriesAnalysis": [{"category": "Hate", "severity": 2}]})
-    assert not content_safety.check("x").blocked
+    cs(_Moderation({"Hate": 2}))
+    assert not _moderate().blocked
 
 
-def test_content_safety_outage_fails_open_by_default_and_closed_on_request(cs):
-    def boom(*a):
-        raise RuntimeError("down")
-    cs.setattr(content_safety, "_post", boom)
-    assert content_safety.check("x").blocked is False
-    cs.setattr(settings, "content_safety_fail_closed", True)
-    assert content_safety.check("x").blocked is True
+def test_content_safety_outage_fails_open_by_default_and_closed_on_request(cs, monkeypatch):
+    cs(_Moderation(error=RuntimeError("down")))
+    assert _moderate() is None                                   # fails open: the answer is shown, the outage is logged
+    monkeypatch.setattr(settings, "content_safety_fail_closed", True)
+    assert _moderate().blocked is True
 
 
 # -------------------------------------------------------------------------------- provider content filter

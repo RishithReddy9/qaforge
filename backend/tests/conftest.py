@@ -18,7 +18,6 @@ for _k in list(os.environ):
                       "GUARDRAIL_", "GENAILAB_", "GROQ_", "GEMINI_", "CI_", "JIRA_", "CONFLUENCE_")):
         del os.environ[_k]
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-os.environ["QAFORGE_DEFAULT_PROJECT"] = "PAY"
 os.environ["CODE_REPO_PATH"] = str(Path(__file__).resolve().parents[2] / "sample-app")
 
 import pytest  # noqa: E402
@@ -26,6 +25,19 @@ import pytest  # noqa: E402
 from tests.support import fake_llm  # noqa: E402
 
 fake_llm.install()                                # the application itself has no mock mode; tests swap the provider
+
+# The browser sends the chosen workspace with every request (X-QAForge-Workspace); test clients do the same by default.
+# A test that wants another workspace, or none, passes its own header.
+from fastapi.testclient import TestClient as _TestClient  # noqa: E402
+
+_client_init = _TestClient.__init__
+
+
+def _client_with_workspace(self, *args, headers=None, **kwargs):
+    _client_init(self, *args, headers={"X-QAForge-Workspace": "PAY", **(headers or {})}, **kwargs)
+
+
+_TestClient.__init__ = _client_with_workspace
 
 # The product only talks to real Jira and GitHub. Tests swap in the simulators in tests/doubles/.
 from app.mcp_client import gateway as _gateway  # noqa: E402
@@ -42,7 +54,9 @@ def seeded():
     from app.db.session import init_db
     from app.rag.ingest import ingest_all
     from app.services.ops import sync_ci
+    from tests.support.workspaces import make_workspace
     init_db()
+    make_workspace("PAY")                         # there is no default workspace: an admin configures each one
     ingest_all("PAY")
     sync_ci("PAY")
     yield

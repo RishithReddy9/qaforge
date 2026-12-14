@@ -1,4 +1,4 @@
-# Maps code paths to modules and tests (used by QAForge's Impact Analyzer and RAG module tags).
+# Maps code paths to modules and tests (used by QAForge's Test evidence, failure sorting and RAG module tags).
 modules:
   payments.refunds:
     paths: [app/refunds.py, app/main.py]

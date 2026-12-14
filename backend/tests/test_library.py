@@ -8,17 +8,16 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
-from app.core.config import settings
 from app.db.base import utcnow
 from app.db.models import (Approval, AuditEvent, CaseAutomation, TestCase, TestExecution, TestResult, TestRun, Workspace,
                            WorkspaceMember)
 from app.db.session import session_scope
 from app.gate import analyzer
 from app.main import app
-from app.services import ops
 from app.testing import library
 from app.workspaces import service as workspaces
 from tests.test_auth import H, _client_for, no_mfa, on, setup_admin  # noqa: F401  (`on` switches sign-in on)
+from tests.support.workspaces import MAPPING  # noqa: E402
 
 WS = "LIBX"
 FACTS = {"files": [], "head_sha": "abc1234", "totals": {}, "graph": {}}
@@ -33,7 +32,7 @@ def clean():
             for model in (TestRun, TestCase, TestExecution, CaseAutomation):
                 s.execute(delete(model).where(model.project == WS))
             s.execute(delete(Approval).where(Approval.run_id == "run_lib"))
-            s.execute(delete(Workspace))
+            s.execute(delete(Workspace).where(Workspace.key != "PAY"))      # PAY is the configured workspace every test shares
             s.execute(delete(WorkspaceMember))
     wipe()
     yield
@@ -84,7 +83,10 @@ def test_a_person_records_results_and_history_is_kept():
     assert one("C1")["result"] == "failed"
     library.record(WS, [cid], "passed", "", "tess")
     assert one("C1")["result"] == "passed"
-    assert [h["status"] for h in library.history(WS, cid)] == ["passed", "failed"]
+    with session_scope() as s:                       # every result is kept, newest first
+        kept = [e.status for e in s.scalars(select(TestExecution).where(TestExecution.case_id == cid)
+                                            .order_by(*library._NEWEST_EXECUTION))]
+    assert kept == ["passed", "failed"]
     with session_scope() as s:
         assert s.scalar(select(AuditEvent).where(AuditEvent.action == "test_result_recorded", AuditEvent.actor == "tess"))
 
@@ -125,8 +127,15 @@ def test_the_newest_result_wins_and_an_old_one_counts_as_not_run(monkeypatch):
 
 
 # ------------------------------------------------------------------------------------------------ readiness and gate
+# a change to a mapped module: P1 cases count against a change only when it touches something
+CHANGE = {"files": [{"path": "app/refunds.py", "kind": ["source"], "added": 3, "deleted": 1, "status": "modified"}],
+          "head_sha": "abc1234", "totals": {"added": 3, "deleted": 1}, "graph": {}}
+MODULE_MAP = {"modules": {"payments.refunds": {"paths": ["app/refunds.py"], "tests": ["test_refund_ok"]}}}
+
+
 def blockers() -> set[str]:
-    return {b["id"] for b in analyzer.assess(FACTS, {}, {"tests": library.summary(WS)})["blockers"]}
+    ctx = {"tests": library.summary(WS), "module_map": MODULE_MAP}
+    return {b["id"] for b in analyzer.assess(CHANGE, {}, ctx)["blockers"]}
 
 
 def test_an_unrun_or_failed_p1_blocks_the_release_but_lower_priorities_only_cost_points():
@@ -142,20 +151,12 @@ def test_an_unrun_or_failed_p1_blocks_the_release_but_lower_priorities_only_cost
     assert next(f for f in analyzer.assess(FACTS, {}, {"tests": library.summary(WS)})["factors"] if f["id"] == "cases")["penalty"] == 0
 
 
-def test_readiness_drops_while_tests_are_pending():
-    a, b = add_case("C1"), add_case("C2", "P2")
-    before = ops.compute_metrics(WS)["readiness"]
-    library.record(WS, [a, b], "passed", "", "tess")
-    after = ops.compute_metrics(WS)
-    assert after["readiness"] > before and after["tests"]["passed"] == 2
-
-
 # ------------------------------------------------------------------------------------------------ API
-def test_members_record_results_under_their_own_name_and_machines_cannot(monkeypatch):
+def test_members_record_results_under_their_own_name(monkeypatch):
     no_mfa(monkeypatch)
     setup_admin(TestClient(app))
     tester = _client_for("tess", "tester", monkeypatch)
-    workspaces.create(WS, "Library", {}, "ada")
+    workspaces.create(WS, "Library", MAPPING, "ada")
     cid = add_case("C1")
     head = {**H, "X-QAForge-Workspace": WS}
     body = {"case_ids": [cid], "status": "passed", "user": "ada"}
@@ -166,7 +167,3 @@ def test_members_record_results_under_their_own_name_and_machines_cannot(monkeyp
     assert tester.post("/api/tests/results", json=body, headers=head).status_code == 200
     listed = tester.get("/api/tests", headers=head).json()
     assert listed["cases"][0]["last"]["by"] == "tess" and listed["summary"]["passed"] == 1     # not the name in the body
-
-    monkeypatch.setattr(settings, "api_token", "svc-secret")
-    r = TestClient(app).post("/api/tests/results", json=body, headers={"Authorization": "Bearer svc-secret"})
-    assert r.status_code == 403 and r.json()["code"] == "person_required"

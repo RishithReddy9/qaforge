@@ -18,30 +18,28 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).parent))
-from _common import ROOT, STATE_DIR, workspace_tools, ws, ws_value  # noqa: E402
+from _common import STATE_DIR, workspace_tools, ws_value  # noqa: E402
 from _http import Api, ApiError, explain  # noqa: E402
 from mcp.server.mcpserver import MCPServer  # noqa: E402
 
 app = MCPServer("code-local")
 workspace_tools(app)
-REPO = os.getenv("CODE_REPO_PATH", "")
 SKIP = {".git", "__pycache__", "node_modules", ".pytest_cache", "_history", ".venv", "venv", ".next", "dist", "build"}
 TEXT_EXT = {".py", ".js", ".jsx", ".mjs", ".cjs", ".ts", ".tsx", ".html", ".css", ".yaml", ".yml", ".json", ".md", ".ini", ".toml", ".txt", ".java", ".cs", ".go"}
 
 
 def repo_dir() -> Path:
-    """The repository of the workspace this call is for."""
-    c = ws()
-    if c and c.get("source_path"):
-        return Path(c["source_path"]).resolve()
-    if c is None and REPO:
-        return Path(REPO).resolve()
+    """The repository of the workspace this call is for, read on every call: app calls use the workspace's saved folder,
+    direct calls (scripts, tests) may name one in CODE_REPO_PATH."""
+    path = ws_value("source_path", "CODE_REPO_PATH")
+    if path:
+        return Path(path).resolve()
     raise ValueError("this workspace has no source folder")
 
 
 def _git(*args: str, env: dict | None = None, input_: str | None = None, timeout: int = 30) -> str:
-    r = subprocess.run(["git", *args], cwd=repo_dir(), capture_output=True, text=True, env={**os.environ, **(env or {})},
-                       input=input_, timeout=timeout)
+    r = subprocess.run(["git", *args], cwd=repo_dir(), capture_output=True, text=True, encoding="utf-8",
+                       errors="replace", env={**os.environ, **(env or {})}, input=input_, timeout=timeout)
     if r.returncode != 0:
         raise RuntimeError(r.stderr.strip() or f"git {' '.join(args)} failed")
     return r.stdout

@@ -80,7 +80,7 @@ export default function Triage() {
           <Card key={run.id} className="mb-5" data-tour="triage-board"><CardHeader><CardTitle>{run.pipeline}{run.number ? ` #${run.number}` : ""} <Status s={run.status} /></CardTitle><CardAction>{failed.length > 0 && <Button size="sm" disabled={!!busy} onClick={() => triage(run.external_id)}>Sort all {failed.length} failures</Button>}</CardAction></CardHeader><CardContent>
             <div className="text-xs text-muted-foreground mb-3">{run.branch && `${run.branch} · `}commit {run.commit?.slice(0, 8)} · {fmtDate(run.started_at)}{run.attempt && ` · attempt ${run.attempt}`}
               {run.url && <> · <a className="text-primary underline" href={run.url} target="_blank" rel="noreferrer">Open run</a></>}</div>
-            {!run.results.length ? <Empty>{run.evidence === "pending" ? "Waiting for the run to finish." : run.evidence === "error" ? "Could not read the test report." : "No test report published for this run."}</Empty> :
+            {!run.results.length ? <Empty>{run.evidence === "pending" ? "Waiting for the run to finish." : run.evidence === "error" ? "Could not read the test report." : run.evidence === "expired" ? "The test report has expired on GitHub. Run the workflow again to see results." : "No test report published for this run."}</Empty> :
             <Table><TableHeader><TableRow><TableHead>Test</TableHead><TableHead>Result</TableHead><TableHead>Category</TableHead><TableHead>Confidence</TableHead><TableHead>Action taken</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
               {run.results.map((r: any) => {
                 const f = r.failure;

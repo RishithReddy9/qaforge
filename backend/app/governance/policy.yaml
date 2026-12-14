@@ -15,7 +15,6 @@ approvals:
   # Tools that change the outside world. The tool registry must keep them behind a human approval.
   must_require_approval:
     - jira.create_issue
-    - jira.transition
     - jira.add_comment                    # the analysis comment on a story
     - ci.quarantine_test                  # commits to the repository
     - code.create_branch_with_patch
@@ -38,7 +37,7 @@ roles:
   admin_actions: [admin]                 # agent kill switch / budgets, team-memory edits, retention, sealing
   governance_approvers: [lead, admin]    # approve or reject registry changes
   onboarding_approvers: [lead, admin]    # confirm an application profile (one-time onboarding)
-  release_approvers: [lead, admin]       # override a blocked release gate (needs a written reason)
+  release_approvers: [lead, admin]       # sign off a release and check test evidence on the server's copy of the code
   four_eyes_gates: [heal, automation, publish_pr, quarantine]    # the decider must not be the person who started the run
 
 # Sign-in (app/auth, QAFORGE_AUTH=on). Roles themselves are in the roles section above.
@@ -64,12 +63,9 @@ retention_autorun: true    # purge old traces and model records once a day; the 
 # Test evidence (Test evidence page). It warns about a change; it never blocks it.
 # Editing this section is a governed change like any other policy edit: it is diffed and needs an approval.
 release_gate:
-  min_score: 90                  # release confidence (0-100) must be at least this
   max_impact_penalty: 12         # impact points allowed: size + blast radius + critical areas + risky files + coupling + hotspots
   require_ci_evidence: true      # a finished CI run for this exact commit is mandatory
   max_open_p1: 0                 # open P1 defects allowed in the project
   critical_modules: []           # set per workspace on the web (Setup)
   critical_paths: []             # file globs, for example "app/billing/*"
   min_source_lines_for_tests: 30 # a source change this big must include a test change
-  allow_override: true           # a lead or admin may override a block with a written reason
-  override_four_eyes: true       # the person who overrides must not be the one who started the run

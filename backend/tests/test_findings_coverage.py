@@ -16,6 +16,8 @@ from app.rag import chunking
 from app.workflows import engine
 from app.workspaces import service as workspaces
 from tests.test_auth import H, _client_for, no_mfa, on, post, setup_admin  # noqa: F401  (`on` switches sign-in on)
+from tests.support.workspaces import MAPPING  # noqa: E402
+from tests.test_workflows import _approve_comment  # noqa: E402
 
 WS = "SECX"
 VULNERABLE = "import subprocess\n\n\ndef run(user_input):\n    return eval(user_input)\n\n\ndef ping(host):\n    subprocess.call('ping ' + host, shell=True)\n"
@@ -24,7 +26,7 @@ VULNERABLE = "import subprocess\n\n\ndef run(user_input):\n    return eval(user_
 def _wipe():
     with session_scope() as s:
         s.execute(delete(CoverageReport).where(CoverageReport.workspace_key.in_([WS, "PAY"])))
-        s.execute(delete(Workspace))
+        s.execute(delete(Workspace).where(Workspace.key != "PAY"))      # PAY is the configured workspace every test shares
         s.execute(delete(WorkspaceMember))
 
 
@@ -40,7 +42,7 @@ def repo_ws(tmp_path, monkeypatch):
     """A workspace whose source folder holds one deliberately unsafe file."""
     monkeypatch.setenv("ONBOARDING_ROOTS", str(tmp_path))
     (tmp_path / "app.py").write_text(VULNERABLE, encoding="utf-8")
-    workspaces.create(WS, "Security test", {"source_path": str(tmp_path)}, "test")
+    workspaces.create(WS, "Security test", {**MAPPING, "source_path": str(tmp_path)}, "test")
     return tmp_path
 
 
@@ -92,6 +94,7 @@ def forget_answers():
 
 def test_generated_cases_store_their_code_references(forget_answers):
     run_id = engine.start("story_to_tests", "PAY", "PAY-412", {"story_key": "PAY-412"}, wait=True)
+    _approve_comment(run_id)                     # the analysis comment is approved before anything else
     apr, gate, payload = _pending(run_id)
     if gate == "clarify":
         engine.resume(run_id, apr, {"status": "answered", "answers": [{"id": q["id"], "answer": "ok"} for q in payload["questions"]]}, wait=True)
@@ -112,6 +115,7 @@ def test_non_functional_checks_follow_the_story():
 def test_a_story_gets_functional_and_non_functional_cases(forget_answers):
     from app.db.models import TestCase
     run_id = engine.start("story_to_tests", "PAY", "PAY-412", {"story_key": "PAY-412"}, wait=True)
+    _approve_comment(run_id)                     # the analysis comment is approved before anything else
     apr, gate, payload = _pending(run_id)
     if gate == "clarify":
         engine.resume(run_id, apr, {"status": "answered", "answers": [{"id": q["id"], "answer": "ok"} for q in payload["questions"]]}, wait=True)

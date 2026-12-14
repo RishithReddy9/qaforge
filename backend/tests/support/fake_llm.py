@@ -14,9 +14,6 @@ from typing import Any, Optional, Type
 import numpy as np
 from pydantic import BaseModel
 
-MOCK_TRANSCRIPT = ("Refund page bug: I refunded 99.995 rupees on order ORD-1004 and the balance went down by "
-                   "100 rupees instead of 99.99 or 100.00 consistently. Happens every time on the refund screen.")
-
 
 # ------------------------------------------------------------------------------ embeddings
 def hash_embed(texts: list[str], dim: int = 384) -> np.ndarray:
@@ -408,22 +405,6 @@ def _heal(h: dict) -> dict:
                                             "and role=button now carries data-testid='submit-refund', which is stable."}
 
 
-def _impact(h: dict) -> dict:
-    tests = [{"test": t["test"], "reason": t["reason"], "risk": t.get("risk", "medium")} for t in h.get("candidates", [])]
-    return {"changed_modules": h.get("modules", []), "selected_tests": tests,
-            "summary": f"{len(h.get('changed_files', []))} files changed in {', '.join(h.get('modules', [])) or 'no module'}; "
-                       f"{len(tests)} tests selected."}
-
-
-def _insights(h: dict) -> dict:
-    m = h.get("metrics", {})
-    return {"headline": f"Release readiness {m.get('readiness', 0)}/100",
-            "highlights": [f"{m.get('approved_cases', 0)} AI test cases approved ({m.get('acceptance_rate', 0)}% acceptance)",
-                           f"Traceability: {m.get('traceability', 0)}% of stories have executed tests"],
-            "risks": [f"{m.get('open_p1', 0)} open P1 defects", f"{m.get('failing_tests', 0)} failing tests in last run"],
-            "recommendation": "Fix open P1 defects before release." if m.get("open_p1") else "Ready for release sign-off."}
-
-
 def _qa(h: dict) -> dict:
     chunks = h.get("chunks", [])
     if not chunks:
@@ -440,18 +421,6 @@ def _resolution(h: dict) -> dict:
 
 def _context_draft(h: dict) -> dict:
     return {"glossary": {}, "facts": []}
-
-
-def _plan(h: dict) -> dict:
-    return {"goal": h.get("goal", "Prepare QA"), "steps": [
-        {"step": "Analyse requirement", "agent": "requirements_analyst"},
-        {"step": "Clarify with PO", "agent": "human_gate"},
-        {"step": "Build condition list", "agent": "test_designer"},
-        {"step": "Design cases", "agent": "test_designer", "parallel_group": "design"},
-        {"step": "Create data", "agent": "test_data", "parallel_group": "design"},
-        {"step": "Review", "agent": "critic"},
-        {"step": "Tester review", "agent": "human_gate"},
-        {"step": "Publish", "agent": "orchestrator"}]}
 
 
 def _judge(h: dict) -> dict:
@@ -505,8 +474,8 @@ _GENERATORS: dict[str, Any] = {
     "AppProfileDraft": _onboard,
     "AnalysisReport": _analysis, "ConditionSet": _conditions, "TestCaseSet": _cases, "TestDataBundle": _data,
     "CritiqueReport": _critique, "ScriptBundle": _scripts, "TriageResult": _triage, "BugReport": _bug,
-    "HealProposal": _heal, "ImpactResult": _impact, "InsightsReport": _insights, "QAAnswer": _qa,
-    "RunPlan": _plan, "JudgeScore": _judge, "GroundingVerdicts": _grounding, "MemoryLessons": _lessons,
+    "HealProposal": _heal, "QAAnswer": _qa,
+    "JudgeScore": _judge, "GroundingVerdicts": _grounding, "MemoryLessons": _lessons,
     "ResolutionBatch": _resolution, "ContextDraft": _context_draft,
 }
 
@@ -529,9 +498,6 @@ class FakeProvider:
 
     def embed(self, model, texts):
         return hash_embed(texts).tolist(), 0
-
-    def transcribe(self, model, filename, data):
-        return MOCK_TRANSCRIPT
 
     def list_models(self):
         return []

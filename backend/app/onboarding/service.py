@@ -52,6 +52,8 @@ def gaps(profile: dict) -> list[str]:
         v = _get(profile, key)
         if key == "repo.local_path":
             v = v or _get(profile, "repo.url")
+        elif key == "modules":
+            v = [m for m in (v or []) if isinstance(m, dict) and (m.get("name") or "").strip()]
         if not v:
             out.append(label)
     return out
