@@ -24,7 +24,7 @@ from typing import Any, Optional
 
 import yaml
 
-from app.core.config import ROOT_DIR, settings
+from app.core.config import ROOT_DIR, insecure_tls, settings
 from app.core.observability import audit, guardrail_event, span
 from app.mcp_client import approvals
 
@@ -132,6 +132,9 @@ class _ServerWorker:
             if self.cfg.get("args_env") and os.getenv(self.cfg["args_env"]):
                 args = os.getenv(self.cfg["args_env"], "").split()
             env = {**os.environ, "QAFORGE_DATA_DIR": str(settings.data_dir), "PYTHONIOENCODING": "utf-8"}
+            if insecure_tls() and self.name == "playwright":
+                env["PLAYWRIGHT_MCP_IGNORE_HTTPS_ERRORS"] = "true"
+                env["NODE_TLS_REJECT_UNAUTHORIZED"] = "0"
             params = StdioServerParameters(command=cmd, args=args, env=env, cwd=str(ROOT_DIR))
             read, write = await stack.enter_async_context(stdio_client(params))
         else:
@@ -143,7 +146,14 @@ class _ServerWorker:
             url = os.getenv(self.cfg.get("url_env", ""), "") or self.cfg.get("url", "")
             token = os.getenv(self.cfg.get("token_env", ""), "")
             headers = {"Authorization": f"Bearer {token}"} if token else {}
-            client = create_mcp_http_client(headers=headers)
+            if insecure_tls():
+                from mcp.shared import _httpx_utils
+
+                http = _httpx_utils.httpx2 if hasattr(_httpx_utils, "httpx2") else _httpx_utils.httpx
+                client = http.AsyncClient(headers=headers, timeout=http.Timeout(30, read=300), verify=False)
+                await stack.enter_async_context(client)
+            else:
+                client = create_mcp_http_client(headers=headers)
             streams = await stack.enter_async_context(streamable_http_client(url, http_client=client))
             read, write = streams[0], streams[1]
         session = await stack.enter_async_context(ClientSession(read, write))

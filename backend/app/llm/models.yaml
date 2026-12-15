@@ -30,17 +30,15 @@ tiers:
     primary: genailab/genailab-maas-sonnet-4.6
     fallbacks: ["azure/${AZURE_DEPLOYMENT_JUDGE|AZURE_DEPLOYMENT_REASONING|AZURE_DEPLOYMENT}", gemini/gemini-3.5-flash-lite]
 
-embeddings:
-  primary: genailab/azure/genailab-maas-text-embedding-3-large
-  dim: 3072
-
 # Per-model capabilities and prices (USD per 1M tokens). Prices are public list prices checked on 2026-12-10;
 # change them to your own rate card if you are billed differently. 0 = unknown (the Metrics page says so).
 #   Groq: one price tracker reports a rise in December 2026; check groq.com/pricing.
 #   Gemini 3.6 Flash: 0.75 / 3.75 is promotional until 2026-12-31, then 1.50 / 7.50.
-# Azure deployments take the price of the model named in the deployment, or set AZURE_PRICE_IN_PER_M and
-# AZURE_PRICE_OUT_PER_M in .env.
+# Azure deployment aliases can use LLM_MODEL_RATES_JSON for their own rates. Unrecognized chat aliases
+# fall back to AZURE_PRICE_IN_PER_M and AZURE_PRICE_OUT_PER_M if configured.
 models:
+  # Public OpenAI reference rate for this Azure deployment (USD per 1M tokens).
+  azure/gpt-4.1-mini:                  {price_in: 0.40, price_out: 1.60}
   genailab/genailab-maas-gpt-5.4:        {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 2.5, price_out: 15.0}
   genailab/genailab-maas-gpt-5.4-mini:   {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 0.75, price_out: 4.5}
   genailab/genailab-maas-gpt-5.4-nano:   {json_mode: true, tools: true, context: 400000, temperature: false, price_in: 0.2, price_out: 1.25}
@@ -67,3 +65,8 @@ available_unassigned:
   - genailab/genailab-maas-gpt-5.2
   - genailab/genailab-maas-gpt-5.2-codex
   - genailab/genailab-maas-gpt-5.3-codex   # chat works, JSON output rejected (400)
+
+# Public OpenAI reference rates, USD per 1M input tokens (Azure billing can differ).
+embedding_reference_prices:
+  text-embedding-3-small: 0.02
+  text-embedding-3-large: 0.13

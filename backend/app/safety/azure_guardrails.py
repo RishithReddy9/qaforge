@@ -99,7 +99,7 @@ class AzureClient:
             kw["transport"] = self._transport
         else:
             from app.llm.providers import _tls_for
-            kw["verify"] = _tls_for(settings.azure_ca_bundle)     # TLS verification is never switched off
+            kw["verify"] = _tls_for(settings.azure_ca_bundle)
         with httpx.Client(**kw) as c:
             r = c.post(f"{base.rstrip('/')}{path}", params={"api-version": version},
                        headers={"Ocp-Apim-Subscription-Key": key}, json=payload)

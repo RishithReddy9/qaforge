@@ -32,6 +32,16 @@ def _bool(name: str, default: bool) -> bool:
     return v.strip().lower() in {"1", "true", "yes", "on"}
 
 
+def insecure_tls() -> bool:
+    """Opt in to unverified outbound TLS in a hackathon environment."""
+    return _bool("QAFORGE_INSECURE_TLS", False)
+
+
+if insecure_tls():
+    # Git operations and MCP subprocesses inherit this QAForge process setting.
+    os.environ["GIT_SSL_NO_VERIFY"] = "true"
+
+
 def _int(name: str, default: int) -> int:
     try:
         return int(os.getenv(name, default))

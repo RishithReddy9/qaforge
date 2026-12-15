@@ -14,7 +14,7 @@ from sqlalchemy import select
 
 from app.core.config import ROOT_DIR
 from app.core.observability import audit
-from app.db.models import CIRunDetail, Defect, GateRun, KnowledgeChunk, QuarantinedTest, TestResult, TestRun
+from app.db.models import CIRunDetail, Defect, GateRun, QuarantinedTest, TestResult, TestRun
 from app.db.session import session_scope
 from app.gate import analyzer
 from app.governance.policy import policy as gov_policy
@@ -55,11 +55,13 @@ def _context(project: str, head_sha: str) -> dict:
                         aliases.setdefault(alias, []).append(identity)
         quarantined = {q.test_name for q in s.scalars(select(QuarantinedTest))}
         bug_modules: dict[str, list[str]] = {}
-        for k in s.scalars(select(KnowledgeChunk).where(KnowledgeChunk.project == project, KnowledgeChunk.source_type == "bug")):
-            mod = (k.meta or {}).get("module")
-            if mod:
-                bug_modules.setdefault(mod, []).append(k.source_id)
-        open_p1_ids = [d.external_id or "" for d in s.scalars(select(Defect).where(Defect.project == project, Defect.severity == "P1", Defect.status == "filed"))]
+        open_p1_ids = []
+        for defect in s.scalars(select(Defect).where(Defect.project == project)):
+            mod = (defect.body or {}).get("module")
+            if mod and defect.external_id:
+                bug_modules.setdefault(mod, []).append(defect.external_id)
+            if defect.severity == "P1" and defect.status == "filed":
+                open_p1_ids.append(defect.external_id or "")
     from app.coverage import service as coverage
     from app.testing import library
     rows = library.cases(project)

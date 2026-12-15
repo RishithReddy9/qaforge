@@ -15,6 +15,7 @@ from app.db.models import Defect, Requirement, TeamMemory
 from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
 from app.rag import chunking
+from app.rag.azure_search import SearchUnavailable
 from app.rag.graph import link
 from app.rag.retriever import retriever
 from app.testing import library
@@ -68,6 +69,7 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
     stats: dict = {"issues": 0, "pages": 0, "test_cases": 0, "code_files": 0}
     errors: list[str] = []
     chunks: list[chunking.ChunkIn] = []
+    snapshots: set[str] = set()
 
     def fetch(source: str, tool: str, args: dict, field: str) -> list:
         try:
@@ -77,22 +79,33 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
             return []
         if isinstance(res, dict) and res.get("error"):
             errors.append(f"{source}: {res['error']}"[:300])
-        return res.get(field, []) if isinstance(res, dict) else []
+        values = res.get(field) if isinstance(res, dict) else None
+        if not isinstance(values, list):
+            errors.append(f"{source}: missing {field} in the source response")
+            return []
+        return values
 
     since = {"updated_since_minutes": since_minutes} if since_minutes else {}
     with wsx.use(project), span("ingest_all", "workflow", project=project, incremental=bool(since_minutes)):
         # Jira stories + bugs
+        source_errors = len(errors)
         issues = fetch("Jira", "jira.list_all", {"project": project, **since}, "issues")
         for issue in issues:
             chunks += sync_issue(project, issue)
         stats["issues"] = len(issues)
+        # The Jira connector caps results at 1,000. A capped reply is not a complete snapshot.
+        if not since_minutes and len(errors) == source_errors and len(issues) < 1000:
+            snapshots.update(("story", "bug"))
         # Confluence
+        source_errors = len(errors)
         pages = fetch("Confluence", "confluence.search", {"query": "", **since}, "pages")
         for p in pages:
             chunks += chunking.doc_chunks(p)
             if "convention" in p["title"].lower():
                 _seed_conventions(project, p)
         stats["pages"] = len(pages)
+        if not since_minutes and len(errors) == source_errors:
+            snapshots.add("doc")
         # The test case library (QAForge's own)
         cases = library.search(project, limit=5000)
         for c in cases:
@@ -100,36 +113,52 @@ def ingest_all(project: str | None = None, since_minutes: int = 0) -> dict:
             if c.get("module"):
                 link(project, "test_case", c["id"], "in_module", "module", c["module"])
         stats["test_cases"] = len(cases)
+        if len(cases) < 5000:
+            snapshots.add("test_case")
         # Code of the workspace's repository, split by structure
-        code_chunks: list[chunking.ChunkIn] = []
         if wsx.source_dir(project):
+            source_errors = len(errors)
             mm = module_map(project)
             files = fetch("Code", "code.list_files", {}, "files")
             code_files = [f for f in files if re.search(r"\.(py|js|jsx|ts|tsx|html)$", f) and not f.startswith("tests/generated")]
             for f in code_files:
-                content = mcp_gateway.call(ACTOR, "code.read_file", {"path": f}).get("content", "")
+                response = mcp_gateway.call(ACTOR, "code.read_file", {"path": f})
+                if response.get("error") or not isinstance(response.get("content"), str):
+                    errors.append(f"Code: could not read {f}")
+                    continue
+                content = response["content"]
                 module = next((m for m, cfg in (mm.get("modules") or {}).items()
                                if any(Path(f).as_posix().startswith(p) for p in cfg.get("paths", []))), "")
-                code_chunks += chunking.code_chunks(f, content, module)
+                chunks += chunking.code_chunks(f, content, module)
                 if module:
                     link(project, "code", f, "in_module", "module", module)
             stats["code_files"] = len(code_files)
+            complete_code = len(errors) == source_errors
+            if complete_code:
+                snapshots.add("code")
             # API specification files in the repository
-            for f in [f for f in files if re.search(r"(?i)(openapi|swagger)[^/]*\.(json|ya?ml)$", f)][:10]:
+            api_files = [f for f in files if re.search(r"(?i)(openapi|swagger)[^/]*\.(json|ya?ml)$", f)]
+            source_errors = len(errors)
+            for f in api_files[:10]:
+                reply = mcp_gateway.call(ACTOR, "code.read_file", {"path": f})
                 try:
-                    spec = yaml.safe_load(mcp_gateway.call(ACTOR, "code.read_file", {"path": f}).get("content", ""))
-                    chunks += chunking.api_chunks(spec) if isinstance(spec, dict) else []
-                except Exception as e:  # noqa: BLE001
-                    errors.append(f"API spec {f}: {e}"[:300])
+                    spec = yaml.safe_load(reply.get("content", ""))
+                except yaml.YAMLError:
+                    spec = None
+                if reply.get("error") or not isinstance(spec, dict):
+                    errors.append(f"API spec: could not load {f}")
+                    continue
+                chunks += chunking.api_chunks(spec)
+            if complete_code and len(errors) == source_errors and len(api_files) <= 10:
+                snapshots.add("api")
             # which automated tests prove which cases (@pytest.mark.case)
             from app.testing.frameworks import TEST_FILE
             tests = {f: mcp_gateway.call(ACTOR, "code.read_file", {"path": f}).get("content", "") for f in files if TEST_FILE.search(f)}
             stats["automated_links"] = library.link_automation(project, tests)
-        res = retriever.upsert(project, chunks)
-        code_res = retriever.upsert(project, code_chunks)
-        stats["upserted"] = res["upserted"] + code_res["upserted"]
-        stats["embedded"] = res["embedded"] + code_res["embedded"]
-        stats["code_changed"] = code_res["upserted"]
+        try:
+            stats.update(retriever.upsert(project, chunks, replace_scopes=snapshots))
+        except SearchUnavailable as error:
+            errors.append(f"Azure search: {error}")
     stats["errors"] = errors
     log.info("ingestion done %s %s", project, stats)
     return stats

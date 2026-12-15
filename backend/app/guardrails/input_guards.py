@@ -61,7 +61,12 @@ def _presidio():
     model = "en_core_web_lg"
     if not spacy.util.is_package(model):
         raise RuntimeError("Install the Presidio English model before enabling managed safety")
-    engine = NlpEngineProvider(nlp_configuration={"nlp_engine_name": "spacy", "models": [{"lang_code": "en", "model_name": model}]}).create_engine()
+    engine = NlpEngineProvider(nlp_configuration={
+        "nlp_engine_name": "spacy",
+        "models": [{"lang_code": "en", "model_name": model}],
+        # These spaCy labels are outside the entity list requested by the redactor.
+        "ner_model_configuration": {"labels_to_ignore": ["CARDINAL", "QUANTITY", "PRODUCT"]},
+    }).create_engine()
     return AnalyzerEngine(nlp_engine=engine, supported_languages=["en"]), AnonymizerEngine()
 
 

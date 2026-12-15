@@ -257,11 +257,12 @@ export function Evals() {
 }
 
 export function Knowledge() {
-  const { data } = useLoad<any>("/api/admin/knowledge");
+  const { data, error } = useLoad<any>("/api/admin/knowledge");
   const [tools, setTools] = useState<any>(null);
   return (
     <div className="space-y-5">
-      <Card><CardHeader><CardTitle>RAG knowledge base</CardTitle><CardAction><Link className="text-xs font-semibold text-primary underline underline-offset-2" href="/admin#sync">Sync status →</Link></CardAction></CardHeader><CardContent>
+      <Card><CardHeader><CardTitle>Azure AI Search knowledge index</CardTitle><CardAction><Link className="text-xs font-semibold text-primary underline underline-offset-2" href="/admin#sync">Sync status →</Link></CardAction></CardHeader><CardContent>
+        {error && <ErrorNote error={error} />}
         <Table><TableHeader><TableRow><TableHead>Source type</TableHead><TableHead>Embedding model</TableHead><TableHead>Chunks</TableHead></TableRow></TableHeader><TableBody>
           {data?.chunks.map((c: any) => (
             <TableRow key={c.type + c.embed_model}><TableCell className="py-1.5 pr-2"><Badge>{c.type}</Badge></TableCell><TableCell className="pr-2 font-mono text-xs">{c.embed_model || "none (keyword only)"}</TableCell><TableCell>{c.count}</TableCell></TableRow>

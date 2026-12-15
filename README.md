@@ -42,3 +42,7 @@ Guardrails for contextual input and output checks. The optional Azure Language i
 recognizer coverage for your workspace's languages and data. Managed safety pauses model work when a required check cannot run.
 Set `ALLOW_EXTERNAL_FALLBACK=false` to keep QAForge model traffic on approved internal providers. See the
 [implementation plan](docs/IMPLEMENTATION_PLAN.md) for safety, Langfuse and online evaluation setup.
+
+### Azure knowledge search
+
+Configure Azure AI Search and an Azure OpenAI embedding deployment before syncing workspace knowledge. See the [Azure AI Search setup](docs/ADMIN_SETUP.md#azure-ai-search-for-workspace-knowledge).

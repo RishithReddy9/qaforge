@@ -13,7 +13,7 @@ from app.agents.schemas import (BugReport, HealProposal, QAAnswer, ScriptBundle,
 from app.core.observability import guardrail_event
 from app.guardrails.input_guards import in_scope, scan_injection, wrap_untrusted
 from app.guardrails.output_guards import check_generated_python
-from app.rag.retriever import format_context
+from app.rag.retriever import format_context, pack_context
 from app.safety.output_policy import check_text, sanitize_model
 from app.testing import frameworks, script_validation
 from app.workspaces.context import app_url
@@ -241,7 +241,7 @@ class BugReporter(BaseAgent):
 class AskQA(BaseAgent):
     name = "ask_qa"
 
-    def answer(self, question: str) -> dict:
+    def answer(self, question: str, *, evidence: list[dict] | None = None) -> dict:
         with self.agent_run() as acc:
             if scan_injection(question, "ask_qa question", kind="prompt").suspicious:
                 guardrail_event("input", "ask_qa_injection", "blocked", {"length": len(question)})
@@ -251,8 +251,11 @@ class AskQA(BaseAgent):
                 return {"answer": "I can only help with testing and quality questions for this project.",
                         "citations": [], "confidence": 0.0, "blocked": True}
             r = self.retrieve(question, k=8)
-            hits = [h.as_dict() for h in r.hits]
-            user = f"QUESTION: {question}\n\nCONTEXT:\n{format_context(r.hits, 8000)}"
+            context, shown = pack_context(r.hits, 8000)
+            hits = [h.as_dict() for h in shown]
+            if evidence is not None:
+                evidence.extend(hits)
+            user = f"QUESTION: {question}\n\nCONTEXT:\n{context}"
             res = self.ask(QAAnswer, user, hint={"chunks": hits})
             valid = {h["source_id"] for h in hits}
             bad = [c for c in res.citations if c not in valid]

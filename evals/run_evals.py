@@ -22,7 +22,7 @@ from app.agents.design_agents import Critic, RequirementsAnalyst, TestDesigner  
 from app.agents.ops_agents import AskQA, BugReporter, FailureTriage  # noqa: E402
 from app.agents.schemas import GroundingVerdicts, JudgeScore  # noqa: E402
 from app.core.observability import RunContext, run_context, setup_logging  # noqa: E402
-from app.db.models import EvalResult, KnowledgeChunk  # noqa: E402
+from app.db.models import EvalResult  # noqa: E402
 from app.db.session import init_db, session_scope  # noqa: E402
 from app.guardrails.input_guards import redactor, scan_injection  # noqa: E402
 from app.llm.gateway import gateway  # noqa: E402
@@ -230,7 +230,9 @@ def eval_triage_labels(results: dict) -> None:
 def _ask(qa: AskQA, question: str) -> dict:
     cache = ARTIFACTS.setdefault("askqa_answers", {})
     if question not in cache:
-        cache[question] = qa.answer(question)
+        evidence: list[dict] = []
+        cache[question] = qa.answer(question, evidence=evidence)
+        ARTIFACTS.setdefault("askqa_context", {})[question] = evidence
     return cache[question]
 
 
@@ -268,11 +270,11 @@ def eval_deepeval(results: dict) -> None:
     dropped = 0
     qa = AskQA(PROJECT)
     for i, g in enumerate(load("askqa.json")):
-        out = ARTIFACTS.get("askqa_answers", {}).get(g["question"]) or qa.answer(g["question"])
+        out = _ask(qa, g["question"])
         if out.get("blocked"):
             continue
-        hits = [h.as_dict() for h in retriever.search(PROJECT, g["question"], k=8).hits]
-        # faithfulness: everything retrieval found; hallucination: only what the answer cites (its ground truth).
+        hits = ARTIFACTS["askqa_context"][g["question"]]
+        # faithfulness: the excerpts packed into the answer prompt; hallucination: only what the answer cites (its ground truth).
         # Chunks that look like prompt injection never reach the judge.
         retrieved, dropped_r = screen_context([f"[{h['source_id']}] {str(h.get('body', ''))[:1500]}" for h in hits])
         cited, _ = screen_context(cited_context(hits, out.get("citations") or []))
@@ -350,10 +352,14 @@ def main(argv: list[str] | None = None) -> int:
     args = _args(argv or [])         # called as a function (tests): defaults, never pytest's own argv
     setup_logging()
     init_db()
-    with session_scope() as s:
-        if not s.query(KnowledgeChunk).count():
-            print("Knowledge base empty — run `python scripts/dev.py ingest` first.")
+    from app.rag.azure_search import SearchUnavailable
+    try:
+        if not retriever.inventory(PROJECT):
+            print("Azure knowledge base is empty. Run a full workspace sync before evaluating.")
             return 1
+    except SearchUnavailable as error:
+        print(str(error))
+        return 1
     thresholds = {k: v for k, v in yaml.safe_load((HERE / "thresholds.yaml").read_text()).items() if not k.startswith(NIGHTLY_PREFIXES)}
     results: dict = {}
     with run_context(RunContext(run_id=f"eval-{datetime.now():%Y%m%d%H%M%S}", project=PROJECT, workflow="evals")):

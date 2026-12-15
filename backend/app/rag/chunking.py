@@ -73,12 +73,38 @@ def code_kinds(segment: str) -> list[str]:
     return [name for name, pat in (("route", _ROUTE), ("validation", _VALIDATION), ("auth", _AUTH)) if pat.search(segment)]
 
 
-def _symbol_chunk(path: str, module: str, symbol: str, lines: list[str], start: int, end: int) -> ChunkIn:
-    seg = "\n".join(lines[start - 1:end])
-    kinds = code_kinds(seg)
-    tag = f" [{', '.join(kinds)}]" if kinds else ""
-    return ChunkIn("code", f"{path}::{symbol}", f"{path}:{start}-{end} · {symbol}{tag}", seg[:6000],
-                   {"path": path, "module": module, "symbol": symbol, "line": start, "end_line": end, "kinds": kinds})
+def _symbol_chunks(path: str, module: str, symbol: str, lines: list[str], start: int, end: int) -> list[ChunkIn]:
+    limit = 1400
+    segments: list[tuple[int, int, str]] = []
+    parts: list[str] = []
+    size = 0
+    first = start
+    for number in range(start, end + 1):
+        line = lines[number - 1]
+        if parts and size + 1 + len(line) > limit:
+            segments.append((first, number - 1, "\n".join(parts)))
+            parts, size = [], 0
+        if len(line) > limit:
+            segments.extend((number, number, line[i:i + limit]) for i in range(0, len(line), limit))
+            continue
+        if not parts:
+            first = number
+        size += len(line) + bool(parts)
+        parts.append(line)
+    if parts:
+        segments.append((first, end, "\n".join(parts)))
+
+    chunks = []
+    for i, (first, last, body) in enumerate(segments, 1):
+        kinds = code_kinds(body)
+        tag = f" [{', '.join(kinds)}]" if kinds else ""
+        suffix = f"@{i}" if len(segments) > 1 else ""
+        source_id = f"{path}::{symbol}" if symbol else f"{path}:{start}"
+        name = f" - {symbol}" if symbol else ""
+        chunks.append(ChunkIn("code", source_id + suffix, f"{path}:{first}-{last}{name}{tag}", body,
+                              {"path": path, "module": module, "symbol": symbol, "line": first,
+                               "end_line": last, "kinds": kinds}))
+    return chunks
 
 
 def _python_chunks(path: str, content: str, module: str) -> list[ChunkIn]:
@@ -99,12 +125,12 @@ def _python_chunks(path: str, content: str, module: str) -> list[ChunkIn]:
         if not isinstance(node, defs):
             continue
         start = min([node.lineno, *[d.lineno for d in node.decorator_list]])     # the route decorator belongs to the function
-        out.append(_symbol_chunk(path, module, node.name, lines, start, node.end_lineno))
+        out.extend(_symbol_chunks(path, module, node.name, lines, start, node.end_lineno))
         if isinstance(node, ast.ClassDef):
             for sub_node in node.body:
                 if isinstance(sub_node, (ast.FunctionDef, ast.AsyncFunctionDef)):
                     s = min([sub_node.lineno, *[d.lineno for d in sub_node.decorator_list]])
-                    out.append(_symbol_chunk(path, module, f"{node.name}.{sub_node.name}", lines, s, sub_node.end_lineno))
+                    out.extend(_symbol_chunks(path, module, f"{node.name}.{sub_node.name}", lines, s, sub_node.end_lineno))
     return out
 
 
@@ -122,7 +148,7 @@ def _js_chunks(path: str, content: str, module: str) -> list[ChunkIn]:
     out = []
     for n, (start, name) in enumerate(starts):
         end = (starts[n + 1][0] - 1) if n + 1 < len(starts) else len(lines)
-        out.append(_symbol_chunk(path, module, name, lines, start, end))
+        out.extend(_symbol_chunks(path, module, name, lines, start, end))
     return out
 
 
@@ -138,6 +164,5 @@ def code_chunks(path: str, content: str, module: str = "") -> list[ChunkIn]:
         seg = "\n".join(lines[i:i + 80])
         if seg.strip():
             end = min(i + 80, len(lines))
-            out.append(ChunkIn("code", f"{path}:{i + 1}", f"{path} (lines {i + 1}-{end})", seg,
-                               {"path": path, "module": module, "line": i + 1, "end_line": end, "kinds": code_kinds(seg)}))
+            out.extend(_symbol_chunks(path, module, "", lines, i + 1, end))
     return out

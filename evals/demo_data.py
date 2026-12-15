@@ -33,7 +33,11 @@ if __name__ == "__main__":
     init_db()
     with session_scope() as session:
         session.merge(Workspace(key=EVAL_PROJECT, name="Synthetic eval fixture", source_path=str(ROOT / "sample-app"), created_by="evals"))
-    ingest_all(EVAL_PROJECT)
-    sync_ci(EVAL_PROJECT)
-    mcp_gateway.shutdown()
+    try:
+        result = ingest_all(EVAL_PROJECT)
+        if result.get("errors"):
+            sys.exit("Knowledge sync failed: " + "; ".join(result["errors"]))
+        sync_ci(EVAL_PROJECT)
+    finally:
+        mcp_gateway.shutdown()
     print("demo data loaded")

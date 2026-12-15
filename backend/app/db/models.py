@@ -4,7 +4,7 @@ from __future__ import annotations
 from datetime import datetime
 from typing import Any, Optional
 
-from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, LargeBinary, String, Text
+from sqlalchemy import JSON, Boolean, DateTime, Float, ForeignKey, Integer, String, Text
 from sqlalchemy.orm import Mapped, mapped_column
 
 from app.db.base import Base, new_id, utcnow
@@ -396,23 +396,6 @@ class Episode(Base):
     summary: Mapped[str] = mapped_column(Text)
     outcome: Mapped[dict] = mapped_column(JSON, default=dict)
     created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
-
-
-class KnowledgeChunk(Base):
-    __tablename__ = "knowledge_chunks"
-    id: Mapped[str] = _id("kc_")
-    project: Mapped[str] = mapped_column(String(20), index=True)
-    source_type: Mapped[str] = mapped_column(String(30), index=True)  # story|bug|test_case|doc|api|code|run
-    source_id: Mapped[str] = mapped_column(String(120), index=True)
-    title: Mapped[str] = mapped_column(String(300))
-    body: Mapped[str] = mapped_column(Text)
-    meta: Mapped[dict] = mapped_column(JSON, default=dict)
-    acl: Mapped[str] = mapped_column(String(60), default="project")   # project | restricted:<role>
-    embedding: Mapped[Optional[bytes]] = mapped_column(LargeBinary, nullable=True)
-    embed_model: Mapped[Optional[str]] = mapped_column(String(120), nullable=True)
-    dim: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
-    content_hash: Mapped[str] = mapped_column(String(64))
-    updated_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
 
 
 class TraceLink(Base):

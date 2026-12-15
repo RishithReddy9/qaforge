@@ -30,6 +30,7 @@ from app.core.observability import setup_logging
 from app.db.session import init_db
 from app.llm import pricing
 from app.llm.gateway import ContentBlocked
+from app.rag.azure_search import SearchUnavailable
 from app.safety.nemo import SafetyUnavailable
 from app.sync import service as sync
 from app.workspaces import service as workspaces
@@ -133,9 +134,10 @@ async def request_log(request: Request, call_next):
 app.add_exception_handler(AuthError, auth_error_handler)
 
 
+@app.exception_handler(SearchUnavailable)
 @app.exception_handler(SafetyUnavailable)
 @app.exception_handler(ConnectionStoreError)
-def safety_unavailable(_: Request, error: SafetyUnavailable | ConnectionStoreError):
+def safety_unavailable(_: Request, error: SafetyUnavailable | ConnectionStoreError | SearchUnavailable):
     return JSONResponse({"detail": str(error)}, status_code=503)
 
 

@@ -22,8 +22,9 @@ os.environ["CODE_REPO_PATH"] = str(Path(__file__).resolve().parents[2] / "sample
 
 import pytest  # noqa: E402
 
-from tests.support import fake_llm  # noqa: E402
+from tests.support import fake_llm, fake_search  # noqa: E402
 
+fake_search.install()
 fake_llm.install()                                # the application itself has no mock mode; tests swap the provider
 
 # The browser sends the chosen workspace with every request (X-QAForge-Workspace); test clients do the same by default.

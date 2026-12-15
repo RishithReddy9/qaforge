@@ -496,8 +496,8 @@ class FakeProvider:
         text = respond(agent=meta.get("agent", ""), schema=meta.get("schema"), messages=messages, hint=meta.get("inputs") or {})
         return ChatResponse(text=text, tokens_in=_est(messages), tokens_out=_est(text))
 
-    def embed(self, model, texts):
-        return hash_embed(texts).tolist(), 0
+    def embed(self, model, texts, *, dimensions=None):
+        return hash_embed(texts, dim=dimensions or 384).tolist(), 0
 
     def list_models(self):
         return []

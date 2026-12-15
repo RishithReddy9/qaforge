@@ -57,6 +57,9 @@ def safe_tools(app) -> None:
 
 
 def _verify() -> Any:
+    # MCP workers run in separate processes and inherit QAForge's environment.
+    if os.getenv("QAFORGE_INSECURE_TLS", "").strip().lower() in {"1", "true", "yes", "on"}:
+        return False
     ca = os.getenv("REAL_TOOLS_CA_BUNDLE")
     if ca:
         return ca

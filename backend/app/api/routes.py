@@ -14,7 +14,7 @@ from app.agents.registry import list_specs
 from app.core.config import settings
 from app.core.observability import audit
 from app.db.models import (AgentRun, Assumption, AgentSetting, Approval, CIRunDetail, CaseCodeRef, Defect, EvalResult, Failure,
-                           GuardrailEvent, KnowledgeChunk, LLMCall, QuarantinedTest, Requirement, Script, Span, TeamMemory, TestCase,
+                           GuardrailEvent, LLMCall, QuarantinedTest, Requirement, Script, Span, TeamMemory, TestCase,
                            TestCondition, TestDataSet, TestResult, TestRun, WorkflowRun)
 from app.db.session import session_scope
 from app.evaluation import online
@@ -701,12 +701,8 @@ def admin_evals_online(request: Request, days: int = 30) -> dict:
 
 @router.get("/admin/knowledge")
 def admin_knowledge() -> dict:
-    project = wsx.current()
-    with session_scope() as s:
-        rows = s.execute(select(KnowledgeChunk.source_type, KnowledgeChunk.embed_model, func.count())
-                         .where(KnowledgeChunk.project == project)
-                         .group_by(KnowledgeChunk.source_type, KnowledgeChunk.embed_model)).all()
-    return {"chunks": [{"type": r[0], "embed_model": r[1], "count": r[2]} for r in rows]}
+    from app.rag.retriever import retriever
+    return {"chunks": retriever.inventory(wsx.current()), "backend": "azure_search"}
 
 
 @router.get("/admin/mcp")

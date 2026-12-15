@@ -4,7 +4,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from typing import Iterator
 
-from sqlalchemy import create_engine, event, text
+from sqlalchemy import create_engine, event
 from sqlalchemy.orm import Session, sessionmaker
 
 from app.core.config import settings
@@ -48,9 +48,3 @@ def init_db() -> None:
 
     Base.metadata.create_all(engine)
     upgrade(engine)
-    with engine.begin() as conn:
-        # Full-text index for hybrid retrieval (BM25 via FTS5)
-        conn.execute(text(
-            "CREATE VIRTUAL TABLE IF NOT EXISTS chunks_fts USING fts5("
-            "chunk_id UNINDEXED, project UNINDEXED, source_type UNINDEXED, title, body, tokenize='porter')"
-        ))

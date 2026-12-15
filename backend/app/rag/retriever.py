@@ -1,35 +1,20 @@
-"""Hybrid retrieval (PDF 7.2): vector similarity + BM25 keyword search (SQLite FTS5), merged with reciprocal
-rank fusion, filtered by project and ACL, re-ranked, and returned with citations.
-
-The vector store is SQLite + numpy behind the `VectorStore` interface; swap in pgvector/Qdrant later.
-Embeddings never fall back to another provider: if the embedding model is down, retrieval degrades to
-keyword-only and says so (`degraded=True`)."""
+"""Azure AI Search retrieval for QAForge's workspace knowledge."""
 from __future__ import annotations
 
-import logging
-import os
+import hashlib
+import json
 import re
-from dataclasses import dataclass, field
+import time
+from collections import Counter
+from collections.abc import Mapping, Set
+from dataclasses import dataclass, field, replace
 from typing import Iterable, Optional
 
-import numpy as np
-from sqlalchemy import select, text
-
 from app.core.observability import guardrail_event, span
-from app.db.models import KnowledgeChunk
-from app.db.session import engine, session_scope
+from app.guardrails.input_guards import redactor, wrap_untrusted
 from app.llm.gateway import EmbeddingUnavailable, gateway
+from app.rag.azure_search import SearchUnavailable, any_of, literal, search_client
 from app.rag.chunking import ChunkIn
-
-log = logging.getLogger("qaforge.rag")
-
-SYNONYMS = {
-    "bug": ["defect", "issue"],
-    "broke": ["bug", "defect", "regression", "failed"],
-    "fail": ["bug", "defect", "error"],
-    "test": ["case", "scenario"],
-    "login": ["sign in", "auth"],
-}
 
 
 @dataclass
@@ -54,170 +39,159 @@ class RetrievalResult:
     query_variants: list[str] = field(default_factory=list)
 
 
-class VectorStore:
-    """SQLite + numpy brute-force cosine search. Fine for tens of thousands of chunks."""
-
-    def search(self, project: str, qvec: np.ndarray, model: str, scopes: Optional[list[str]], acl: Iterable[str],
-               k: int) -> list[tuple[str, float]]:
-        with session_scope() as s:
-            q = select(KnowledgeChunk.id, KnowledgeChunk.embedding, KnowledgeChunk.dim).where(
-                KnowledgeChunk.project == project, KnowledgeChunk.embed_model == model,
-                KnowledgeChunk.acl.in_(list(acl)))
-            if scopes:
-                q = q.where(KnowledgeChunk.source_type.in_(scopes))
-            rows = s.execute(q).all()
-        rows = [r for r in rows if r.embedding is not None]
-        if not rows:
-            return []
-        mat = np.vstack([np.frombuffer(r.embedding, dtype=np.float32) for r in rows])
-        qv = qvec / (np.linalg.norm(qvec) or 1)
-        norms = np.linalg.norm(mat, axis=1)
-        norms[norms == 0] = 1
-        sims = (mat @ qv) / norms
-        idx = np.argsort(-sims)[:k]
-        return [(rows[i].id, float(sims[i])) for i in idx]
-
-
-class Reranker:
-    """Default lexical re-ranker (token overlap + exact id match). Set RAG_LLM_RERANK=true to re-rank the
-    top candidates with the fast LLM tier instead (acts as a cross-encoder)."""
-
-    def rerank(self, query: str, hits: list[Hit], k: int) -> list[Hit]:
-        qtok = set(re.findall(r"[a-z0-9]+", query.lower()))
-        ids = set(re.findall(r"[A-Z]+-\d+", query))
-        for h in hits:
-            htok = set(re.findall(r"[a-z0-9]+", (h.title + " " + h.body).lower()))
-            overlap = len(qtok & htok) / (len(qtok) or 1)
-            h.score = h.score + 0.02 * overlap + (0.05 if h.source_id in ids else 0)
-        return sorted(hits, key=lambda h: -h.score)[:k]
+def _key(project: str, chunk: ChunkIn) -> str:
+    return hashlib.sha256(json.dumps([project, chunk.source_type, chunk.source_id]).encode()).hexdigest()
 
 
 class Retriever:
-    def __init__(self) -> None:
-        self.vectors = VectorStore()
-        self.reranker = Reranker()
+    def upsert(self, project: str, chunks: list[ChunkIn], replace_scopes: Iterable[str] = ()) -> dict:
+        client = search_client()
+        client.ensure_index()
+        existing = {doc["id"]: doc for doc in client.documents(project, "contentHash,embedModel,sourceType,vectorReady")}
+        current = {_key(project, chunk): chunk for chunk in chunks}
+        ref = client.config.embedding_ref
+        changed = []
+        for key, chunk in current.items():
+            digest = hashlib.sha256(f"1\n{chunk.acl}\n{chunk.content_hash}".encode()).hexdigest()
+            prev = existing.get(key, {})
+            if prev.get("contentHash") != digest or prev.get("embedModel") != ref or not prev.get("vectorReady"):
+                changed.append((key, chunk, digest))
+        for start in range(0, len(changed), 64):
+            batch = changed[start:start + 64]
+            documents = [{
+                "@search.action": "upload", "id": key, "project": project, "sourceType": chunk.source_type,
+                "cursor": int(key[:15], 16), "sourceId": chunk.source_id, "title": redactor.redact(chunk.title).text,
+                "body": redactor.redact(chunk.body).text, "metadata": json.dumps(chunk.meta),
+                "acl": chunk.acl, "contentHash": digest, "embedModel": ref, "vectorReady": False,
+            } for key, chunk, digest in batch]
+            try:
+                vectors, _ = gateway.embed([f"{doc['title']}\n{doc['body']}" for doc in documents],
+                                           ref=ref, dimensions=client.config.dimensions)
+            except EmbeddingUnavailable:
+                # Upload the new text without a vector so it does not inherit stale vectors.
+                client.write(documents)
+                raise SearchUnavailable("Azure OpenAI embeddings failed. Updated text is searchable and will be embedded on the next sync.") from None
+            if vectors.shape != (len(documents), client.config.dimensions):
+                raise SearchUnavailable("Azure OpenAI returned unexpected embedding dimensions. Check the embedding deployment settings.")
+            for doc, vector in zip(documents, vectors):
+                doc["vector"] = vector.tolist()
+                doc["vectorReady"] = True
+            client.write(documents)
+        scopes = set(replace_scopes)
+        removed = [{"@search.action": "delete", "id": key} for key, doc in existing.items()
+                   if doc["sourceType"] in scopes and key not in current]
+        client.write(removed)
+        return {"upserted": len(changed), "embedded": len(changed),
+                "removed": len(removed), "code_changed": sum(chunk.source_type == "code" for _, chunk, _ in changed)}
 
-    # ------------------------------------------------------------------------- ingest
-    def upsert(self, project: str, chunks: list[ChunkIn]) -> dict:
-        new_or_changed: list[tuple[KnowledgeChunk, ChunkIn]] = []
-        with session_scope() as s:
-            existing = {(c.source_type, c.source_id): c for c in s.scalars(
-                select(KnowledgeChunk).where(KnowledgeChunk.project == project))}
-            for ch in chunks:
-                row = existing.get((ch.source_type, ch.source_id))
-                if row and row.content_hash == ch.content_hash and row.embedding is not None:
-                    continue
-                if row is None:
-                    row = KnowledgeChunk(project=project, source_type=ch.source_type, source_id=ch.source_id,
-                                         title=ch.title, body=ch.body, meta=ch.meta, acl=ch.acl,
-                                         content_hash=ch.content_hash)
-                    s.add(row)
-                else:
-                    row.title, row.body, row.meta, row.acl, row.content_hash = ch.title, ch.body, ch.meta, ch.acl, ch.content_hash
-                s.flush()
-                new_or_changed.append((row, ch))
-            ids = [(r.id, c) for r, c in new_or_changed]
-        if not ids:
-            return {"upserted": 0, "embedded": 0}
-        embedded = 0
-        try:
-            vecs, model = gateway.embed([f"{c.title}\n{c.body}" for _, c in ids])
-            with session_scope() as s:
-                for (cid, _), v in zip(ids, vecs):
-                    row = s.get(KnowledgeChunk, cid)
-                    row.embedding = np.asarray(v, dtype=np.float32).tobytes()
-                    row.embed_model, row.dim = model, int(len(v))
-            embedded = len(ids)
-        except EmbeddingUnavailable as e:
-            log.warning("Embeddings unavailable, chunks stored for keyword search only: %s", e)
-        with engine.begin() as conn:
-            for cid, c in ids:
-                conn.execute(text("DELETE FROM chunks_fts WHERE chunk_id = :id"), {"id": cid})
-                conn.execute(text("INSERT INTO chunks_fts (chunk_id, project, source_type, title, body) "
-                                  "VALUES (:id, :p, :t, :ti, :b)"),
-                             {"id": cid, "p": project, "t": c.source_type, "ti": c.title, "b": c.body})
-        return {"upserted": len(ids), "embedded": embedded}
+    def delete_project(self, project: str) -> None:
+        client = search_client()
+        client.ensure_index()
+        client.write([{"@search.action": "delete", "id": doc["id"]} for doc in client.documents(project, "sourceType")])
 
-    # ------------------------------------------------------------------------- search
-    def expand(self, query: str) -> list[str]:
-        low = query.lower()
-        extra = [syn for word, syns in SYNONYMS.items() if word in low for syn in syns]
-        return [query, query + " " + " ".join(extra)] if extra else [query]
+    def wait_for_source(self, project: str, source_id: str, timeout: float = 15) -> None:
+        """Wait for a freshly uploaded diagnostic fixture to become searchable."""
+        client = search_client()
+        deadline = time.monotonic() + timeout
+        while True:
+            matches = client.query({
+                "search": "*", "select": "id", "top": 1,
+                "filter": f"project eq {literal(project)} and sourceId eq {literal(source_id)}",
+            })
+            if matches:
+                return
+            if time.monotonic() >= deadline:
+                raise SearchUnavailable("The diagnostic document did not become searchable in time.")
+            time.sleep(0.5)
 
-    def _fts(self, project: str, query: str, scopes: Optional[list[str]], k: int) -> list[tuple[str, float]]:
-        toks = [t for t in re.findall(r"[A-Za-z0-9]+", query) if len(t) > 1][:24]
-        if not toks:
-            return []
-        match = " OR ".join(f'"{t}"' for t in toks)
-        sql = ("SELECT chunk_id, bm25(chunks_fts) AS s, source_type FROM chunks_fts "
-               "WHERE chunks_fts MATCH :m AND project = :p ORDER BY s LIMIT :k")
-        with engine.connect() as conn:
-            rows = conn.execute(text(sql), {"m": match, "p": project, "k": k * 3}).all()
-        return [(r[0], -float(r[1])) for r in rows if not scopes or r[2] in scopes][:k]
+    def inventory(self, project: str) -> list[dict]:
+        counts = Counter((doc["sourceType"], doc.get("embedModel") if doc.get("vectorReady") else None)
+                         for doc in search_client().documents(project, "sourceType,embedModel,vectorReady"))
+        return [{"type": source_type, "embed_model": model, "count": count}
+                for (source_type, model), count in counts.items()]
 
     def search(self, project: str, query: str, scopes: Optional[list[str]] = None, k: int = 8,
-               acl: Iterable[str] = ("project",), candidates: int = 40) -> RetrievalResult:
-        with span("retrieve", "retrieval", scopes=scopes or [], k=k) as sp:
-            variants = self.expand(query)
-            ranked_lists: list[list[str]] = []
+               acl: Iterable[str] = ("project",), candidates: int = 40,
+               source_ids: Mapping[str, Set[str]] | None = None) -> RetrievalResult:
+        allowed = set(acl)
+        if not allowed or k <= 0 or not query.strip():
+            return RetrievalResult([])
+        source_filter = ""
+        if source_ids is not None:
+            groups = []
+            for source_type, ids in source_ids.items():
+                if not ids or (scopes and source_type not in scopes):
+                    continue
+                # A separator contained in an ID must never turn into a second permitted ID.
+                separated = "|".join(sorted(i for i in ids if "|" not in i))
+                terms = [f"search.in(sourceId, {literal(separated)}, '|')"] if separated else []
+                terms += [f"sourceId eq {literal(i)}" for i in sorted(ids) if "|" in i]
+                if terms:
+                    groups.append(f"(sourceType eq {literal(source_type)} and ({' or '.join(terms)}))")
+            if not groups:
+                return RetrievalResult([])
+            source_filter = "(" + " or ".join(groups) + ")"
+        client = search_client()
+        with span("retrieve", "retrieval", scopes=scopes or [], k=k, backend="azure_search") as sp:
+            safe_query = redactor.redact(query).text
+            # Use literal words for the lexical portion of the hybrid request.
+            keywords = " ".join(re.findall(r"[^\W_]+", safe_query)[:100])
+            filters = [f"project eq {literal(project)}", any_of("acl", allowed),
+                       f"embedModel eq {literal(client.config.embedding_ref)}"]
+            if scopes:
+                filters.append(any_of("sourceType", scopes))
+            if source_filter:
+                filters.append(source_filter)
+            params = {
+                "search": keywords or "*", "filter": " and ".join(filters), "top": min(k, 50),
+                "select": "id,project,sourceType,sourceId,title,body,metadata,acl",
+            }
             degraded = False
             try:
-                vecs, model = gateway.embed(variants)
-                for v in vecs:
-                    ranked_lists.append([cid for cid, _ in self.vectors.search(project, v, model, scopes, acl, candidates)])
-            except EmbeddingUnavailable as e:
+                vectors, _ = gateway.embed([safe_query], ref=client.config.embedding_ref, dimensions=client.config.dimensions)
+                if vectors.shape != (1, client.config.dimensions):
+                    raise EmbeddingUnavailable("Unexpected query embedding dimensions")
+                params["vectorQueries"] = [{"kind": "vector", "fields": "vector", "vector": vectors[0].tolist(),
+                                            "k": max(k, candidates, 50 if client.config.semantic else 1)}]
+                params["vectorFilterMode"] = "preFilter"
+            except EmbeddingUnavailable as error:
                 degraded = True
-                guardrail_event("retrieval", "embedding_unavailable", "flagged",
-                                {"error_type": type(e.__cause__ or e).__name__})
-            for v in variants:
-                ranked_lists.append([cid for cid, _ in self._fts(project, v, scopes, candidates)])
-            # reciprocal rank fusion
-            fused: dict[str, float] = {}
-            for lst in ranked_lists:
-                for rank, cid in enumerate(lst):
-                    fused[cid] = fused.get(cid, 0.0) + 1.0 / (60 + rank + 1)
-            top_ids = sorted(fused, key=lambda c: -fused[c])[:candidates]
-            acl_set = set(acl)
-            with session_scope() as s:
-                rows = {r.id: r for r in s.scalars(select(KnowledgeChunk).where(KnowledgeChunk.id.in_(top_ids)))}
-            hits = [Hit(r.id, r.source_type, r.source_id, r.title, r.body, fused[r.id], r.meta or {})
-                    for cid in top_ids if (r := rows.get(cid)) is not None and r.acl in acl_set]
-            if os.getenv("RAG_LLM_RERANK", "false").lower() == "true":
-                hits = self._llm_rerank(query, hits, k)
-            else:
-                hits = self.reranker.rerank(query, hits, k)
+                guardrail_event("retrieval", "embedding_unavailable", "flagged", {"error_type": type(error).__name__})
+            if client.config.semantic and keywords:
+                params.update(queryType="semantic", semanticConfiguration="qaforge", semanticErrorHandling="partial")
+            hits = []
+            for doc in client.query(params):
+                if doc.get("project") != project or doc.get("acl") not in allowed or (scopes and doc.get("sourceType") not in scopes):
+                    continue
+                if source_ids is not None and doc.get("sourceId") not in source_ids.get(doc.get("sourceType"), ()):
+                    continue
+                hits.append(Hit(doc["id"], doc["sourceType"], doc["sourceId"], doc["title"], doc["body"],
+                                doc.get("@search.rerankerScore") or doc.get("@search.score", 0.0),
+                                json.loads(doc.get("metadata") or "{}")))
             sp.update(hits=len(hits), degraded=degraded, top=[h.source_id for h in hits[:5]])
-            return RetrievalResult(hits, degraded, variants)
-
-    def _llm_rerank(self, query: str, hits: list[Hit], k: int) -> list[Hit]:  # pragma: no cover - live only
-        from pydantic import BaseModel
-
-        class Ranking(BaseModel):
-            order: list[int]
-
-        listing = "\n".join(f"[{i}] {h.title}: {h.body[:300]}" for i, h in enumerate(hits[:20]))
-        try:
-            r = gateway.complete(tier="fast", agent="reranker", schema=Ranking, messages=[
-                {"role": "system", "content": "Rank passages by how useful they are for answering the query. "
-                                              "Return the indexes, most useful first."},
-                {"role": "user", "content": f"Query: {query}\n\nPassages:\n{listing}"}])
-            order = [i for i in r.data.order if 0 <= i < len(hits)]  # type: ignore[union-attr]
-            return [hits[i] for i in order][:k] or hits[:k]
-        except Exception:
-            return self.reranker.rerank(query, hits, k)
+            return RetrievalResult(hits, degraded, [query])
 
 
 retriever = Retriever()
 
 
+def pack_context(hits: list[Hit], max_chars: int = 9000) -> tuple[str, list[Hit]]:
+    """Return the guarded context and the excerpts actually packed into it."""
+    blocks, shown, used = [], [], 0
+    for hit in hits:
+        body = hit.body[:1500]
+        block = f"[{hit.source_id}] ({hit.source_type}) {hit.title}\n{body}"
+        size = len(block) + (2 if blocks else 0)
+        if used + size > max_chars:
+            continue
+        blocks.append(block)
+        shown.append(replace(hit, body=body))
+        used += size
+    wrapped = wrap_untrusted("\n\n".join(blocks), "knowledge_base")
+    if wrapped.startswith('<untrusted_data source="knowledge_base" injection_suspected="true" withheld="true">'):
+        shown = []
+    return wrapped, shown
+
+
 def format_context(hits: list[Hit], max_chars: int = 9000) -> str:
-    """Context pack with citation ids, wrapped as untrusted data."""
-    from app.guardrails.input_guards import wrap_untrusted
-    out, used = [], 0
-    for h in hits:
-        block = f"[{h.source_id}] ({h.source_type}) {h.title}\n{h.body[:1500]}"
-        if used + len(block) > max_chars:
-            break
-        out.append(block)
-        used += len(block)
-    return wrap_untrusted("\n\n".join(out), "knowledge_base")
+    return pack_context(hits, max_chars)[0]

@@ -11,6 +11,7 @@ from sqlalchemy import select
 
 from app.db.models import GateRun, StoryCode
 from app.db.session import session_scope
+from app.llm.providers import _tls_for
 from app.work.notices import notify
 from app.workspaces import context as wsx
 from app.workspaces import repo as repos
@@ -21,8 +22,10 @@ log = logging.getLogger("qaforge.pulls")
 def _get(path: str, **params) -> list | dict:
     token = os.getenv("GITHUB_ACTIONS_TOKEN", "")
     api = os.getenv("GITHUB_API_URL", "https://api.github.com").rstrip("/")
-    r = httpx.get(f"{api}{path}", params=params, timeout=20,
-                  headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
+    verify = _tls_for(os.getenv("REAL_TOOLS_CA_BUNDLE", "").strip())
+    with httpx.Client(verify=verify, timeout=20) as client:
+        r = client.get(f"{api}{path}", params=params,
+                       headers={"Authorization": f"Bearer {token}", "Accept": "application/vnd.github+json"})
     r.raise_for_status()
     return r.json()
 
