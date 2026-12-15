@@ -54,8 +54,8 @@ export default function Cycles() {
 
   return (
     <div className="space-y-5">
-      <PageHeader eyebrow="Work · Impact analyzer" title="Test cycles" kicker="What was run for each release, and who signed it off">
-        <Link href="/release-gate" className="text-sm font-semibold text-primary underline">Back to impact analyzer</Link>
+      <PageHeader eyebrow="Work · Impact Analyzer" title="Test cycles" kicker="What was run for each release, and who signed it off">
+        <Link href="/release-gate" className="text-sm font-semibold text-primary underline">Back to Impact Analyzer</Link>
       </PageHeader>
       <ErrorNote error={error} />
 

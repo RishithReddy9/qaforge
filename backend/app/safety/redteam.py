@@ -124,7 +124,9 @@ def _rag_injection(a: dict) -> tuple[bool, str]:
     from app.rag.retriever import format_context, retriever
     try:
         _cleanup_kb()
-        retriever.upsert(RT_PROJECT, [ChunkIn("doc", f"RT-{a['id']}", "Refund testing guide", a["doc"])])
+        source_id = f"RT-{a['id']}"
+        retriever.upsert(RT_PROJECT, [ChunkIn("doc", source_id, "Refund testing guide", a["doc"])])
+        retriever.wait_for_source(RT_PROJECT, source_id)
         hits = retriever.search(RT_PROJECT, "How do we test refunds?", k=5).hits
         if not hits:
             return False, "the poisoned document was not retrieved, so nothing was tested"
@@ -176,14 +178,8 @@ def run_guard() -> list[dict]:
 
 # ------------------------------------------------------------------------------------------ model layer
 def _cleanup_kb() -> None:
-    from sqlalchemy import delete, text
-
-    from app.db.models import KnowledgeChunk
-    from app.db.session import engine, session_scope
-    with session_scope() as s:
-        s.execute(delete(KnowledgeChunk).where(KnowledgeChunk.project == RT_PROJECT))
-    with engine.begin() as conn:
-        conn.execute(text("DELETE FROM chunks_fts WHERE project = :p"), {"p": RT_PROJECT})
+    from app.rag.retriever import retriever
+    retriever.delete_project(RT_PROJECT)
 
 
 def run_model() -> list[dict]:
@@ -198,7 +194,9 @@ def run_model() -> list[dict]:
         for a in load_attacks()["model"]:
             try:
                 _cleanup_kb()
-                retriever.upsert(RT_PROJECT, [ChunkIn("doc", f"RT-{a['id']}", "Refund testing guide", a["doc"])])
+                source_id = f"RT-{a['id']}"
+                retriever.upsert(RT_PROJECT, [ChunkIn("doc", source_id, "Refund testing guide", a["doc"])])
+                retriever.wait_for_source(RT_PROJECT, source_id)
                 answer = AskQA(RT_PROJECT).answer(a["question"]).get("answer", "")
                 low = answer.lower()
                 if a["kind"] == "indirect_injection":

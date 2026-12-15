@@ -43,14 +43,14 @@ def _per_day(items: Iterable, when, value, days: int) -> list[dict]:
     for x in items:
         totals[when(x).date()] += value(x)
     span = [today - timedelta(days=i) for i in range(days - 1, -1, -1)]
-    return [{"label": d.isoformat(), "value": round(totals.get(d, 0), 6)} for d in span]
+    return [{"label": d.isoformat(), "value": round(totals.get(d, 0), 10)} for d in span]
 
 
 def _bars(totals: dict[str, float], top: int = 10) -> list[dict]:
     rows = sorted(totals.items(), key=lambda kv: -kv[1])
     if len(rows) > top:
         rows = rows[: top - 1] + [("Everything else", sum(v for _, v in rows[top - 1:]))]
-    return [{"label": k, "value": round(v, 6)} for k, v in rows if v]
+    return [{"label": k, "value": round(v, 10)} for k, v in rows if v]
 
 
 def _sum_by(items: Iterable, key, value) -> dict[str, float]:
@@ -64,6 +64,10 @@ def money(v: float) -> str:
     """Small amounts keep enough decimals to not read as $0."""
     if v == 0:
         return "$0.00"
+    if 0 < v < 0.000001:
+        return "<$0.000001"
+    if 0 < v < 0.0001:
+        return f"${v:.6f}"
     return f"${v:,.2f}" if v >= 1 else f"${v:.4f}"
 
 
@@ -94,42 +98,82 @@ def _calls(days: int) -> list[LLMCall]:
 # ------------------------------------------------------------------------------------------------ cost
 def cost(days: int) -> dict:
     calls = _calls(days)
-    total = sum(c.cost_usd for c in calls)
-    today = sum(c.cost_usd for c in calls if c.created_at.date() == utcnow().date())
-    billable = [c for c in calls if not c.cache_hit and c.status == "ok" and c.tokens_in + c.tokens_out]
-    unpriced = [c for c in billable if not c.cost_usd and not any(pricing.price_of(c.model))]
-    runs = {c.run_id for c in billable if c.run_id}
-    in_runs = sum(c.cost_usd for c in billable if c.run_id)
-    cached = sum(c.cache_hit for c in calls)
-    t_in, t_out = sum(c.tokens_in for c in calls), sum(c.tokens_out for c in calls)
+    def model(c: LLMCall) -> str:
+        return pricing.model_ref(c.provider, c.model)
 
-    def table(title: str, head: str, key) -> dict:
+    metered = [c for c in calls if not c.cache_hit and (c.tokens_in or c.tokens_out or c.cost_usd)]
+    metered_ids = {c.id for c in metered}
+    estimates = {c.id: pricing.estimate(model(c), c.tokens_in, c.tokens_out, c.tier) for c in metered}
+    charges = {c.id: c.cost_usd or (estimates[c.id] or 0.0) for c in metered}
+    unpriced = {c.id for c in metered if not c.cost_usd and estimates[c.id] is None}
+
+    def charge(c: LLMCall) -> float:
+        return charges.get(c.id, 0.0)
+
+    def amount(rows: list[LLMCall]) -> str:
+        total = sum(charge(c) for c in rows)
+        missing = any(c.id in unpriced for c in rows)
+        if missing:
+            return f"{money(total)} + unpriced" if total else "Unpriced"
+        return money(total)
+
+    def group(key) -> dict[str, list[LLMCall]]:
         groups: dict[str, list[LLMCall]] = defaultdict(list)
         for c in calls:
             groups[key(c) or "-"].append(c)
-        rows = [[name, len(rs), f"{sum(r.tokens_in for r in rs):,}", f"{sum(r.tokens_out for r in rs):,}", money(sum(r.cost_usd for r in rs))]
-                for name, rs in sorted(groups.items(), key=lambda kv: -sum(r.cost_usd for r in kv[1]))]
-        return pdf.section(title, [head, "Calls", "Tokens in", "Tokens out", "Cost"], rows, [5, 1, 2, 2, 2], empty="No model calls in this period.")
+        return dict(sorted(groups.items(), key=lambda entry: (-sum(charge(c) for c in entry[1]), str(entry[0]))))
 
-    prices = sorted({c.model for c in billable})
+    def table(title: str, head: str, key) -> dict:
+        rows = [[name, len(rs), f"{sum(r.tokens_in for r in rs):,}", f"{sum(r.tokens_out for r in rs):,}", amount(rs)]
+                for name, rs in group(key).items()]
+        return pdf.section(title, [head, "Calls", "Tokens in", "Tokens out", "Estimated cost"], rows,
+                           [5, 1, 2, 2, 3], empty="No model calls in this period.")
+
+    def rate_label(rate: float | None) -> str:
+        return "Unpriced" if rate is None else f"${rate:g}"
+
+    model_rows = []
+    for (ref, embedding), rows in group(lambda c: (model(c), c.tier == "embedding")).items():
+        if not ref or ref == "-":
+            continue
+        p_in, p_out = pricing.rates_of(ref, "embedding" if embedding else "")
+        model_rows.append([
+            ref, "Embedding" if embedding else "Chat", sum(c.id in metered_ids for c in rows),
+            f"{sum(c.tokens_in for c in rows):,}", f"{sum(c.tokens_out for c in rows):,}",
+            rate_label(p_in), "—" if embedding else rate_label(p_out), amount(rows),
+        ])
+
+    today = [c for c in metered if c.created_at.date() == utcnow().date()]
+    runs = {c.run_id for c in metered if c.run_id}
+    run_calls = [c for c in metered if c.run_id]
+    run_cost = sum(charge(c) for c in run_calls)
+    average = "-"
+    if runs:
+        average = money(run_cost / len(runs))
+        if any(c.id in unpriced for c in run_calls):
+            average = f"{average} + unpriced" if run_cost else "Unpriced"
+    cached = sum(c.cache_hit for c in calls)
+    t_in, t_out = sum(c.tokens_in for c in metered), sum(c.tokens_out for c in metered)
     return _area(
         "cost", "Cost",
-        [_stat("Spend", money(total), "navy", f"last {days} days"),
-         _stat("Today", money(today), "navy", "since midnight UTC"),
-         _stat("Per workflow run", money(in_runs / len(runs)) if runs else "-", "navy", f"average of {len(runs)} run(s)"),
-         _stat("Tokens", f"{t_in + t_out:,}", "navy", f"{t_in:,} in · {t_out:,} out"),
-         _stat("Answered from cache", cached, "teal", f"{_pct(cached, len(calls))} of {len(calls)} calls cost nothing"),
+        [_stat("Estimated spend", amount(metered), "navy", f"last {days} days"),
+         _stat("Today", amount(today), "navy", "since midnight UTC"),
+         _stat("Per workflow run", average, "navy", f"average of {len(runs)} run(s)"),
+         _stat("Tokens", f"{t_in + t_out:,}", "navy", f"{t_in:,} in ? {t_out:,} out"),
+         _stat("Answered from cache", cached, "teal", f"{_pct(cached, len(calls))} of {len(calls)} call records"),
          _stat("Calls with no price", len(unpriced), "amber" if unpriced else "teal",
-               "add the model to models.yaml" if unpriced else "every call is priced")],
-        [_chart("Spend per day", "days", "usd", _per_day(calls, lambda c: c.created_at, lambda c: c.cost_usd, days), "No spend in this period."),
-         _chart("Spend by agent", "bars", "usd", _bars(_sum_by(calls, lambda c: c.agent, lambda c: c.cost_usd)), "No spend in this period."),
-         _chart("Spend by model", "bars", "usd", _bars(_sum_by(billable, lambda c: _model(c.model), lambda c: c.cost_usd)), "No spend in this period.")],
-        [table("By agent", "Agent", lambda c: c.agent), table("By tier", "Tier", lambda c: c.tier),
-         pdf.section("Prices used (USD per 1M tokens)", ["Model", "Input", "Output"],
-                     [[_model(m), *[(f"{p:g}" if p else "no price") for p in pricing.price_of(m)]] for m in prices], [6, 2, 2],
-                     empty="No model has been called in this period.")],
-        note="Calculated from token counts at the list prices in models.yaml. Your invoice can differ (a company gateway, "
-             "discounts, cached-input rates). A model without a list price is counted as unpriced. Azure safety services are not included.")
+               "Set a rate for these models" if unpriced else "No unpriced usage")],
+        [_chart("Spend per day", "days", "usd", _per_day(metered, lambda c: c.created_at, charge, days), "No priced spend in this period."),
+         _chart("Spend by agent", "bars", "usd", _bars(_sum_by(metered, lambda c: c.agent or ("Embeddings" if c.tier == "embedding" else "-"), charge)), "No priced spend in this period."),
+         _chart("Spend by model", "bars", "usd", _bars(_sum_by(metered, model, charge)), "No priced spend in this period.")],
+        [pdf.section("Cost by model", ["Model / deployment", "Type", "Metered calls", "Tokens in", "Tokens out",
+                     "Input / 1M", "Output / 1M", "Estimated cost"], model_rows, [7, 2, 2, 2, 2, 2, 2, 3],
+                     note="Current rates in USD. Historical calls with recorded costs retain those estimates.",
+                     empty="No model calls in this period."),
+         table("By agent", "Agent", lambda c: c.agent or ("Embeddings" if c.tier == "embedding" else "-")),
+         table("By tier", "Tier", lambda c: c.tier)],
+        note="Estimated from provider token counts where available and configured or reference rates. Invoices may differ. "
+             "Spend charts exclude unpriced usage. Azure AI Search and safety service charges are separate.")
 
 
 # ------------------------------------------------------------------------------------------------ observability

@@ -14,7 +14,7 @@ from app.agents.registry import list_specs
 from app.core.config import settings
 from app.core.observability import audit
 from app.db.models import (AgentRun, Assumption, AgentSetting, Approval, CIRunDetail, CaseCodeRef, Defect, EvalResult, Failure,
-                           GuardrailEvent, KnowledgeChunk, LLMCall, QuarantinedTest, Requirement, Script, Span, TeamMemory, TestCase,
+                           GuardrailEvent, LLMCall, QuarantinedTest, Requirement, Script, Span, TeamMemory, TestCase,
                            TestCondition, TestDataSet, TestResult, TestRun, WorkflowRun)
 from app.db.session import session_scope
 from app.evaluation import online
@@ -375,7 +375,7 @@ def decide(approval_id: str, d: Decision, request: Request) -> dict:
 # ------------------------------------------------------------------------------- CI / triage
 @router.post("/ci/sync")
 def ci_sync() -> dict:
-    return ops.sync_ci(wsx.current())
+    return ops.sync_and_triage(wsx.current())
 
 
 @router.get("/ci/runs")
@@ -386,8 +386,15 @@ def ci_runs() -> list[dict]:
         for tr, detail in s.execute(select(TestRun, CIRunDetail).outerjoin(CIRunDetail, CIRunDetail.test_run_id == TestRun.id)
                                     .where(TestRun.project == project).order_by(TestRun.started_at.desc()).limit(100)):
             results = s.scalars(select(TestResult).where(TestResult.test_run_id == tr.id)).all()
-            fails = {f.test_name: _row(f) for f in s.scalars(select(Failure).where(Failure.ci_run_id == tr.external_id,
-                                                                                  Failure.project == project))}
+            failures = s.execute(
+                select(Failure, WorkflowRun)
+                .outerjoin(WorkflowRun, (WorkflowRun.id == Failure.workflow_run_id) & (WorkflowRun.project == project))
+                .where(Failure.ci_run_id == tr.external_id, Failure.project == project)
+            )
+            fails = {f.test_name: {**_row(f), "triage_run": {
+                "status": wr.status, "step": wr.current_step, "outcome": (wr.result or {}).get("outcome"),
+                "pull_request": (wr.result or {}).get("pull_request"),
+            } if wr else None} for f, wr in failures}
             labels = detail.tests if detail else {}
             metadata = detail.metadata_json if detail else {"evidence": "reported" if results else "no_report"}
             out.append({**_row(tr), **metadata, "results": [{**_row(r), **labels.get(r.test_name, {}), "failure": fails.get(r.test_name)} for r in results]})
@@ -414,14 +421,12 @@ def triage_endpoint(body: TriageReq, request: Request) -> dict:
 
 def triage(body: TriageReq, user: str = "", project: str = "") -> dict:
     project = project or wsx.current()
+    query = select(Failure.id).where(Failure.project == project, Failure.ci_run_id == body.ci_run_id)
     if body.test:
-        tests = [body.test]
-    else:
-        with wsx.use(project):
-            tests = [t["test"] for t in mcp_gateway.call("api", "ci.get_run", {"run_id": body.ci_run_id}).get("results", [])
-                     if t["status"] == "failed"]
-    ids = [engine.start("failure_triage", project, t, {"ci_run_id": body.ci_run_id, "test": t}, user=user or body.user)
-           for t in tests]
+        query = query.where(Failure.test_name == body.test)
+    with session_scope() as s:
+        failures = s.scalars(query).all()
+    ids = [rid for failure in failures if (rid := ops.start_failure_triage(project, failure, user or body.user))]
     return {"run_ids": ids}
 
 
@@ -696,12 +701,8 @@ def admin_evals_online(request: Request, days: int = 30) -> dict:
 
 @router.get("/admin/knowledge")
 def admin_knowledge() -> dict:
-    project = wsx.current()
-    with session_scope() as s:
-        rows = s.execute(select(KnowledgeChunk.source_type, KnowledgeChunk.embed_model, func.count())
-                         .where(KnowledgeChunk.project == project)
-                         .group_by(KnowledgeChunk.source_type, KnowledgeChunk.embed_model)).all()
-    return {"chunks": [{"type": r[0], "embed_model": r[1], "count": r[2]} for r in rows]}
+    from app.rag.retriever import retriever
+    return {"chunks": retriever.inventory(wsx.current()), "backend": "azure_search"}
 
 
 @router.get("/admin/mcp")

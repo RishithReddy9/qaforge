@@ -12,7 +12,7 @@ from urllib.parse import urlparse
 import httpx
 from sqlalchemy import select
 
-from app.core.config import ROOT_DIR
+from app.core.config import ROOT_DIR, insecure_tls
 from app.core.observability import audit
 from app.db.base import utcnow
 from app.db.models import AppProfile
@@ -269,7 +269,8 @@ def verify(profile_id: str, check_url: bool = False) -> list[dict]:
             for info in socket.getaddrinfo(u.hostname, None):
                 if ipaddress.ip_address(info[4][0]).is_link_local:
                     raise ValueError("link-local addresses are not allowed")
-            r = httpx.get(url.rstrip("/") + (_get(p, "run.health_path") or ""), timeout=5, follow_redirects=False)
+            r = httpx.get(url.rstrip("/") + (_get(p, "run.health_path") or ""), timeout=5,
+                          follow_redirects=False, verify=not insecure_tls())
             checks.append({"check": "App answers at the base URL", "ok": r.status_code < 500, "detail": f"HTTP {r.status_code}"})
         except Exception as e:  # noqa: BLE001
             checks.append({"check": "App answers at the base URL", "ok": False, "detail": f"{type(e).__name__}: {str(e)[:120]} (is the app running?)"})

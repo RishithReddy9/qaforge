@@ -4,7 +4,8 @@ Prompt Shields / regex, model, output policy). Separate from run_evals.py: it ne
   pip install -r backend/requirements-foundry.txt
   AZURE_AI_PROJECT=https://<account>.services.ai.azure.com/api/projects/<project>  python evals/azure_safety.py [--json out.json]
 
-Credentials: DefaultAzureCredential (the pipeline's OIDC login; `az login` on a laptop). No keys. The model Ask-QA calls needs the usual
+Credentials: DefaultAzureCredential (for pipeline OIDC), or `--browser-login` for interactive sign-in without Azure CLI.
+The model Ask-QA calls needs the usual
 model settings (GENAILAB_* / AZURE_FOUNDRY_* ...). Exit codes: 0 all within thresholds, 1 below a threshold, 2 cannot run (SDK or project missing).
 Thresholds are the `foundry.*` entries of evals/thresholds.yaml (run_evals.py ignores them). Microsoft marks the red-teaming agent and
 several evaluators as experimental: the result parsing is deliberately tolerant, and a failing evaluator call counts as an error, not a pass."""
@@ -164,20 +165,32 @@ def _redteam(project: str, credential: Any, target: Callable[[str], str]) -> dic
     return {k: asr_fraction(v) for k, v in rates.items()}
 
 
+def _project_endpoint() -> str:
+    if not os.getenv("QAFORGE_SKIP_DOTENV"):
+        from dotenv import load_dotenv
+
+        load_dotenv(HERE.parent / ".env", override=False)
+    return os.getenv("AZURE_AI_PROJECT", "").strip()
+
+
 def main(argv: Optional[list[str]] = None) -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--json", help="write the scorecard as JSON ({metric: {status, value, threshold}})")
     ap.add_argument("--skip-evals", action="store_true")
     ap.add_argument("--skip-redteam", action="store_true")
+    ap.add_argument("--browser-login", action="store_true", help="sign in to Microsoft Entra in a browser without Azure CLI")
+    ap.add_argument("--tenant-id", help="Microsoft Entra tenant ID for browser sign-in (defaults to AZURE_TENANT_ID)")
     ap.add_argument("--no-db", action="store_true", help="do not write eval_results rows")
     a = ap.parse_args(argv)
-    project = os.getenv("AZURE_AI_PROJECT", "").strip()
+    if a.tenant_id and not a.browser_login:
+        ap.error("--tenant-id requires --browser-login")
+    project = _project_endpoint()
     if not project:
         print("Set AZURE_AI_PROJECT to your Foundry project endpoint (https://<account>.services.ai.azure.com/api/projects/<project>).")
         return 2
     try:
         import azure.ai.evaluation  # noqa: F401
-        from azure.identity import DefaultAzureCredential
+        from azure.identity import DefaultAzureCredential, InteractiveBrowserCredential
     except ImportError:
         print("azure-ai-evaluation is not installed: pip install -r backend/requirements-foundry.txt")
         return 2
@@ -186,7 +199,12 @@ def main(argv: Optional[list[str]] = None) -> int:
     setup_logging()
     init_db()
     thresholds = {k: v for k, v in yaml.safe_load((HERE / "thresholds.yaml").read_text()).items() if k.startswith("foundry.")}
-    cred, target = DefaultAzureCredential(), _target()
+    if a.browser_login:
+        tenant_id = a.tenant_id or os.getenv("AZURE_TENANT_ID", "").strip()
+        cred = InteractiveBrowserCredential(tenant_id=tenant_id) if tenant_id else InteractiveBrowserCredential()
+    else:
+        cred = DefaultAzureCredential()
+    target = _target()
     results: dict[str, float] = {}
     notes: list[str] = []
     errors = attempts = 0

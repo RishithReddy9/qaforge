@@ -9,7 +9,11 @@ import { Empty } from "./qf";
 export type Chart = { title: string; kind: "days" | "bars"; unit: "usd" | "count" | "ms" | "percent"; data: { label: string; value: number }[]; empty: string };
 
 export function format(v: number, unit: Chart["unit"]): string {
-  if (unit === "usd") return v === 0 ? "$0.00" : v >= 1 ? `$${v.toFixed(2)}` : `$${v.toFixed(4)}`;
+  if (unit === "usd") {
+    if (v === 0) return "$0.00";
+    if (v < 0.000001) return "<$0.000001";
+    return "$" + v.toFixed(v >= 1 ? 2 : v >= 0.0001 ? 4 : 6);
+  }
   if (unit === "ms") return v >= 1000 ? `${(v / 1000).toFixed(1)}s` : `${Math.round(v)}ms`;
   if (unit === "percent") return `${Math.round(v)}%`;
   return Math.round(v).toLocaleString();

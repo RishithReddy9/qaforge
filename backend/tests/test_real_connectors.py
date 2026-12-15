@@ -39,7 +39,7 @@ def fake_url():
 
 
 FLOW = textwrap.dedent('''
-    from tests.support import fake_llm; fake_llm.install()
+    from tests.support import fake_llm, fake_search; fake_llm.install(); fake_search.install()
     import json, shutil, subprocess, sys
     from pathlib import Path
     ROOT, WORK = Path(sys.argv[1]), Path(sys.argv[2])
@@ -117,7 +117,7 @@ def test_real_connectors_end_to_end(fake_url, tmp_path):
 
 
 GH_FLOW = textwrap.dedent('''
-    from tests.support import fake_llm; fake_llm.install()
+    from tests.support import fake_llm, fake_search; fake_llm.install(); fake_search.install()
     import json, subprocess, sys, time, urllib.request
     from pathlib import Path
     ROOT = Path(sys.argv[1]); BASE = sys.argv[2]

@@ -9,7 +9,7 @@ from typing import Any, Optional
 
 import openai
 
-from app.core.config import settings
+from app.core.config import insecure_tls, settings
 
 try:  # openai>=3 ships with httpx2; older versions use httpx
     import httpx2 as _httpx  # type: ignore
@@ -57,7 +57,7 @@ class OpenAICompatProvider:
         self.name = name
         self.base_url = base_url
         self.api_key = api_key
-        self._verify = verify
+        self._verify = False if insecure_tls() else verify
         self._client: Optional[openai.OpenAI] = None
 
     @property
@@ -90,10 +90,11 @@ class OpenAICompatProvider:
                             tokens_in=getattr(usage, "prompt_tokens", 0) or 0,
                             tokens_out=getattr(usage, "completion_tokens", 0) or 0)
 
-    def embed(self, model: str, texts: list[str]) -> tuple[list[list[float]], int]:
-        resp = self.client.embeddings.create(model=model, input=texts)
+    def embed(self, model: str, texts: list[str], *, dimensions: int | None = None) -> tuple[list[list[float]], int]:
+        opts = {"dimensions": dimensions} if dimensions is not None else {}
+        resp = self.client.embeddings.create(model=model, input=texts, **opts)
         usage = getattr(resp, "usage", None)
-        return [d.embedding for d in resp.data], getattr(usage, "prompt_tokens", 0) or 0
+        return [d.embedding for d in resp.data], getattr(usage, "prompt_tokens", 0) or getattr(usage, "total_tokens", 0) or 0
 
     def list_models(self) -> list[str]:
         return sorted(m.id for m in self.client.models.list())
@@ -101,6 +102,8 @@ class OpenAICompatProvider:
 
 def _tls_for(bundle: str):
     """CA bundle if given, else the operating system's trust store (corporate TLS inspection), else default."""
+    if insecure_tls():
+        return False
     if bundle:
         return bundle
     try:

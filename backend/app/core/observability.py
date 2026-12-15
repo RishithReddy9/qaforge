@@ -18,7 +18,7 @@ from typing import Any, Iterator, Optional
 from threading import Lock
 from urllib.parse import urlsplit
 
-from app.core.config import settings
+from app.core.config import insecure_tls, settings
 from app.db.base import new_id, utcnow
 
 # ------------------------------------------------------------------------------- logging
@@ -139,6 +139,9 @@ os.environ.setdefault("APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL", "true")
 def _appinsights_exporter(**kw: Any):
     from azure.monitor.opentelemetry.exporter import AzureMonitorTraceExporter
 
+    if insecure_tls():
+        kw["connection_verify"] = False
+        return AzureMonitorTraceExporter(connection_string=appinsights_connection(), **kw)
     session = _os_trust_session()
     if session is not None:
         from azure.core.pipeline.transport import RequestsTransport
@@ -172,9 +175,19 @@ def _langfuse_exporter():
 
     base, public, secret = langfuse_connection()
     authorization = base64.b64encode(f"{public}:{secret}".encode()).decode()
+    options: dict[str, Any] = {}
+    if insecure_tls():
+        import requests
+
+        class InsecureSession(requests.Session):
+            def send(self, request, **kwargs):
+                kwargs["verify"] = False
+                return super().send(request, **kwargs)
+
+        options["session"] = InsecureSession()
     return OTLPSpanExporter(endpoint=f"{base}/api/public/otel/v1/traces",
                             headers={"Authorization": f"Basic {authorization}", "x-langfuse-ingestion-version": "4"},
-                            timeout=10)
+                            timeout=10, **options)
 
 
 def langfuse_workspace_tag(project: str) -> str:
@@ -204,7 +217,8 @@ def _get_otel():
             started = False
             for name, factory in exporters.items():
                 try:
-                    provider.add_span_processor(BatchSpanProcessor(factory()))
+                    exporter = factory(tracer_provider=provider) if name == "appinsights" else factory()
+                    provider.add_span_processor(BatchSpanProcessor(exporter))
                 except Exception as error:  # exporter errors can include credentials
                     export_state[name] = f"failed to start ({type(error).__name__})"
                     log.warning("%s trace exporter could not start: %s", name, type(error).__name__)
@@ -234,7 +248,9 @@ def test_appinsights() -> dict:
         provider.add_span_processor(SimpleSpanProcessor(memory))
         with provider.get_tracer("qaforge").start_as_current_span("qaforge:connection-test"):
             pass
-        result = _appinsights_exporter(disable_offline_storage=True).export(memory.get_finished_spans())
+        result = _appinsights_exporter(
+            tracer_provider=provider, disable_offline_storage=True,
+        ).export(memory.get_finished_spans())
     except Exception as e:  # noqa: BLE001
         return {"ok": False, "detail": f"The trace could not be sent ({type(e).__name__}). Check the connection string and the server log."}
     if result == SpanExportResult.SUCCESS:

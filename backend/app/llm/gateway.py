@@ -186,8 +186,10 @@ class LLMGateway:
                     raise ContentBlocked("Azure Prompt Shields blocked project content. Review the source before retrying.")
                 user_parts.append(prompt)
             prompt = "\n".join(user_parts)
-            if scan_injection(prompt, agent, "prompt").blocked or not nemo.allows(prompt, "input", agent):
-                raise ContentBlocked("The safety policy blocked this request. Review the supplied content before retrying.")
+            if scan_injection(prompt, agent, "prompt").blocked:
+                raise ContentBlocked("Azure Prompt Shields flagged the request. Review the question before retrying.")
+            if not nemo.allows(prompt, "input", agent):
+                raise ContentBlocked("NeMo Guardrails flagged the request. Review the question before retrying.")
         if schema is not None:
             safe_messages = [{"role": "system", "content": _schema_instruction(schema)}, *safe_messages]
 
@@ -314,29 +316,34 @@ class LLMGateway:
         return LLMResult(text, data, provider_name, model, tin, tout, latency, cost)
 
     # --------------------------------------------------------------------- embeddings
-    def embed(self, texts: list[str]) -> tuple[np.ndarray, str]:
-        """Embeddings never fall back to another provider (vectors from different models can't be mixed)."""
-        cfg = load_config()["embeddings"]
-        ref = cfg["primary"]
+    def embed(self, texts: list[str], *, ref: str, dimensions: int) -> tuple[np.ndarray, str]:
+        """Embed with one deployment so indexed and query vectors use the same model."""
         provider_name, model = split_ref(ref)
         p = get_provider(provider_name)
         if not p.configured:
-            raise EmbeddingUnavailable("GenAI Lab is not configured (GENAILAB_BASE_URL / GENAILAB_API_KEY)")
+            raise EmbeddingUnavailable(f"The {provider_name} embedding provider is not configured.")
         safe = [redactor.redact(t).text[:24000] for t in texts]
         vectors: list[list[float]] = []
         t0 = time.perf_counter()
-        with span("embed", "llm", model=ref, n=len(texts)):
+        tokens = 0
+        status, error = "ok", ""
+        with span("embed", "llm", model=ref, n=len(texts)) as trace:
             try:
                 for i in range(0, len(safe), 64):
-                    v, _ = p.embed(model, safe[i:i + 64])
-                    vectors.extend(v)
+                    batch = safe[i:i + 64]
+                    values, used = p.embed(model, batch, dimensions=dimensions)
+                    tokens += used if used > 0 else sum(_est_tokens(t) for t in batch)
+                    vectors.extend(values)
+                return np.asarray(vectors, dtype=np.float32), ref
             except Exception as e:  # noqa: BLE001
-                raise EmbeddingUnavailable(f"{ref}: {type(e).__name__}: {e}") from e
-        arr = np.asarray(vectors, dtype=np.float32)
-        tokens = sum(len(t) for t in safe) // 4            # estimated: about four characters per token
-        self._record("", "embedding", provider_name, model, [], is_external(provider_name), False, tokens, 0,
-                     int((time.perf_counter() - t0) * 1000), pricing.cost_of(ref, tokens, 0), False, "ok", "")
-        return arr, ref
+                status, error = "error", type(e).__name__
+                raise EmbeddingUnavailable(f"{ref}: {error}: {e}") from e
+            finally:
+                if tokens:
+                    cost = pricing.cost_of(ref, tokens, 0, "embedding")
+                    trace.update(tokens_in=tokens, tokens_out=0, cost_usd=cost)
+                    self._record("", "embedding", provider_name, ref, [], is_external(provider_name), False, tokens, 0,
+                                 int((time.perf_counter() - t0) * 1000), cost, False, status, error)
 
     # -------------------------------------------------------------------- persistence
     def _record(self, agent, tier, provider, model, attempts, external, sensitive, tin, tout, latency, cost,

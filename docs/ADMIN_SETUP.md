@@ -131,3 +131,69 @@ Traces exported before workspace tagging are still available in Langfuse.
 ## Optional demo material
 Run `python scripts/dev.py demo` to start QAForge with the sample app on port 8100. The command uses the existing QAForge database.
 Use `python scripts/seed_real.py` to load example data into a throw-away Jira project and repository.
+
+
+## Azure AI Search for workspace knowledge
+
+QAForge uses Azure AI Search for keyword and vector retrieval. Jira, Confluence, the QAForge test library,
+and the workspace repository are still synced by QAForge. SQLite still holds application records such as
+workspaces, runs, approvals, and test cases.
+
+1. In Azure Portal, create an **Azure AI Search** service that the QAForge backend can reach. Copy the service
+   URL (for example, https://your-service.search.windows.net). Use a dedicated index for each environment.
+   The backend creates the index on the first sync using the admin key.
+2. In the Azure OpenAI resource used by `AZURE_FOUNDRY_ENDPOINT` and `AZURE_FOUNDRY_API_KEY`, deploy
+   `text-embedding-3-large` or `text-embedding-3-small`. Use your **deployment name**, which can differ from
+   the model name. Match the configured dimensions to that deployment (3072 for the default large
+   configuration or 1536 for the default small configuration).
+3. Add these values to the backend environment. For Docker Compose, use `deploy/.env`. For local development,
+   use the repository's `.env`. Keep the keys in server configuration or your secret store.
+
+   ```dotenv
+   AZURE_SEARCH_ENDPOINT=https://your-service.search.windows.net
+   AZURE_SEARCH_INDEX=qaforge-knowledge
+   AZURE_SEARCH_ADMIN_KEY=<Azure AI Search admin key>
+   AZURE_SEARCH_QUERY_KEY=<optional separate query key>
+   AZURE_SEARCH_EMBEDDING_DEPLOYMENT=<your Azure OpenAI embedding deployment name>
+   AZURE_SEARCH_EMBEDDING_DIMENSIONS=3072
+   AZURE_SEARCH_SEMANTIC_RANKER=false
+   ```
+
+   Enable `AZURE_SEARCH_SEMANTIC_RANKER=true` after enabling semantic ranker on the service if you want semantic
+   reranking. Hybrid keyword and vector search works without it. Queries can still use Azure keyword search
+   if the embedding endpoint is temporarily unavailable.
+4. Restart the backend with those settings. In each workspace, open **AI oversight > Operations > Sync** and
+   choose **Full re-sync** so historical Jira and Confluence content reaches the Azure index. If using the API,
+   send `POST /api/sync` with `{"full": true}` in the selected workspace. A first sync may take longer than later
+   syncs because it creates and embeds the full index.
+5. Check the sync status for errors, then ask a question about an indexed story ID or code symbol in **Ask**.
+   The RAG knowledge panel shows the sources and embedding deployment in Azure. Allow time for new documents
+   to become searchable after upload.
+
+If you change the embedding model or dimensions, choose a new index name and run **Full re-sync** for each
+workspace. Old SQLite search data and other existing SQLite records are left on disk. The app queries the
+configured Azure index.
+
+For the hosted evaluation jobs, use a **separate evaluation search index or service**. Add the same settings
+to the eval Key Vault under the `eval-` prefix, for example `eval-azure-search-endpoint`,
+`eval-azure-search-admin-key`, `eval-azure-search-index`, and `eval-azure-search-embedding-deployment`.
+Make sure the evaluation Azure OpenAI credentials can call the embedding deployment.
+
+
+## Model cost in Metrics
+
+Open **Metrics > Cost > Cost by model** to see each model or deployment, its metered calls, input and output
+tokens, current rates in USD per million tokens, and estimated spend over the selected date range. Embeddings
+use an input rate only. Cached answers don't add model spend.
+
+For private deployment aliases or a negotiated rate, set `LLM_MODEL_RATES_JSON` on the backend and restart.
+Use the exact model reference shown in the table. The input and output values are USD per million tokens.
+
+    LLM_MODEL_RATES_JSON='{"azure/my-chat-deployment":{"input":2.5,"output":15},"azure/my-embedding-deployment":{"input":0.02,"output":0}}'
+
+These numbers illustrate the configuration format. Enter your own Azure or gateway rates. For the current
+Azure Search embedding deployment, you can also set `AZURE_EMBEDDING_PRICE_IN_PER_M` directly. If you want a
+public OpenAI reference estimate for a deployment with an opaque name, set `AZURE_EMBEDDING_BASE_MODEL` to
+its actual embedding model. Otherwise, unrecognized deployments without a rate show **Unpriced**.
+QAForge preserves previously recorded costs and can backfill older successful calls that lacked a price.
+Azure AI Search and safety service charges are outside this model estimate.
