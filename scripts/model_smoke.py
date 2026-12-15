@@ -30,7 +30,7 @@ def main() -> int:
     cfg = load_config()
     print(f"GenAI Lab base URL: {settings.genailab_base_url or '(not set)'}")
     print(f"Azure Foundry endpoint: {settings.azure_endpoint or '(not set)'}  internal: {settings.azure_internal}")
-    print(f"SSL verify: {settings.genailab_ssl_verify}  CA bundle: {settings.genailab_ca_bundle or '-'}  "
+    print(f"GenAI Lab CA bundle: {settings.genailab_ca_bundle or '-'}  "
           f"external fallback allowed: {settings.allow_external_fallback}\n")
     refs: list[tuple[str, str]] = []
     for tier in cfg["tiers"]:

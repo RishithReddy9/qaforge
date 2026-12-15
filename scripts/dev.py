@@ -35,8 +35,30 @@ BACKEND = ROOT / "backend"
 FRONTEND = ROOT / "frontend"
 SAMPLE = ROOT / "sample-app"
 DATA = Path(os.getenv("QAFORGE_DATA_DIR", ROOT / "data"))
-PY = sys.executable
-ENV = {**os.environ, "PYTHONPATH": str(BACKEND) + os.pathsep + os.environ.get("PYTHONPATH", ""), "PYTHONIOENCODING": "utf-8"}
+
+
+def _venv_python() -> Path:
+    return ROOT / ".venv" / ("Scripts/python.exe" if os.name == "nt" else "bin/python")
+
+
+def _python() -> str:
+    """Use the active virtualenv, else the repo's .venv if present, else the current interpreter."""
+    if sys.prefix != sys.base_prefix:
+        return sys.executable
+    vp = _venv_python()
+    return str(vp) if vp.exists() else sys.executable
+
+
+def _base_env() -> dict[str, str]:
+    env = {**os.environ, "PYTHONPATH": str(BACKEND) + os.pathsep + os.environ.get("PYTHONPATH", ""), "PYTHONIOENCODING": "utf-8"}
+    ca = env.get("REQUESTS_CA_BUNDLE", "").strip()
+    if not env.get("SSL_CERT_FILE", "").strip() and ca and Path(ca).is_file():
+        env["SSL_CERT_FILE"] = ca
+    return env
+
+
+PY = _python()
+ENV = _base_env()
 
 
 def run(cmd: list[str], cwd: Path = ROOT, env: dict | None = None, check: bool = True) -> int:
@@ -81,7 +103,8 @@ def init_sample_git() -> None:
         for p in changed:
             (SAMPLE / p).write_text((SAMPLE / "_history/v1" / p).read_text(encoding="utf-8"), encoding="utf-8")
         run(["git", "init", "-q"], SAMPLE)
-        (SAMPLE / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n", encoding="utf-8")
+        if not (SAMPLE / ".gitignore").exists():
+            (SAMPLE / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n", encoding="utf-8")
         run(["git", "add", "-A"], SAMPLE)
         run([*g, "commit", "-q", "-m", "Refunds v1: partial refund API and refund panel"], SAMPLE)
     finally:
@@ -97,14 +120,37 @@ def init_data() -> None:
     run([PY, "-c", "from app.db.session import init_db; init_db(); print('database ready')"], BACKEND)
 
 
+def _ensure_venv() -> str:
+    global PY
+    if sys.prefix != sys.base_prefix:
+        return sys.executable
+    vp = _venv_python()
+    if not vp.exists():
+        run([sys.executable, "-m", "venv", str(ROOT / ".venv")])
+    PY = str(vp)
+    return PY
+
+
+def _spacy_model_ready(py: str, model: str = "en_core_web_lg") -> bool:
+    r = subprocess.run([py, "-c", f"import importlib.util, sys; sys.exit(0 if importlib.util.find_spec({model!r}) else 1)"],
+                       cwd=ROOT, env=ENV)
+    return r.returncode == 0
+
+
 def cmd_setup() -> None:
     ensure_env()
-    run([PY, "-m", "pip", "install", "-r", "backend/requirements.txt"])
+    py = _ensure_venv()
+    req_files = ["backend/requirements.txt", "backend/requirements-safety.txt", "backend/requirements-eval.txt"]
+    req_args = [arg for rel in req_files if (ROOT / rel).exists() for arg in ("-r", rel)]
+    run([py, "-m", "pip", "install", *req_args])
+    if not _spacy_model_ready(py):
+        run([py, "-m", "spacy", "download", "en_core_web_lg"])
     if npm_exe():
         run([npm(), "install"], FRONTEND)
     else:
         print("npm not found: skipping web app install (install Node.js 20+ and re-run setup).")
-    run([PY, "-c", "from app.db.session import init_db; init_db(); print('database ready')"], BACKEND)
+    init_sample_git()
+    run([py, "-c", "from app.db.session import init_db; init_db(); print('database ready')"], BACKEND)
     print("\nSetup complete. Next:  python scripts/dev.py models   (check GenAI Lab)  then  python scripts/dev.py dev")
 
 

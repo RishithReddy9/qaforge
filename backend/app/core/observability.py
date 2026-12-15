@@ -55,8 +55,11 @@ def setup_logging() -> None:
     except OSError as e:
         root.warning("no log file: %s", e)
     root.setLevel(settings.log_level)
-    for noisy in ("httpx", "httpx2", "httpcore", "openai", "mcp", "uvicorn.access"):
+    for noisy in ("httpx", "httpx2", "httpcore", "openai", "mcp", "uvicorn.access",
+                  "nemoguardrails",                                    # at INFO it logs every prompt it screens
+                  "azure.core.pipeline.policies.http_logging_policy"):
         logging.getLogger(noisy).setLevel(logging.WARNING)
+    logging.getLogger("presidio-analyzer").setLevel(logging.ERROR)    # a mapping warning per entity, on every call
 
 
 log = logging.getLogger("qaforge")

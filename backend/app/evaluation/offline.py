@@ -198,7 +198,9 @@ def _execute(run_id: str) -> None:
         failed_steps = payload.get("errors") or []
         status = "passed" if run.returncode == 0 and not payload.get("failed") else "failed"
         if failed_steps:
-            error = "Steps that failed: " + ", ".join(failed_steps) + "\n" + _tail(run.stdout, 1500)
+            # run_evals prints "!! <step> failed: <reason>" for each; the rest of the output is mostly log noise
+            why = [line for line in (run.stdout + run.stderr).splitlines() if line.startswith("!! ")]
+            error = "Steps that failed: " + ", ".join(failed_steps) + "\n" + _tail("\n".join(why) or run.stdout, 1500)
     except subprocess.TimeoutExpired:
         error = f"The run did not finish within {TIMEOUT_S // 60} minutes."
     except Exception as e:  # noqa: BLE001

@@ -1,9 +1,12 @@
 """NeMo content checks for the model boundary, using a dedicated policy model."""
 from __future__ import annotations
 
+import asyncio
+import concurrent.futures
 import json
 import os
 import re
+import threading
 from functools import lru_cache
 from urllib.parse import urlsplit
 
@@ -41,8 +44,42 @@ def _parse_safety(response: str) -> list[bool | str]:
     return list(is_content_safe(response))
 
 
-@lru_cache(maxsize=1)
+_rails_lock = threading.Lock()
+_loop: asyncio.AbstractEventLoop | None = None
+
+
+def _event_loop() -> asyncio.AbstractEventLoop:
+    """One event loop, on one daemon thread, for every NeMo check.
+
+    NeMo's sync `check()` runs on the calling thread's own event loop, but the policy model's async HTTP client binds to
+    the loop it first ran on. Story runs, failure sorting and sync call the guardrail from different worker threads, and
+    a check from a second thread could then wait forever, leaving the run stuck on its current step."""
+    global _loop
+    with _rails_lock:
+        if _loop is None or _loop.is_closed():
+            loop = asyncio.new_event_loop()
+            threading.Thread(target=loop.run_forever, name="nemo-guardrails", daemon=True).start()
+            _loop = loop
+        return _loop
+
+
+def _check(rails, messages: list[dict], rail):
+    """Run one check on the shared loop, and give up after the model timeout instead of hanging."""
+    future = asyncio.run_coroutine_threadsafe(rails.check_async(messages, rail_types=[rail]), _event_loop())
+    try:
+        return future.result(timeout=settings.llm_timeout_s)
+    except concurrent.futures.TimeoutError:
+        future.cancel()
+        raise TimeoutError(f"NeMo check did not finish within {settings.llm_timeout_s}s") from None
+
+
 def _rails():
+    with _rails_lock:            # build it once, even when several threads ask at the same time
+        return _build_rails()
+
+
+@lru_cache(maxsize=1)
+def _build_rails():
     _use_os_trust_store()
     from nemoguardrails import Guardrails, RailsConfig
 
@@ -90,7 +127,7 @@ def allows(text: str, layer: str, source: str) -> bool:
         rails = _rails()
         with span("nemo", "guardrail"):
             for part in _chunks(text):
-                result = rails.check([{"role": role, "content": part}], rail_types=[rail])
+                result = _check(rails, [{"role": role, "content": part}], rail)
                 if result.status != RailStatus.PASSED:
                     if "internal error has occurred" in (result.content or "").lower():
                         raise RuntimeError("NeMo internal rail error")
