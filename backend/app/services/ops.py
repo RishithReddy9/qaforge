@@ -15,6 +15,7 @@ from app.workspaces import context as wsx
 
 _ci_locks: dict[str, Lock] = {}
 _ci_lock_guard = Lock()
+_triage_locks: dict[str, Lock] = {}
 
 
 def sync_ci(project: str) -> dict:
@@ -120,23 +121,36 @@ def auto_triage_new_failures(project: str, max_new: int = 10) -> list[str]:
     from datetime import timedelta
 
     from app.core.config import settings
-    from app.workflows import engine
     cutoff = utcnow() - timedelta(hours=settings.ci_auto_triage_hours)
-    started: list[str] = []
     with session_scope() as s:
-        rows = s.execute(select(Failure, TestRun).join(TestRun, TestRun.external_id == Failure.ci_run_id)
-                         .where(Failure.project == project, Failure.status == "new", Failure.workflow_run_id.is_(None),
-                                TestRun.status.in_(["failed", "passed"]), TestRun.started_at >= cutoff)
-                         .order_by(TestRun.started_at)).all()
-        todo = [(f.id, f.ci_run_id, f.test_name) for f, _ in rows][:max_new]
-    for fid, ci_run, test in todo:
-        rid = engine.start("failure_triage", project, test, {"ci_run_id": ci_run, "test": test}, user="ci-poller", trigger="ci_poll")
+        todo = s.scalars(
+            select(Failure.id).join(TestRun, TestRun.external_id == Failure.ci_run_id)
+            .where(Failure.project == project, TestRun.project == project, Failure.status == "new",
+                   Failure.workflow_run_id.is_(None), TestRun.status.in_(["failed", "passed"]),
+                   TestRun.started_at >= cutoff)
+            .order_by(TestRun.started_at, Failure.id).limit(max_new)
+        ).all()
+    return [rid for fid in todo if (rid := start_failure_triage(project, fid, "ci-poller", "ci_poll"))]
+
+
+def start_failure_triage(project: str, failure_id: str, user: str, trigger: str = "manual") -> str | None:
+    """Queue an imported failure once, even if a refresh and a poll overlap."""
+    from app.workflows import engine
+
+    with _ci_lock_guard:
+        lock = _triage_locks.setdefault(project, Lock())
+    with lock:
         with session_scope() as s:
-            f = s.get(Failure, fid)
-            if f:
-                f.workflow_run_id = rid          # claim it so the next poll does not start a second triage
-        started.append(rid)
-    return started
+            failure = s.get(Failure, failure_id)
+            if failure is None or failure.project != project or failure.workflow_run_id:
+                return None
+            ci_run, test = failure.ci_run_id, failure.test_name
+        rid = engine.start("failure_triage", project, test, {"ci_run_id": ci_run, "test": test}, user=user, trigger=trigger)
+        with session_scope() as s:
+            failure = s.get(Failure, failure_id)
+            if failure:
+                failure.workflow_run_id = rid
+        return rid
 
 
 def github_connected(project: str) -> bool:
@@ -149,6 +163,10 @@ def github_connected(project: str) -> bool:
 def poll_ci_once(project: str) -> dict:
     if not github_connected(project):
         return {"triage_started": 0, "skipped": "GitHub is not connected for this workspace"}
+    return sync_and_triage(project)
+
+
+def sync_and_triage(project: str) -> dict:
     res = sync_ci(project)
     res["triage_started"] = len(auto_triage_new_failures(project))
     return res

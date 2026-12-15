@@ -36,7 +36,7 @@ export default function ReleaseGate() {
   const risks: any[] = a?.risk_advice || (a?.factors || []).filter((f: any) => f.penalty > 0);
   return (
     <div className="space-y-5">
-      <PageHeader eyebrow="Work · Impact analyzer" title="Impact analyzer" kicker="Change impact and what has been tested for a change. It warns you; it never blocks.">
+      <PageHeader title="Impact Analyzer" kicker="See which modules and tests a change affects, and where test evidence is missing.">
         <Link href="/cycles" className={buttonVariants({ variant: "outline" })}>Test cycles and releases</Link>
         <span data-tour="gate-form"><Button onClick={evalSample} disabled={busy || !may} title={may ? undefined : "Only a lead or admin can run this"}>{busy ? "Checking…" : "Check the latest commit"}</Button></span>
       </PageHeader>
@@ -44,14 +44,14 @@ export default function ReleaseGate() {
 
       <Card><CardHeader><CardTitle>Recent checks</CardTitle></CardHeader><CardContent>
         {!pol && !err ? <SkeletonRows /> : runs.length === 0 ? <Empty>No checks yet. Open pull requests are checked automatically.</Empty> : (
-          <Table><TableHeader><TableRow><TableHead>When</TableHead><TableHead>Commit</TableHead><TableHead>Pull request</TableHead><TableHead>Result</TableHead><TableHead>Impact</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
+          <Table><TableHeader><TableRow><TableHead>When</TableHead><TableHead>Commit</TableHead><TableHead>Pull request</TableHead><TableHead>Impact</TableHead><TableHead>Evidence</TableHead><TableHead></TableHead></TableRow></TableHeader><TableBody>
             {runs.map((r) => (
               <TableRow key={r.id}>
                 <TableCell data-label="When" className="py-2.5 pr-3">{fmtDate(r.created_at)}</TableCell>
                 <TableCell data-label="Commit" className="pr-3 font-mono text-xs">{(r.head_sha || "").slice(0, 8)}</TableCell>
                 <TableCell data-label="Pull request" className="pr-3">{r.pr || "-"}</TableCell>
-                <TableCell data-label="Result" className="pr-3"><Badge variant={VERDICT[r.verdict]?.[1] || "gray"}>{VERDICT[r.verdict]?.[0] || r.verdict || "-"}</Badge></TableCell>
                 <TableCell data-label="Impact" className="pr-3">{r.impact_level ? <Badge variant={impactTone(r.impact_level)}>{r.impact_level}</Badge> : "-"}</TableCell>
+                <TableCell data-label="Evidence" className="pr-3"><Badge variant={VERDICT[r.verdict]?.[1] || "gray"}>{VERDICT[r.verdict]?.[0] || r.verdict || "-"}</Badge></TableCell>
                 <TableCell className="text-right"><Button size="sm" variant="outline" onClick={() => open(r.id)}>Open</Button></TableCell>
               </TableRow>))}
           </TableBody></Table>)}
@@ -59,7 +59,9 @@ export default function ReleaseGate() {
 
       {sel && a && (
         <>
-          <Card data-tour="gate-score"><CardHeader><CardTitle>{`Impact analyzer for ${(sel.head_sha || "").slice(0, 8)}`}</CardTitle></CardHeader><CardContent className="space-y-3 text-sm">
+          <ImpactCard run={sel} threshold={pol?.max_impact_penalty} />
+
+          <Card data-tour="gate-score"><CardHeader><CardTitle>{`Test evidence for ${(sel.head_sha || "").slice(0, 8)}`}</CardTitle></CardHeader><CardContent className="space-y-3 text-sm">
             {warnings.length > 0 ? (
               <div data-tour="gate-blockers" className="rounded-lg border border-amber/40 bg-amber-soft p-3">
                 <div className="font-extrabold text-amber">Warnings</div>
@@ -70,8 +72,6 @@ export default function ReleaseGate() {
               <div><div className="font-extrabold text-heading">Tests affected by this change</div>
                 <ul className="mt-1 list-disc pl-5">{a.selected_tests.map((t: any) => <li key={t.test}>{t.test} <span className="text-muted-foreground">({t.why}; {t.status || "no result"})</span></li>)}</ul></div>)}
           </CardContent></Card>
-
-          <ImpactCard run={sel} threshold={pol?.max_impact_penalty} />
 
           <Card><CardHeader><CardTitle>Code-risk advice</CardTitle></CardHeader><CardContent data-tour="gate-factors">
             {!risks.length ? <Empty>Nothing stands out about this change.</Empty> : (

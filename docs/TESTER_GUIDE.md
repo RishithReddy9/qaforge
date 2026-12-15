@@ -14,8 +14,8 @@ Jira project).
 | **My work** | Your home page. What is waiting for you, oldest first, with one action each. Notices appear here too |
 | **Stories** | Jira stories in your workspace |
 | **Test cases** | Your test library, grouped by story. Record results here |
-| **Failures** | Failed tests from CI, sorted by likely cause |
-| **Test evidence** | What has been tested for a change, and advice about risk |
+| **Triage Board** | Recent CI runs, likely failure causes, and next steps |
+| **Impact Analyzer** | Affected modules, tests, and evidence for a change |
 | **Ask** | Questions about your stories, documents and code, with sources |
 | **Reports** | Coverage, traceability, failures and sign-off summary |
 
@@ -42,11 +42,14 @@ commit it read. If there is none it says **new code not available** and does not
 You get a notice when that pull request changes. Generated scripts are not run before review.
 
 ## Test cycles
-From **My work** or **Test evidence**, open **Test cycles**: give it a name and release, pick cases and who runs them, record
+From **My work** or **Impact Analyzer**, open **Test cycles**: give it a name and release, pick cases and who runs them, record
 results, and a lead signs it off. A failed result offers a bug draft here.
 
-## Failures
-Each failed CI test gets a likely cause:
+## Triage Board
+
+Open **Work > Triage Board** and choose **Get latest results** to sync CI now. The background poll also imports results and queues fresh failures automatically. A failed workflow can appear without individual test results. If the board says **No test results available for triage**, use **Open run** to check the failed job. If the tests ran, check that the workflow uploaded a JUnit XML report, then sync again.
+
+In **Recent CI runs**, use **Show tests** to expand a run. Failed tests appear first. Check **Category**, **Confidence**, and **Next step**, then open **Triage details** to see the evidence or **Open review** to see a pending decision. Use **Start triage** for an imported failure the automatic queue has not picked up.
 
 | Cause | What happens |
 |---|---|
@@ -55,14 +58,14 @@ Each failed CI test gets a likely cause:
 | Flaky | You can ask to quarantine it. This changes a file in the repository, so it needs approval |
 | Environment or test data | A notice in "My work". The CI job may be rerun automatically |
 
-If a rerun or quarantine is refused, the screen says it failed. When a bug moves to Done in Jira, its linked tests are rerun once.
+If confidence is low, the board asks a reviewer to confirm the category. The **Defects** section tracks drafts and filed bugs. Release approvers can choose **Mark fixed to retest** on a filed AI defect to queue its linked tests. **GitHub Actions workflows** shows the latest status for each connected workflow.
 
 ## Approvals
 Anything that writes to Jira or GitHub waits for a person (rerunning a CI job is the one exception). Code changes need a lead
 or admin, and not the person who started the work. As a tester you will see **Send approval request to lead**.
 
-## Test evidence
-Shows two things separately: **what has been tested** for a change, and **code-risk advice**. It warns; it never blocks a merge.
+## Impact Analyzer
+Open a recent check to see the affected modules and dependencies, test evidence for the commit, and code-risk advice. Evidence warnings do not block a merge.
 Open pull requests are checked automatically. Nothing is posted to GitHub.
 
 ## What QAForge can get wrong

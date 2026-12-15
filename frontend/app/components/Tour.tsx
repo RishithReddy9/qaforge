@@ -11,15 +11,15 @@ export const TOURS: Record<string, { label: string; steps: Step[] }> = {
     { target: "sidebar", route: "/", title: "The menu", body: "Everything a tester needs is in the first group. Hover any item for a one-line description." },
     { target: "needs-you", route: "/", title: "My work", body: "Whatever is waiting for you, oldest first, each with one button." },
     { target: "nav-stories", title: "Stories", body: "Open a story to see where it is and what to do next." },
-    { target: "nav-gate", title: "Impact analyzer", body: "Change impact and what has been tested for a change or a release. It warns about gaps; it never blocks." },
+    { target: "nav-gate", title: "Impact Analyzer", body: "See what a change affects and which tests have evidence for that commit." },
     { target: "user-menu", title: "Your account", body: "Set up MFA, change your password and replay this tour from here. Press Ctrl+K anywhere to search." },
   ] },
-  gate: { label: "Impact analyzer tour", steps: [
+  gate: { label: "Impact Analyzer tour", steps: [
     { target: "gate-form", route: "/release-gate", title: "Check a change", body: "Open pull requests are checked automatically. You can also check the latest commit." },
   ] },
-  triage: { label: "Failures tour", steps: [
-    { target: "triage-board", route: "/triage", title: "Failures, sorted by cause", body: "Each failed test is labelled as a product bug, a test problem or an environment issue." },
-    { target: "triage-actions", title: "Next step", body: "Raise a defect, ask for a self-healing patch, or mark fixed to queue a retest. Anything that changes code waits for approval." },
+  triage: { label: "Triage Board tour", steps: [
+    { target: "triage-board", route: "/triage", title: "Recent CI runs", body: "Open a run to see its test results, likely causes, and next steps. Fresh failures enter triage automatically." },
+    { target: "triage-actions", title: "Defects and retests", body: "Track bug drafts and filed defects. Release approvers can mark a filed defect fixed to queue its linked tests." },
   ] },
   review: { label: "Review tour", steps: [
     { target: "review-list", route: "/review", title: "Your approvals", body: "Open an item to see exactly what the agent wants to do. Use the keyboard: J/K move, A approve, R reject." },
