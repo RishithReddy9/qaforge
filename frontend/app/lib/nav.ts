@@ -19,7 +19,7 @@ export const NAV_GROUPS: NavGroup[] = [
     { href: "/stories", label: "Stories", icon: BookOpenText, hint: "Jira stories and their test cases", tour: "nav-stories" },
     { href: "/tests", label: "Test cases", icon: FlaskConical, hint: "The test library and pass / fail results" },
     { href: "/triage", label: "Failures", icon: Bug, hint: "Failed tests, sorted by cause", tour: "nav-triage" },
-    { href: "/release-gate", label: "Test evidence", icon: TrafficCone, hint: "What has been tested for a change or a release", tour: "nav-gate" },
+    { href: "/release-gate", label: "Impact analyzer", icon: TrafficCone, hint: "Impact analysis and what has been tested for a change or a release", tour: "nav-gate" },
     { href: "/ask", label: "Ask", icon: MessagesSquare, hint: "Ask questions about your project" },
     { href: "/reports", label: "Reports", icon: FileText, hint: "Coverage, traceability, failures and sign-off" },
   ] },

@@ -98,7 +98,7 @@ def poll(project: str) -> int:
             res = gate.evaluate(project, facts, "system", pr=str(p["number"]), head_ref=f"{p['ref']} {p['title']}"[:120])
             done += 1
             if res["verdict"] == "WARN" and (str(p["number"]), p["sha"]) not in seen:
-                notify(project, "evidence", f"Pull request #{p['number']} has test evidence warnings.", "/release-gate")
+                notify(project, "evidence", f"Pull request #{p['number']} has impact analyzer warnings.", "/release-gate")
         except Exception as e:  # noqa: BLE001
             log.warning("evidence check for pull request #%s failed: %s", p["number"], e)
     return done

@@ -626,6 +626,42 @@ def offline_deepeval(request: Request) -> dict:
                 "golden_version": details.get("_meta", {}).get("golden_version"), "rows": measurements}
 
 
+@router.get("/admin/evals/deepeval/runs")
+def deepeval_runs(request: Request, limit: int = 20) -> dict:
+    """Offline DeepEval runs: eval-suite runs (they gate releases) and on-demand runs (diagnostics), newest first."""
+    from app.evaluation import offline
+    from app.evaluation.metrics import deepeval_status
+    require_role(request, "admin_actions")
+    usable, why = deepeval_status()
+    return {"runs": offline.history(max(1, min(limit, 100))), "deepeval_ready": usable, "deepeval_problem": why,
+            "running": offline._active}
+
+
+@router.get("/admin/evals/deepeval/runs/{run_id}")
+def deepeval_run(run_id: str, request: Request) -> dict:
+    from app.evaluation import offline
+    require_role(request, "admin_actions")
+    run = offline.get(run_id)
+    if run is None:
+        raise HTTPException(404, "Run not found.")
+    return run
+
+
+@router.post("/admin/evals/deepeval/runs")
+def start_deepeval_run(request: Request) -> dict:
+    """Start an on-demand DeepEval run on the golden data. Uses real models (it costs tokens) and runs in the background."""
+    from app.evaluation import offline
+    from app.evaluation.metrics import deepeval_status
+    user = require_role(request, "admin_actions")
+    usable, why = deepeval_status()
+    if not usable:
+        raise HTTPException(409, why)
+    try:
+        return offline.start(user)
+    except offline.RunRefused as e:
+        raise HTTPException(409, str(e)) from None
+
+
 @router.get("/admin/evals/trend")
 def admin_evals_trend(request: Request, points: int = 30, days: int = 180) -> dict:
     """Per-metric history from eval_results, oldest first, for the trend column on the Evals page."""

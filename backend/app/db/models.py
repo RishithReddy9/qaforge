@@ -342,6 +342,39 @@ class AskEvaluation(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime, index=True, default=utcnow)
 
 
+class OnlineEvalScore(Base):
+    """One DeepEval metric scored on a sampled piece of real workspace output (an Ask answer, a test case draft or a
+    bug report draft). Written by app/evaluation/online.py in the background; never blocks the work it scores."""
+    __tablename__ = "online_eval_scores"
+    id: Mapped[str] = _id("oes_")
+    project: Mapped[str] = mapped_column(String(20), index=True)
+    source: Mapped[str] = mapped_column(String(20), index=True)          # ask | test_case | bug_report
+    source_id: Mapped[str] = mapped_column(String(120), index=True)
+    run_id: Mapped[Optional[str]] = mapped_column(String(40), nullable=True)
+    metric: Mapped[str] = mapped_column(String(40))
+    status: Mapped[str] = mapped_column(String(20))                       # scored | error | skipped
+    score: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    threshold: Mapped[Optional[float]] = mapped_column(Float, nullable=True)
+    passed: Mapped[Optional[bool]] = mapped_column(Boolean, nullable=True)
+    reason: Mapped[str] = mapped_column(Text, default="")
+    created_at: Mapped[datetime] = mapped_column(DateTime, index=True, default=utcnow)
+
+
+class DeepEvalRun(Base):
+    """An on-demand offline DeepEval run started from the Evals page. It runs on the synthetic golden data in a
+    throw-away data folder, so it is a diagnostic: it never gates a release (the eval suite in CI does)."""
+    __tablename__ = "deepeval_runs"
+    id: Mapped[str] = _id("der_")
+    started_by: Mapped[str] = mapped_column(String(80))
+    status: Mapped[str] = mapped_column(String(20), default="running")   # running | passed | failed | error
+    started_at: Mapped[datetime] = mapped_column(DateTime, index=True, default=utcnow)
+    finished_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+    scores: Mapped[Any] = mapped_column(JSON, default=dict)
+    rows: Mapped[Any] = mapped_column(JSON, default=list)
+    meta: Mapped[Any] = mapped_column(JSON, default=dict)
+    error: Mapped[str] = mapped_column(Text, default="")
+
+
 class TeamMemory(Base):
     __tablename__ = "team_memory"
     id: Mapped[str] = _id("mem_")

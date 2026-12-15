@@ -15,6 +15,10 @@ COPY backend backend
 COPY mcp-servers mcp-servers
 COPY seed seed
 COPY scripts scripts
+# evals/ (golden sets + thresholds) and the sample app: the Evals page starts on-demand DeepEval runs on them, and
+# online evals judge live output against the same thresholds
+COPY evals evals
+COPY sample-app sample-app
 COPY project_context.yaml project_context.yaml
 # give git an identity and trust the mounted paths
 RUN git config --system user.name "QAForge" && git config --system user.email "qaforge@localhost" && git config --system --add safe.directory '*'

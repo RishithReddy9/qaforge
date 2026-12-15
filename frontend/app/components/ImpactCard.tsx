@@ -79,7 +79,7 @@ export function ImpactCard({ run, threshold }: { run: any; threshold?: number })
         <p className="text-muted-foreground">
           {points} impact point{points === 1 ? "" : "s"}
           {threshold != null && <> · minimal up to {threshold}, moderate up to {Math.round(2.5 * threshold)}, high above</>}
-          . Advice about where to look, not test evidence.
+          . Advice about where to look, separate from CI test results.
         </p>
 
         <section>

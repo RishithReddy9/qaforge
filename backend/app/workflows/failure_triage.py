@@ -19,6 +19,7 @@ from app.core.observability import audit
 from app.db.base import utcnow
 from app.db.models import Defect, Failure, QuarantinedTest, Script
 from app.db.session import session_scope
+from app.evaluation import online
 from app.mcp_client.gateway import mcp_gateway
 from app.memory.service import add_episode
 from app.rag.graph import link
@@ -115,6 +116,8 @@ def draft_bug(state: TriageState) -> dict:
         s.add(d)
         s.flush()
         did = d.id
+    # online eval: a sample of bug drafts is scored by DeepEval in the background
+    online.sample_bug(state["project"], state["run_id"], did, {**state["evidence"], "test": state["test"]}, rep.model_dump())
     return {"bug": {**rep.model_dump(), "defect_id": did}}
 
 

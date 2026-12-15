@@ -65,7 +65,7 @@ def controls() -> dict:
                   for g, label in GATES.items()],
         "permissions": [{"label": label, "roles": roles.get(key, [])} for key, label in (
             ("governance_approvers", "Approve changes to prompts, models, tools and policy"),
-            ("release_approvers", "Sign off a release and check test evidence"),
+            ("release_approvers", "Sign off a release and check impact analyzer"),
             ("onboarding_approvers", "Confirm an application profile"),
             ("admin_actions", "Stop agents, manage users, seal the audit log, run retention"))],
         "write_tools": sorted(tool_registry().get("approval_required", [])),

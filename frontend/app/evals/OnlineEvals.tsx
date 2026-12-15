@@ -6,6 +6,7 @@ import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@
 import { Empty, ErrorNote, SkeletonRows, Stat, Status } from "../components/qf";
 import { useLoad } from "../lib/useLoad";
 import { API, getWorkspace } from "../lib/api";
+import { OnlineDeepEval, type OnlineDeepEvalData } from "./OnlineDeepEval";
 
 type OnlineSummary = {
   days: number;
@@ -13,6 +14,7 @@ type OnlineSummary = {
   workflows: { workflow: string; status: string; count: number }[];
   test_case_feedback: { approved: number; edited: number; rejected: number };
   judge: { counts: Partial<Record<"pending" | "scored" | "interrupted" | "error" | "cancelled" | "unsampled", number>>; average_relevancy: number | null };
+  deepeval?: OnlineDeepEvalData;
 };
 
 export function OnlineEvals() {
@@ -27,6 +29,7 @@ export function OnlineEvals() {
   const sampled = scored + pending + failed + cancelled;
   return (
     <div className="space-y-5">
+      {data.deepeval && <OnlineDeepEval data={data.deepeval} days={data.days} />}
       <Card>
         <CardHeader>
           <CardTitle>Ask activity in the last {data.days} days</CardTitle>

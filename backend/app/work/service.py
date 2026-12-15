@@ -178,8 +178,8 @@ def mine(project: str, user: str) -> list[dict]:
         for g in s.scalars(select(GateRun).where(GateRun.project == project, GateRun.verdict == "WARN",
                                                  GateRun.created_at >= utcnow() - timedelta(days=7))):
             if g.pr and lead:
-                items.append({"id": g.id, "kind": "evidence", "title": f"Pull request #{g.pr}", "detail": "Test evidence has warnings",
-                              "href": "/release-gate", "action": "See evidence", "due_date": "", "assignee": "",
+                items.append({"id": g.id, "kind": "evidence", "title": f"Pull request #{g.pr}", "detail": "Impact analyzer has warnings",
+                              "href": "/release-gate", "action": "See impact", "due_date": "", "assignee": "",
                               "created_at": g.created_at.isoformat() + "Z"})
         stories = {r.external_id: (r.title, r.updated_at) for r in s.scalars(select(Requirement).where(Requirement.project == project))}
     for key, (who, due) in assignments.items():

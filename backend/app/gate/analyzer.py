@@ -153,7 +153,7 @@ def assess(facts: dict, policy: dict, ctx: dict) -> dict:
     if ci is None:
         if pol["require_ci_evidence"]:
             block("no_ci", f"No finished CI run was found for commit {facts.get('head_sha', '')[:8]}.", "Let CI finish on this commit, then run the gate again.")
-        add("evidence", "Test evidence for this commit", 15, 45, "No CI result for this commit, so none of the selected tests is proven to pass.")
+        add("evidence", "Impact analyzer for this commit", 15, 45, "No CI result for this commit, so none of the selected tests is proven to pass.")
         for t in selected.values():
             t["status"] = "not run"
     else:
@@ -168,7 +168,7 @@ def assess(facts: dict, policy: dict, ctx: dict) -> dict:
         impacted = {identity for ids in selected_ids.values() for identity in ids}
         failing_other = [t for t, status in ci.items() if status == "failed" and t not in impacted]
         pen = 15 * len(failing_sel) + 3 * len(missing) + 5 * len(failing_other)
-        add("evidence", "Test evidence for this commit", pen, 45,
+        add("evidence", "Impact analyzer for this commit", pen, 45,
             f"{len(selected) - len(failing_sel) - len(missing)} of {len(selected)} selected test(s) passed on this commit; {len(failing_sel)} failed, {len(missing)} not run; "
             f"{len(failing_other)} other test(s) failed." if selected else f"CI ran {len(ci)} test(s); no tests were selected by the impact map.", failing_sel + missing + failing_other)
         for t, v in selected.items():
@@ -252,18 +252,18 @@ def next_steps(a: dict) -> list[str]:
 
 
 def render(a: dict, facts: dict, run_id: str = "") -> str:
-    out = [f"## QAForge test evidence: {'warnings' if a['blockers'] else 'no warnings'}", "",
+    out = [f"## QAForge impact analyzer: {'warnings' if a['blockers'] else 'no warnings'}", "",
            f"Commit `{facts.get('head_sha', '')[:8]}`. This is a warning only; it does not block the change.", ""]
     tot = facts.get("totals", {})
     dm, im = a["direct_modules"], a["indirect_modules"]
     out += ["### Change", f"- {tot.get('files', 0)} file(s), +{tot.get('added', 0)} / -{tot.get('deleted', 0)} lines.",
             f"- Changed modules: {', '.join(dm) or 'none mapped'}." + (f" Also affected: {', '.join(im)}." if im else "")]
-    out += ["", "### Test evidence"] + ([f"- WARNING: {w}" for w in a["evidence"]["warnings"]] or ["- Nothing is missing."])
+    out += ["", "### Impact analyzer"] + ([f"- WARNING: {w}" for w in a["evidence"]["warnings"]] or ["- Nothing is missing."])
     out += [f"- {d}" for d in a["evidence"]["details"]]
     out += ["", f"### Code-risk advice (impact: {a['risk']['level']})"] + ([f"- {x}" for x in a["risk"]["advice"]] or ["- Nothing stands out."])
     steps = next_steps(a)
     if a["blockers"] and steps:
         out += ["", "### Suggested next steps"] + [f"{i}. {s}" for i, s in enumerate(steps, 1)]
     if run_id:
-        out += ["", f"Run `{run_id}` on the Test evidence page."]
+        out += ["", f"Run `{run_id}` on the Impact analyzer page."]
     return "\n".join(out)

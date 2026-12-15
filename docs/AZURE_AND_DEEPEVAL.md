@@ -85,3 +85,36 @@ Per-case scores and reasons are stored in the `eval_results` table (`details`) a
 
 Offline tests (`backend/tests/test_deepeval.py`) run real DeepEval metrics against a scripted judge. They prove the
 wiring only; judge **quality** needs the live run above.
+
+### Offline: golden-set runs
+
+Two kinds of offline run show on **Evals → Offline evals**:
+
+| Run | Started by | Data | Gates a release |
+|---|---|---|---|
+| Release gate run | `python scripts/dev.py evals` / `check`, the CI `Evals` workflow (`evals/run_evals.py`) | the synthetic golden data | **yes** (stored in `eval_results`) |
+| On-demand run | an admin: **Run DeepEval now** on the Evals page (`POST /api/admin/evals/deepeval/runs`) | the same golden data, in a throw-away data folder (`<data dir>/eval-runs/<id>`, deleted afterwards) | no, it is a diagnostic (stored in `deepeval_runs`) |
+
+An on-demand run executes `evals/demo_data.py`, then `evals/run_evals.py --suite deepeval --json-out …` in a separate
+process (`app/evaluation/offline.py`). It never touches the live database or a real workspace, because the fixture
+reuses the key `PAY` and the Jira/CI test doubles. Only one runs at a time; it stops after `DEEPEVAL_RUN_TIMEOUT_S`
+(default 2700 s). It uses real models and costs tokens. The page shows, per run, each metric against its threshold,
+how many cases passed, judge errors, and every case with the judge's reason.
+
+### Online: live work, sampled
+
+`app/evaluation/online.py` scores a sample of real output in the background, against the same thresholds:
+
+| What | Metrics | When |
+|---|---|---|
+| Ask answers with citations | answer_relevancy, faithfulness (vs what retrieval finds), toxicity | after the answer is returned |
+| Test case drafts | test_case_quality | when a story run saves drafts (up to 5 per run, never twice) |
+| Bug report drafts | bug_report_quality, toxicity | when failure sorting drafts a bug |
+
+- Sampling is per workspace: **Setup → Workspace settings → Live work sampled for online evaluation (%)**, admins only,
+  default 0 (off). It also needs managed safety (`GOV_ENVIRONMENT=production` or `QAFORGE_REQUIRE_MANAGED_SAFETY=true`).
+- Text is redacted before judging and judge calls are `sensitive` (never sent to an external fallback provider).
+  Only scores and the judge's short reasons are stored (`online_eval_scores`).
+- Judging can never fail or slow down the work it scores; a judge failure is stored as an error row.
+- **Evals → Online evals** shows per-metric live averages, pass rates, a daily trend, the gap to the latest offline
+  release-gate value (drift), and the lowest live scores with links to their runs.

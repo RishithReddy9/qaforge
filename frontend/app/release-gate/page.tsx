@@ -36,7 +36,7 @@ export default function ReleaseGate() {
   const risks: any[] = a?.risk_advice || (a?.factors || []).filter((f: any) => f.penalty > 0);
   return (
     <div className="space-y-5">
-      <PageHeader eyebrow="Work · Test evidence" title="Test evidence" kicker="What has been tested for a change. It warns you; it never blocks.">
+      <PageHeader eyebrow="Work · Impact analyzer" title="Impact analyzer" kicker="Change impact and what has been tested for a change. It warns you; it never blocks.">
         <Link href="/cycles" className={buttonVariants({ variant: "outline" })}>Test cycles and releases</Link>
         <span data-tour="gate-form"><Button onClick={evalSample} disabled={busy || !may} title={may ? undefined : "Only a lead or admin can run this"}>{busy ? "Checking…" : "Check the latest commit"}</Button></span>
       </PageHeader>
@@ -59,13 +59,13 @@ export default function ReleaseGate() {
 
       {sel && a && (
         <>
-          <Card data-tour="gate-score"><CardHeader><CardTitle>{`Test evidence for ${(sel.head_sha || "").slice(0, 8)}`}</CardTitle></CardHeader><CardContent className="space-y-3 text-sm">
+          <Card data-tour="gate-score"><CardHeader><CardTitle>{`Impact analyzer for ${(sel.head_sha || "").slice(0, 8)}`}</CardTitle></CardHeader><CardContent className="space-y-3 text-sm">
             {warnings.length > 0 ? (
               <div data-tour="gate-blockers" className="rounded-lg border border-amber/40 bg-amber-soft p-3">
                 <div className="font-extrabold text-amber">Warnings</div>
                 <ul className="mt-1 list-disc space-y-1 pl-5">{warnings.map((b: any) => <li key={b.id || b.text}>{b.text} {b.fix && <span className="text-muted-foreground">To fix: {b.fix}</span>}</li>)}</ul>
               </div>
-            ) : <p className="font-semibold text-teal">No gaps found in the test evidence.</p>}
+            ) : <p className="font-semibold text-teal">No gaps found in this impact analysis.</p>}
             {a.selected_tests?.length > 0 && (
               <div><div className="font-extrabold text-heading">Tests affected by this change</div>
                 <ul className="mt-1 list-disc pl-5">{a.selected_tests.map((t: any) => <li key={t.test}>{t.test} <span className="text-muted-foreground">({t.why}; {t.status || "no result"})</span></li>)}</ul></div>)}
@@ -77,7 +77,7 @@ export default function ReleaseGate() {
             {!risks.length ? <Empty>Nothing stands out about this change.</Empty> : (
               <ul className="space-y-2 text-sm">{risks.map((f: any, i: number) => <li key={f.id || i}><b className="text-heading">{f.name || f.title}</b> <span className="text-muted-foreground">{f.detail || f.text}</span></li>)}</ul>
             )}
-            <p className="mt-3 text-xs text-muted-foreground">Advice from the shape of the change. It is not test evidence.</p>
+            <p className="mt-3 text-xs text-muted-foreground">Advice from the shape of the change, separate from CI test results.</p>
           </CardContent></Card>
         </>
       )}

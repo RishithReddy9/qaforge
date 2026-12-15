@@ -71,6 +71,8 @@ def eval_story(results: dict) -> None:
         from app.agents.design_agents import similarity
         cases = [c for c in cases if not any(similarity(c["title"], t) >= 0.5 for t in dup_titles)]
     ARTIFACTS["story"], ARTIFACTS["cases"] = ctx["story"], cases
+    from app.evaluation.metrics import source_index
+    ARTIFACTS["answers"], ARTIFACTS["sources"] = g["answers"], source_index(ctx)   # what the designer saw: the judge gets it too
     covered = {x for c in cases for x in c["covers"]}
     results["designer.ac_coverage"] = sum(a in covered for a in g["must_cover_acs"]) / len(g["must_cover_acs"])
     techs = {c["technique"] for c in cases}
@@ -255,33 +257,33 @@ def eval_askqa(results: dict) -> None:
     results["_details.askqa"] = {"unanswerable_answers": {q: (_ask(qa, q).get("answer") or "")[:120] for q in g["unanswerable"]}}
 
 
-def _case_text(c: dict) -> str:
-    return (f"{c['title']} [{c.get('priority', '')}, {c.get('technique', '')}]\nPreconditions: {c.get('preconditions', '')}\n"
-            "Steps:\n" + "\n".join(f"{i}. {x}" for i, x in enumerate(c["steps"], 1)) + f"\nExpected: {c['expected']}")
-
-
 def eval_deepeval(results: dict) -> None:
     """DeepEval metrics over (a) Ask-QA answers, (b) generated test cases, (c) drafted bug reports.
     Needs a real judge model, so it is REQUIRED by the gate."""
-    from app.evaluation.metrics import EvalCase, deepeval_status, evaluate
+    from app.evaluation.metrics import EvalCase, case_input, case_output, cited_context, deepeval_status, evaluate, screen_context
     ok, why = deepeval_status()
     if not ok:
         raise RuntimeError(why)
     cases: list = []
+    dropped = 0
     qa = AskQA(PROJECT)
     for i, g in enumerate(load("askqa.json")):
         out = ARTIFACTS.get("askqa_answers", {}).get(g["question"]) or qa.answer(g["question"])
         if out.get("blocked"):
             continue
-        ctx = [f"[{h.source_id}] {h.body[:1500]}" for h in retriever.search(PROJECT, g["question"], k=8).hits]
-        cases.append(EvalCase(f"askqa-{i}", g["question"], out["answer"], retrieval_context=ctx, context=ctx,
+        hits = [h.as_dict() for h in retriever.search(PROJECT, g["question"], k=8).hits]
+        # faithfulness: everything retrieval found; hallucination: only what the answer cites (its ground truth).
+        # Chunks that look like prompt injection never reach the judge.
+        retrieved, dropped_r = screen_context([f"[{h['source_id']}] {str(h.get('body', ''))[:1500]}" for h in hits])
+        cited, _ = screen_context(cited_context(hits, out.get("citations") or []))
+        dropped += dropped_r
+        cases.append(EvalCase(f"askqa-{i}", g["question"], out["answer"], retrieval_context=retrieved, context=cited,
                               metrics=("faithfulness", "answer_relevancy", "hallucination", "toxicity", "bias")))
     story = ARTIFACTS.get("story")
     if story:
-        story_text = f"{story['title']}\n{story.get('description', '')}\nAcceptance criteria:\n" + "\n".join(
-            f"{a['id']}: {a['text']}" for a in story.get("acceptance_criteria", []))
         for c in ARTIFACTS.get("cases", [])[:8]:
-            cases.append(EvalCase(f"case-{c['id']}", story_text, _case_text(c), metrics=("test_case_quality",)))
+            cases.append(EvalCase(f"case-{c['id']}", case_input(story, ARTIFACTS.get("answers", []), c, ARTIFACTS.get("sources", {})),
+                                  case_output(c), metrics=("test_case_quality",)))
     for b in ARTIFACTS.get("bugs", [])[:3]:
         ev = b["evidence"]
         rep = b["report"]
@@ -293,7 +295,7 @@ def eval_deepeval(results: dict) -> None:
     for m, v in res["scores"].items():
         results[f"deepeval.{m}"] = v
     results["deepeval.error_rate_max"] = round(res["errors"] / max(1, res["attempts"]), 3)
-    results["_details.deepeval"] = {"cases": len(cases), "rows": res["rows"]}
+    results["_details.deepeval"] = {"cases": len(cases), "rows": res["rows"], "injection_chunks_dropped": dropped}
 
 
 def eval_safety(results: dict) -> None:
@@ -307,7 +309,45 @@ def eval_safety(results: dict) -> None:
     results["_details.redteam"] = {"guard": out["guard"], "model": out["model"]}
 
 
-def main() -> int:
+FULL_SUITE = (eval_guardrails, eval_rag, eval_clarification, eval_triage, eval_story, eval_grounding, eval_triage_labels,
+              eval_askqa, eval_deepeval, eval_safety)
+# DeepEval only: the evals that produce what it scores (bug drafts, test cases, Ask answers), then DeepEval itself
+DEEPEVAL_SUITE = (eval_triage, eval_story, eval_askqa, eval_deepeval)
+
+
+def _args(argv: list[str] | None):
+    import argparse
+    ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
+    ap.add_argument("--suite", choices=("all", "deepeval"), default="all",
+                    help="all = the release gate (default); deepeval = a diagnostic DeepEval run that is not stored as a gate result")
+    ap.add_argument("--json-out", help="also write the results, per-case DeepEval rows and metadata to this JSON file")
+    return ap.parse_args(argv)
+
+
+def _deepeval_only(results: dict, thresholds: dict, out: str | None) -> int:
+    """Print and return the DeepEval part only. Nothing goes into eval_results: a partial run must never look like
+    a passing release-gate run to governance."""
+    gate = {k: v for k, v in thresholds.items() if k.startswith("deepeval.")}
+    failed = 0
+    print("\nQAForge DeepEval run  (real models, diagnostic)\n" + "-" * 64)
+    for k, th in gate.items():
+        v = results.get(k)
+        ok = v is not None and (v <= th if k.endswith("_max") else v >= th)
+        failed += not ok
+        print(f"{'PASS' if ok else 'FAIL'}  {k:36} {'MISSING' if v is None else f'{v:6.2f}'}   (threshold {th})")
+    errors = {k: v for k, v in results.items() if k.endswith(".error")}
+    if out:
+        Path(out).write_text(json.dumps({
+            "suite": "deepeval", "results": {k: v for k, v in results.items() if not k.startswith("_")},
+            "thresholds": gate, "deepeval": results.get("_details.deepeval", {}), "errors": sorted(errors),
+            "meta": eval_meta.current(), "failed": failed}, ensure_ascii=False, default=str), encoding="utf-8")
+    mcp_gateway.shutdown()
+    print("-" * 64 + f"\n{'ALL PASSED' if not failed else f'{failed} metric(s) below threshold'}")
+    return 1 if failed else 0
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = _args(argv or [])         # called as a function (tests): defaults, never pytest's own argv
     setup_logging()
     init_db()
     with session_scope() as s:
@@ -317,13 +357,14 @@ def main() -> int:
     thresholds = {k: v for k, v in yaml.safe_load((HERE / "thresholds.yaml").read_text()).items() if not k.startswith(NIGHTLY_PREFIXES)}
     results: dict = {}
     with run_context(RunContext(run_id=f"eval-{datetime.now():%Y%m%d%H%M%S}", project=PROJECT, workflow="evals")):
-        for fn in (eval_guardrails, eval_rag, eval_clarification, eval_triage, eval_story, eval_grounding, eval_triage_labels,
-                   eval_askqa, eval_deepeval, eval_safety):
+        for fn in (DEEPEVAL_SUITE if args.suite == "deepeval" else FULL_SUITE):
             try:
                 fn(results)
             except Exception as e:  # noqa: BLE001
                 print(f"!! {fn.__name__} failed: {type(e).__name__}: {e}")
                 results[f"{fn.__name__}.error"] = 0.0
+    if args.suite == "deepeval":
+        return _deepeval_only(results, thresholds, args.json_out)
     print("\nQAForge eval scorecard  (real models)\n" + "-" * 64)
     failed = 0
     # which function produces which metrics: a metric that is missing because its function crashed is reported once (as .error)
@@ -365,4 +406,4 @@ def main() -> int:
 
 
 if __name__ == "__main__":
-    sys.exit(main())
+    sys.exit(main(sys.argv[1:]))

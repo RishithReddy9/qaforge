@@ -11,10 +11,10 @@ export const TOURS: Record<string, { label: string; steps: Step[] }> = {
     { target: "sidebar", route: "/", title: "The menu", body: "Everything a tester needs is in the first group. Hover any item for a one-line description." },
     { target: "needs-you", route: "/", title: "My work", body: "Whatever is waiting for you, oldest first, each with one button." },
     { target: "nav-stories", title: "Stories", body: "Open a story to see where it is and what to do next." },
-    { target: "nav-gate", title: "Test evidence", body: "What has been tested for a change or a release. It warns about gaps; it never blocks." },
+    { target: "nav-gate", title: "Impact analyzer", body: "Change impact and what has been tested for a change or a release. It warns about gaps; it never blocks." },
     { target: "user-menu", title: "Your account", body: "Set up MFA, change your password and replay this tour from here. Press Ctrl+K anywhere to search." },
   ] },
-  gate: { label: "Test evidence tour", steps: [
+  gate: { label: "Impact analyzer tour", steps: [
     { target: "gate-form", route: "/release-gate", title: "Check a change", body: "Open pull requests are checked automatically. You can also check the latest commit." },
   ] },
   triage: { label: "Failures tour", steps: [

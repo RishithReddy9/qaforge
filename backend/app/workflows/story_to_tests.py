@@ -16,6 +16,7 @@ from app.agents.design_agents import Critic, RequirementsAnalyst, TestDataAgent,
 from app.core.observability import audit
 from app.db.models import CaseCodeRef, Feedback, Requirement, TestCase, TestCondition, TestDataSet
 from app.db.session import session_scope
+from app.evaluation import online
 from app.mcp_client.gateway import mcp_gateway
 from app.memory.service import add_episode, learn_from_feedback
 from app.rag.graph import link
@@ -257,6 +258,8 @@ def save_drafts(state: StoryState) -> dict:
         for d in state.get("datasets") or []:
             if not s.scalar(select(TestDataSet.id).where(TestDataSet.run_id == state["run_id"], TestDataSet.ref == d["ref"])):
                 s.add(TestDataSet(run_id=state["run_id"], ref=d["ref"], description=d["description"], records=d["records"]))
+    # online eval: a sample of drafts is scored by DeepEval in the background (idempotent across node re-runs)
+    online.sample_cases(state["project"], state["run_id"], state["ctx"]["story"], state["cases"], state.get("answers") or [], state["ctx"])
     return {"datasets": list(ds_by_ref.values())}
 
 
