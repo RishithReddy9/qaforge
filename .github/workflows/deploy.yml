@@ -40,7 +40,7 @@ jobs:
       - name: Check the tag looks like a commit SHA
         run: '[[ "$TAG" =~ ^[0-9a-f]{40}$ ]] || { echo "tag must be a 40-character commit SHA"; exit 1; }'
       - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/setup-python@v7
         with: { python-version: "3.12" }
       - name: Azure login (OIDC, no stored key)
         uses: azure/login@v2
