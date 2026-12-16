@@ -17,7 +17,7 @@ from app.auth import crypto, passwords, totp
 from app.core.config import settings
 from app.core.observability import audit
 from app.db.base import utcnow
-from app.db.models import AuditEvent, AuthSession, User
+from app.db.models import AuditEvent, AuthSession, ExternalIdentity, User
 from app.db.session import session_scope
 from app.governance.policy import policy
 
@@ -206,6 +206,8 @@ def admin_update(actor: str, username: str, role: Optional[str] = None, disabled
 
 def admin_reset_password(actor: str, username: str) -> dict:
     username = norm(username)
+    if is_entra_user(username):
+        raise AuthError(409, "This person signs in with Microsoft. Reset their password in Entra ID.", "entra_user")
     temp = passwords.temporary_password()
     with session_scope() as s:
         u = s.scalar(select(User).where(User.username == username))
@@ -423,6 +425,66 @@ def login(username: str, password: str, ip: str = "", ua: str = "") -> dict:
             u.last_login_at = now
         out = {"stage": stage, "token": token, "user": public_user(u), "must_change_password": u.must_change_password}
     audit(username, "login_success" if stage == "active" else "login_password_ok", username, {"ip": ip, "next": stage})
+    return out
+
+
+def is_entra_user(username: str) -> bool:
+    with session_scope() as s:
+        return s.scalar(select(ExternalIdentity.id).where(ExternalIdentity.username == norm(username))) is not None
+
+
+def _free_username(s, hint: str) -> str:
+    for n in range(1, 1000):
+        name = hint if n == 1 else f"{hint[:34]}-{n}"
+        if not s.scalar(select(User.id).where(User.username == name)):
+            return name
+    raise AuthError(409, "Could not choose a username for this account. Ask an admin.")
+
+
+def entra_sign_in(claims: dict, ip: str = "", ua: str = "") -> dict:
+    """A person Microsoft Entra ID has verified (claims from a validated id_token). Their role comes from the Entra app
+    roles on every sign-in; a policy.yaml assignment still wins. Never linked to an existing local account by email:
+    the link is the Entra tenant + object id, so a look-alike email cannot take over a local account."""
+    from app.auth import entra
+
+    _throttle(ip or "unknown")
+    sub, role = entra.subject(claims), entra.role_from(claims)
+    if not role:
+        audit("?", "login_failed", entra.email_of(claims) or sub, {"reason": "no QAForge app role in Entra", "ip": ip, "via": "entra"})
+        raise AuthError(403, "Your Microsoft account has no QAForge role yet. Ask an admin to assign you one in Entra ID.", "no_role")
+    created = False
+    with session_scope() as s:
+        link = s.scalar(select(ExternalIdentity).where(ExternalIdentity.subject == sub))
+        u = s.scalar(select(User).where(User.username == link.username)) if link else None
+        if u is None:
+            username = _free_username(s, entra.username_hint(claims))
+            u = User(username=username, password_hash="", created_by="entra", role=role)   # no password: local sign-in is impossible
+            s.add(u)
+            if link:
+                link.username = username
+            else:
+                link = ExternalIdentity(provider="entra", subject=sub, username=username)
+                s.add(link)
+            created = True
+        if u.disabled:
+            audit(u.username, "login_failed", u.username, {"reason": "disabled in QAForge", "ip": ip, "via": "entra"})
+            raise AuthError(403, "This account is disabled in QAForge. Ask an admin.", "disabled")
+        changes = {"role": [u.role, role]} if not created and u.role != role else {}
+        u.role = role
+        u.display_name = str(claims.get("name") or u.display_name or u.username).strip()[:120]
+        u.email = entra.email_of(claims)[:200] or u.email
+        u.password_hash, u.must_change_password = "", False                                  # in case an old row had one
+        now = utcnow()
+        u.last_login_at = link.last_login_at = now
+        s.flush()
+        token = _new_session(s, u.username, "active", "entra", ip, ua)
+        out = {"stage": "active", "token": token, "user": public_user(u), "must_change_password": False}
+        username = u.username
+    if created:
+        audit("entra", "user_created", username, {"role": role, "via": "entra"})
+    if changes:
+        audit("entra", "user_updated", username, changes)
+    audit(username, "login_success", username, {"ip": ip, "via": "entra"})
     return out
 
 

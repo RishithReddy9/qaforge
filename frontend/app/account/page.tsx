@@ -55,6 +55,7 @@ function Account() {
   };
   const end = async (id: string) => { await send(`/api/auth/sessions/${id}`, {}, "DELETE"); toast("Session ended.", "success"); load(); };
 
+  const microsoft = me.session?.amr === "entra";
   return (
     <div className="max-w-3xl">
       <PageHeader kicker="Account" title="Account and security" />
@@ -70,7 +71,11 @@ function Account() {
           </dl>
         </CardContent></Card>
 
-        {me.auth_enabled && <Card><CardHeader><CardTitle>Password</CardTitle></CardHeader><CardContent>
+        {microsoft && <Card><CardHeader><CardTitle>Password and two-step verification</CardTitle></CardHeader><CardContent>
+          <p className="text-sm text-muted-foreground">You sign in with your Microsoft work account. Your password, MFA and role are managed in Microsoft Entra ID.</p>
+        </CardContent></Card>}
+
+        {me.auth_enabled && !microsoft && <Card><CardHeader><CardTitle>Password</CardTitle></CardHeader><CardContent>
           <form onSubmit={changePw} className="max-w-sm">
             <FormError text={pwErr} />
             <Field label="Current password"><Input type="password" autoComplete="current-password" value={pw.current} onChange={(e) => setPw({ ...pw, current: e.target.value })} /></Field>
@@ -80,7 +85,7 @@ function Account() {
           </form>
         </CardContent></Card>}
 
-        {me.auth_enabled && <Card><CardHeader><CardTitle>Two-step verification</CardTitle><CardAction>{me.mfa_enabled ? <Badge variant="teal">On</Badge> : <Badge variant="amber">Off</Badge>}</CardAction></CardHeader><CardContent>
+        {me.auth_enabled && !microsoft && <Card><CardHeader><CardTitle>Two-step verification</CardTitle><CardAction>{me.mfa_enabled ? <Badge variant="teal">On</Badge> : <Badge variant="amber">Off</Badge>}</CardAction></CardHeader><CardContent>
           {codes ? (
             <div><p className="text-sm mb-2">New recovery codes. Old ones no longer work. They will not be shown again.</p>
               <div className="grid grid-cols-2 gap-2 font-mono text-sm bg-muted border border-border rounded-lg p-3 max-w-sm mb-3">{codes.map((c) => <div key={c}>{c}</div>)}</div>

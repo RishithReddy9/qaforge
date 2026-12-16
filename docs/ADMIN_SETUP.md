@@ -123,6 +123,37 @@ def pytest_collection_modifyitems(items):
 MFA is required for all roles by default. **Users** and **AI oversight → Governance & security** show sessions, lockouts and
 the audit log.
 
+### Sign in with Microsoft (Entra ID): one user list for every QAForge
+Local accounts live in each server's own database. To create people once and use them on every QAForge (your laptop, the
+Azure VM, a second team's server), let Microsoft Entra ID do the sign-in. Every installation that uses the same app
+registration accepts the same people with the same roles.
+
+1. **Azure portal → Microsoft Entra ID → App registrations → New registration.** Name `QAForge`, *Accounts in this
+   organizational directory only* (single tenant). Redirect URI, platform **Web**: `https://<your domain>/api/auth/entra/callback`.
+   Add `http://localhost:8000/api/auth/entra/callback` too if you run QAForge locally.
+2. **App roles → Create app role** three times, allowed member type *Users/Groups*, with the **values** `admin`, `lead` and
+   `tester` (the value must be exactly that).
+3. **Certificates & secrets → New client secret.** Copy the value once.
+4. **Enterprise applications → QAForge → Properties:** set *Assignment required?* to **Yes**. Then **Users and groups → Add
+   user/group** and give each person or group one of the three roles. Someone without a role cannot get in.
+5. **Conditional Access** (optional, recommended): require MFA for the QAForge app. QAForge does not ask Microsoft users for
+   its own MFA code, so MFA for these people is Entra's job.
+6. Set these in `.env` on every QAForge server and restart the API (`pip install -r backend/requirements.txt` first: it adds `pyjwt`):
+   `ENTRA_TENANT_ID` (the Directory (tenant) ID), `ENTRA_CLIENT_ID` (the Application (client) ID), `ENTRA_CLIENT_SECRET`,
+   `ENTRA_REDIRECT_URI` (the redirect URI from step 1 for *this* server). The sign-in page then shows **Sign in with Microsoft**.
+
+How it behaves:
+- The first Microsoft sign-in creates a QAForge user (username from the email before `@`). Later sign-ins find that person by
+  their Entra object id, never by email, so an existing local account with the same name is never taken over (the new user
+  gets `-2`).
+- The role is read from Entra on **every** sign-in, so change roles in Entra, not on the Users page. A name listed under
+  `roles.assignments` in `policy.yaml` still wins. Workspace membership is still given in QAForge (Setup → Assign members).
+- Microsoft users have no QAForge password; reset their password or MFA in Entra. Disabling a user on the Users page still
+  blocks them. Removing their role assignment in Entra blocks their next sign-in; sessions already open last until they
+  expire (`session_hours` in `policy.yaml`), or end them from **Users**.
+- Keep one local admin with MFA as the way in if Entra is unreachable.
+- Only one tenant: `common` or `organizations` as the tenant switch Microsoft sign-in off.
+
 ## Langfuse traces
 
 Set `LANGFUSE_BASE_URL`, `LANGFUSE_PUBLIC_KEY`, and `LANGFUSE_SECRET_KEY` in the QAForge server's environment, then restart it.

@@ -4,10 +4,10 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, HTTPException, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, RedirectResponse
 from pydantic import BaseModel
 
-from app.auth import passwords, service
+from app.auth import entra, passwords, service
 from app.auth.service import AuthError
 from app.core.config import settings
 from app.governance.policy import policy
@@ -92,7 +92,51 @@ def status() -> dict:
     ap = service.auth_policy()
     return {"auth_enabled": settings.auth_enabled, "needs_setup": settings.auth_enabled and service.needs_setup(),
             "setup_requires_token": bool(settings.bootstrap_token), "password_min_length": ap["password_min_length"],
-            "sso_proxy": settings.gov_trust_proxy_user}
+            "sso_proxy": settings.gov_trust_proxy_user, "entra": settings.auth_enabled and entra.enabled()}
+
+
+def _web(path: str) -> str:
+    return settings.frontend_origin.rstrip("/") + path
+
+
+@router.get("/entra/start")
+def entra_start() -> RedirectResponse:
+    """Sends the browser to Microsoft. A short-lived encrypted cookie holds state, nonce and the PKCE verifier."""
+    if not settings.auth_enabled or not entra.enabled():
+        return RedirectResponse(_web("/login?sso_error=not_configured"), status_code=302)
+    url, flow = entra.begin()
+    resp = RedirectResponse(url, status_code=302)
+    # SameSite=Lax: Microsoft's redirect back is a top-level GET, so the cookie comes with it
+    resp.set_cookie(entra.FLOW_COOKIE, flow, httponly=True, samesite="lax", secure=settings.cookie_secure,
+                    path="/api/auth/entra", max_age=entra.FLOW_SECONDS)
+    return resp
+
+
+@router.get("/entra/callback")
+def entra_callback(request: Request, code: str = "", state: str = "", error: str = "") -> RedirectResponse:
+    """Microsoft sends the browser back here. Only a short error code ever goes into the URL, never personal data."""
+    def back(err: str) -> RedirectResponse:
+        r = RedirectResponse(_web(f"/login?sso_error={err}"), status_code=302)
+        r.delete_cookie(entra.FLOW_COOKIE, path="/api/auth/entra")
+        return r
+
+    if not settings.auth_enabled or not entra.enabled():
+        return back("not_configured")
+    if error:                                                     # e.g. the person cancelled, or is not assigned to the app
+        return back("cancelled" if error == "access_denied" else "microsoft")
+    try:
+        claims = entra.finish(request.cookies.get(entra.FLOW_COOKIE, ""), state, code)
+        out = service.entra_sign_in(claims, _ip(request), _ua(request))
+    except entra.EntraError as e:
+        return back(e.code)
+    except AuthError as e:
+        return back(e.code or "denied")
+    resp = RedirectResponse(_web("/"), status_code=302)
+    resp.delete_cookie(entra.FLOW_COOKIE, path="/api/auth/entra")
+    ss = settings.cookie_samesite if settings.cookie_samesite in ("lax", "strict", "none") else "lax"
+    resp.set_cookie(service.COOKIE, out["token"], httponly=True, samesite=ss, secure=settings.cookie_secure or ss == "none", path="/",
+                    max_age=service.auth_policy()["session_hours"] * 3600)
+    return resp
 
 
 @router.post("/setup")

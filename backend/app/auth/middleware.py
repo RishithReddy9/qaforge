@@ -11,7 +11,8 @@ from starlette.responses import JSONResponse
 from app.auth import service
 from app.core.config import settings
 
-OPEN = {"/api/auth/status", "/api/auth/login", "/api/auth/setup"}
+OPEN = {"/api/auth/status", "/api/auth/login", "/api/auth/setup",
+        "/api/auth/entra/start", "/api/auth/entra/callback"}         # Microsoft sign-in: both are top-level GET navigations
 ANY_STAGE = {"/api/auth/me", "/api/auth/logout"}            # a half-signed-in session may call these
 # ... and only these MFA steps: /mfa/disable and /mfa/recovery-codes need a fully signed-in session
 MFA_STEPS = {"/api/auth/mfa/verify", "/api/auth/mfa/setup", "/api/auth/mfa/enable"}

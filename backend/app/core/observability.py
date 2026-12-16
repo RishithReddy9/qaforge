@@ -209,6 +209,7 @@ def _get_otel():
         if _otel_tracer is not None:
             return _otel_tracer
         try:
+            from opentelemetry import trace
             from opentelemetry.sdk.resources import Resource
             from opentelemetry.sdk.trace import TracerProvider
             from opentelemetry.sdk.trace.export import BatchSpanProcessor
@@ -225,6 +226,8 @@ def _get_otel():
                 else:
                     export_state[name] = "exporting"
                     started = True
+            if started and isinstance(trace.get_tracer_provider(), trace.ProxyTracerProvider):
+                trace.set_tracer_provider(provider)
             _otel_tracer = provider.get_tracer("qaforge") if started else False
         except ImportError as error:
             for name in exporters:

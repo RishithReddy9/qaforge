@@ -8,7 +8,7 @@ export type Me = {
   permissions: { gates: Record<string, boolean>; admin_actions: boolean; governance_approvers: boolean; onboarding_approvers: boolean; release_approvers: boolean; manage_users: boolean };
   session?: { id: string; expires_at: string; amr: string };
 };
-export type AuthStatus = { auth_enabled: boolean; needs_setup: boolean; setup_requires_token: boolean; password_min_length: number; sso_proxy: boolean };
+export type AuthStatus = { auth_enabled: boolean; needs_setup: boolean; setup_requires_token: boolean; password_min_length: number; sso_proxy: boolean; entra?: boolean };
 
 type Ctx = {
   ready: boolean; status: AuthStatus | null; me: Me | null; refresh: () => Promise<Me | null>; logout: () => Promise<void>;

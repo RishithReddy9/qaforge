@@ -574,6 +574,18 @@ class AuthSession(Base):
     expires_at: Mapped[datetime] = mapped_column(DateTime)
 
 
+class ExternalIdentity(Base):
+    """Links a QAForge user to an account in an identity provider (Microsoft Entra ID). Matched on the provider's
+    immutable ids (tenant + object id), never on email or display name, which the directory lets people change."""
+    __tablename__ = "external_identities"
+    id: Mapped[str] = _id("xid_")
+    provider: Mapped[str] = mapped_column(String(20), default="entra")
+    subject: Mapped[str] = mapped_column(String(120), unique=True, index=True)   # "<provider>:<tenant id>:<object id>"
+    username: Mapped[str] = mapped_column(String(80), index=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime, default=utcnow)
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime, nullable=True)
+
+
 # ------------------------------------------------------------------------------------------------ workspaces
 class Workspace(Base):
     """One team's slice of QAForge: a Jira project and everything that belongs with it, saved together.
