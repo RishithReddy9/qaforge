@@ -81,7 +81,7 @@ jobs:
           python scripts/ci/scorecard.py "$RUNNER_TEMP/evals.log" --json "$RUNNER_TEMP/scorecard.json" --md "$RUNNER_TEMP/scorecard.md" \
             --baseline "$RUNNER_TEMP/baseline/scorecard.json" --header "Commit \`${GITHUB_SHA::7}\` · [job log]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID)"
           cat "$RUNNER_TEMP/scorecard.md" >> "$GITHUB_STEP_SUMMARY"
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         if: always()
         with:
           name: eval-scorecard
