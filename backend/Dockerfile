@@ -2,7 +2,8 @@
 FROM python:3.12-slim
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 # git is needed: the code tool creates branches and pushes them
-RUN apt-get update && apt-get install -y --no-install-recommends git ca-certificates nodejs npm && rm -rf /var/lib/apt/lists/*
+# upgrade: the base image lags behind Debian's security fixes, and the release scan fails on fixable HIGH/CRITICAL
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends git ca-certificates nodejs npm && rm -rf /var/lib/apt/lists/*
 RUN npm install --ignore-scripts --prefix /opt/qaforge-validator typescript@5.9.3
 ENV QAFORGE_TYPESCRIPT_COMPILER=/opt/qaforge-validator/node_modules/typescript
 WORKDIR /app

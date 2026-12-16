@@ -2,9 +2,10 @@
 # Runs ON the VM (as root, via `az vm run-command`). Expects: REGISTRY, TAG, DEPLOY_DIR, ACR_NAME in the environment,
 # and the compose files already unpacked into $DEPLOY_DIR by the wrapper. Never touches $DEPLOY_DIR/.env except two release lines.
 set -euo pipefail
+export HOME="${HOME:-/root}"                 # run-command does not always set it; az and docker login need it
 cd "$DEPLOY_DIR"
-[ -f .env ] || { echo ".env missing in $DEPLOY_DIR: finish docs/AZURE_DEPLOYMENT.md section 5 first"; exit 1; }
-command -v az >/dev/null || { echo "Azure CLI missing on the VM: see docs/PIPELINE_SETUP.md step 9"; exit 1; }
+[ -f .env ] || { echo ".env missing in $DEPLOY_DIR: see docs/PIPELINE_SETUP.md, part 4"; exit 1; }
+command -v az >/dev/null || { echo "Azure CLI missing on the VM: see docs/PIPELINE_SETUP.md, part 3"; exit 1; }
 
 az login --identity --output none            # the VM's managed identity (AcrPull). No password anywhere.
 az acr login --name "$ACR_NAME" --output none
