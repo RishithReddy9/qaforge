@@ -118,3 +118,14 @@ how many cases passed, judge errors, and every case with the judge's reason.
 - Judging can never fail or slow down the work it scores; a judge failure is stored as an error row.
 - **Evals → Online evals** shows per-metric live averages, pass rates, a daily trend, the gap to the latest offline
   release-gate value (drift), and the lowest live scores with links to their runs.
+
+### Automation eval
+
+`eval_automation` (in the full eval suite) generates unit tests for the PAY-412 cases and runs them twice: on a copy of
+`sample-app` with its planted bugs fixed, and on copies with one planted bug each (refund limit 5 instead of 3, rounding
+down instead of half-up; `evals/golden/automation_pay412.json`). Gate metrics in `evals/thresholds.yaml`:
+`automation.static_pass_rate`, `automation.pass_on_correct` (tests pass when the app follows the story) and
+`automation.bug_detection` (each planted bug makes a test fail). It executes model-written code, so it runs only in CI
+(`CI=true`, a throw-away runner) or when `EVAL_RUN_GENERATED=1` is set on purpose; elsewhere it is left out of the gate
+with a warning. Its environment carries no keys or tokens.
+
