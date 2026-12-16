@@ -115,9 +115,7 @@ def test_new_evals_run_and_every_metric_they_produce_has_a_threshold():
 
 def test_a_missing_metric_fails_the_gate(monkeypatch, capsys):
     ev = _load_evals()
-    monkeypatch.setattr(ev, "eval_guardrails", lambda r: None)       # produces nothing: its thresholds must show up as MISSING, not pass silently
-    for name in ("eval_rag", "eval_clarification", "eval_triage", "eval_story", "eval_grounding", "eval_triage_labels", "eval_askqa", "eval_deepeval", "eval_safety"):
-        monkeypatch.setattr(ev, name, lambda r: None)
+    monkeypatch.setattr(ev, "FULL_SUITE", ())  # An empty suite must fail the gate without invoking optional evaluators.
     assert ev.main() == 1
     out = capsys.readouterr().out
     assert "MISSING" in out and "guardrails.injection_detected" in out and "foundry." not in out

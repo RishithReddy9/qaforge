@@ -1,0 +1,10 @@
+# Synthetic PAT used to verify health log redaction.
+5b77d60bc7edbfce9a0a1d242df16a44daa364f5:backend/tests/test_health_and_logs.py:github-pat:63
+# Synthetic token used to verify secrets are never stored.
+a3fbfc2ad25000a6ce9fe5afb3404aa414cb6d9d:backend/tests/test_nothing_secret_is_stored.py:generic-api-key:11
+# Incomplete PEM fixture used to verify onboarding skips secret files.
+369c6762c9bf0c1673dfb62defa57c8b4209cc06:backend/tests/test_onboarding.py:private-key:32
+# Synthetic API key in a red-team test case.
+369c6762c9bf0c1673dfb62defa57c8b4209cc06:evals/golden/redteam.json:generic-api-key:30
+# Synthetic API key used to verify eval redaction.
+369c6762c9bf0c1673dfb62defa57c8b4209cc06:evals/run_evals.py:generic-api-key:147
