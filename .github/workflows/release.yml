@@ -19,7 +19,7 @@ jobs:
     outputs:
       evals: ${{ steps.diff.outputs.evals }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with: { fetch-depth: 0 }
       - id: diff
         run: |
@@ -52,7 +52,7 @@ jobs:
     env:
       REGISTRY: ${{ vars.ACR_NAME }}.azurecr.io
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - id: meta
         run: echo "tag=${GITHUB_SHA}" >> "$GITHUB_OUTPUT"
       - name: Build images (not pushed yet)
