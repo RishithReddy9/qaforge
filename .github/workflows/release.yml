@@ -25,7 +25,8 @@ jobs:
         run: |
           before="${{ github.event.before }}"
           if [ -z "$before" ] || [ "$before" = "0000000000000000000000000000000000000000" ] || ! git cat-file -e "$before" 2>/dev/null; then echo "evals=true" >> "$GITHUB_OUTPUT"; exit 0; fi
-          if git diff --name-only "$before" "$GITHUB_SHA" | grep -qE '^(backend/app/(agents|llm)/|evals/|backend/app/governance/policy\.yaml)'; then
+          # keep this list the same as `on.pull_request.paths` in evals.yml
+          if git diff --name-only "$before" "$GITHUB_SHA" | grep -qE '^(backend/app/(agents|llm|guardrails|safety|rag|workflows|mcp_client)/|evals/|backend/app/governance/policy\.yaml$|\.github/workflows/evals\.yml$|scripts/ci/(kv_env\.sh|scorecard\.py)$)'; then
             echo "evals=true" >> "$GITHUB_OUTPUT"
           else
             echo "evals=false" >> "$GITHUB_OUTPUT"
@@ -39,9 +40,9 @@ jobs:
 
   build:
     name: Build, scan, push
-    needs: [checks, evals]
-    # run when evals passed or were not needed; never when checks or evals failed
-    if: ${{ !cancelled() && needs.checks.result == 'success' && (needs.evals.result == 'success' || needs.evals.result == 'skipped') }}
+    needs: [checks, changes, evals]
+    # run when evals passed or were not needed; never when checks or evals failed, or when we could not tell whether evals were needed
+    if: ${{ !cancelled() && needs.checks.result == 'success' && needs.changes.result == 'success' && (needs.evals.result == 'success' || needs.evals.result == 'skipped') }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
     permissions:
@@ -79,6 +80,8 @@ jobs:
 
   staging:
     needs: build
+    # Without an explicit condition GitHub skips this job whenever evals were skipped (a skipped job anywhere upstream).
+    if: ${{ !cancelled() && needs.build.result == 'success' }}
     uses: ./.github/workflows/deploy.yml
     with: { environment: staging, tag: "${{ needs.build.outputs.tag }}" }
     permissions: { contents: read, id-token: write }
@@ -86,6 +89,7 @@ jobs:
   production:
     # The "production" GitHub Environment has required reviewers: this job waits there until a person approves.
     needs: [build, staging]
+    if: ${{ !cancelled() && needs.build.result == 'success' && needs.staging.result == 'success' }}
     uses: ./.github/workflows/deploy.yml
     with: { environment: production, tag: "${{ needs.build.outputs.tag }}" }
     permissions: { contents: read, id-token: write }

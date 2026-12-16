@@ -1,5 +1,7 @@
 # Deploying QAForge on Azure (first deployment, one server)
 
+> **Deploying with the pipeline? Do not follow this page.** Follow [PIPELINE_SETUP.md](PIPELINE_SETUP.md) instead: it starts from zero and the pipeline does the first deployment. This page is for deploying by hand.
+
 This is the simplest safe setup for a first deployment: **one Linux virtual machine** running three containers (web UI, API, and a proxy that provides HTTPS). It matches how QAForge is built today: SQLite databases on a disk, background workflows inside the API process, and tool servers started as child processes. All of these need exactly one API instance with a persistent disk.
 
 > Not tested end to end: the Dockerfiles and compose file were written and checked for syntax, but I could not run Docker where they were written. Expect to fix a small thing or two on the first build. The troubleshooting section lists the likely ones.
