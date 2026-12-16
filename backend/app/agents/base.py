@@ -48,8 +48,16 @@ class BaseAgent:
                 raise AgentDisabled(f"Agent '{self.name}' is disabled by an admin (kill switch)")
 
     # --------------------------------------------------------------------------- run record
+    def _check_cancelled(self) -> None:
+        rid = current_run_id()
+        if rid:
+            from app.workflows.engine import RunCancelled, is_cancelled
+            if is_cancelled(rid):
+                raise RunCancelled(rid)
+
     @contextmanager
     def agent_run(self, label: str = "") -> Iterator[dict]:
+        self._check_cancelled()
         self._check_enabled()
         ctx = current_run.get()
         if ctx:
@@ -72,7 +80,10 @@ class BaseAgent:
                       version=self.spec.version):
                 yield acc
         except Exception as e:
-            status, err = "error", f"{type(e).__name__}: {e}"[:1000]
+            if type(e).__name__ == "RunCancelled":
+                status, err = "cancelled", ""
+            else:
+                status, err = "error", f"{type(e).__name__}: {e}"[:1000]
             raise
         finally:
             _acc.reset(tok)
@@ -99,6 +110,7 @@ class BaseAgent:
 
     def ask(self, schema: Type[T], user: str, hint: dict, *, prompt: Optional[str] = None, extra_system: str = "",
             tier: Optional[str] = None, sensitive: bool = False, max_tokens: int = 12000) -> T:
+        self._check_cancelled()
         res = gateway.complete(tier=tier or self.spec.model_tier, agent=self.name, schema=schema,
                                sensitive=sensitive, inputs=hint, max_tokens=max_tokens,
                                messages=[{"role": "system", "content": self.system(prompt, extra_system)},
@@ -114,6 +126,7 @@ class BaseAgent:
 
     # ------------------------------------------------------------------------- tools / RAG
     def tool(self, logical: str, args: Optional[dict] = None, approval_id: Optional[str] = None) -> Any:
+        self._check_cancelled()
         return mcp_gateway.call(self.name, logical, args or {}, approval_id=approval_id)
 
     def try_tool(self, logical: str, args: Optional[dict] = None, default: Any = None) -> Any:

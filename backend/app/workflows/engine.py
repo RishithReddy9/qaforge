@@ -22,9 +22,28 @@ log = logging.getLogger("qaforge.workflow")
 
 _executor = ThreadPoolExecutor(max_workers=4, thread_name_prefix="wf")
 _run_locks: dict[str, threading.Lock] = {}
+_cancel_lock = threading.Lock()
+_cancelled: set[str] = set()
 _checkpointer: Optional[SqliteSaver] = None
 _graphs: dict[str, Any] = {}
 _builders: dict[str, Callable] = {}
+
+
+class RunCancelled(Exception):
+    """Raised inside a running workflow node when a user terminates the run."""
+
+
+def is_cancelled(run_id: str) -> bool:
+    with _cancel_lock:
+        if run_id in _cancelled:
+            return True
+    with session_scope() as s:
+        wr = s.get(WorkflowRun, run_id)
+        if wr is not None and wr.status == "cancelled":
+            with _cancel_lock:
+                _cancelled.add(run_id)
+            return True
+    return False
 
 
 def checkpointer() -> SqliteSaver:
@@ -52,13 +71,17 @@ def graph(name: str):
 def gate(state: dict, gate_type: str, title: str, payload: dict, tools: Optional[list[str]] = None) -> tuple[Any, str]:
     """Pause the workflow for a human decision. Idempotent across LangGraph's node re-execution on resume:
     the approval id is derived from the node's input state."""
+    if is_cancelled(state["run_id"]):
+        raise RunCancelled(state["run_id"])
     seq = (state.get("gate_counts") or {}).get(gate_type, 0)
     apr_id = f"apr_{state['run_id']}_{gate_type}_{seq}"
     with session_scope() as s:
+        wr = s.get(WorkflowRun, state["run_id"])
+        if wr and wr.status == "cancelled":
+            raise RunCancelled(state["run_id"])
         if s.get(Approval, apr_id) is None:
             s.add(Approval(id=apr_id, run_id=state["run_id"], gate=gate_type, title=title,
                            payload={**payload, "tools": tools or []}))
-            wr = s.get(WorkflowRun, state["run_id"])
             if wr:
                 wr.status, wr.current_step = "waiting_approval", f"gate:{gate_type}"
     decision = interrupt({"approval_id": apr_id, "gate": gate_type})
@@ -72,9 +95,13 @@ def bump(state: dict, gate_type: str) -> dict:
 
 
 def set_step(run_id: str, step: str) -> None:
+    if is_cancelled(run_id):
+        raise RunCancelled(run_id)
     with session_scope() as s:
         wr = s.get(WorkflowRun, run_id)
         if wr:
+            if wr.status == "cancelled":
+                raise RunCancelled(run_id)
             wr.current_step, wr.status = step, "running"
 
 
@@ -116,6 +143,8 @@ def resume(run_id: str, approval_id: str, decision: dict, user: str = "tester", 
         a.decision, a.decided_by, a.decided_at = decision, user, utcnow()
         payload_seen = dict(a.payload or {})
         wr = s.get(WorkflowRun, run_id)
+        if wr is None or wr.status == "cancelled":
+            raise ValueError("Run was terminated")
         workflow, project = wr.workflow, wr.project
         wr.status = "running"
     approvals.seal(approval_id, payload_seen, decision)
@@ -143,22 +172,66 @@ def _execute(workflow: str, run_id: str, project: str, payload: Any, user: str) 
                 if snap.next:
                     status = "waiting_approval"
                 result = {k: v for k, v in (out or {}).items() if k in ("summary", "outcome")}
+            except RunCancelled:
+                status, err = "cancelled", ""
             except Exception as e:  # noqa: BLE001
                 log.exception("workflow %s failed", run_id)
                 status, err = "failed", f"{type(e).__name__}: {e}"[:2000]
         with session_scope() as s:
-            wr = s.get(WorkflowRun, run_id)
-            wr.status, wr.error = status, err
-            wr.tokens, wr.steps = ctx.tokens_used, ctx.steps
             from sqlalchemy import func, select
             from app.db.models import LLMCall
+            wr = s.get(WorkflowRun, run_id)
+            if wr.status == "cancelled" or is_cancelled(run_id):
+                status, err = "cancelled", ""
+                for a in s.scalars(select(Approval).where(Approval.run_id == run_id, Approval.status == "pending")):
+                    a.status, a.decided_at = "cancelled", wr.ended_at or utcnow()
+            wr.status, wr.error = status, err
+            wr.tokens, wr.steps = ctx.tokens_used, ctx.steps
             wr.cost_usd = s.scalar(select(func.coalesce(func.sum(LLMCall.cost_usd), 0.0)).where(LLMCall.run_id == run_id)) or 0.0
-            if result:
+            if result and status != "cancelled":
                 wr.result = {**(wr.result or {}), **result}
-            if status in ("completed", "failed"):
-                wr.ended_at = utcnow()
-                wr.current_step = "done" if status == "completed" else wr.current_step
+            if status in ("completed", "failed", "cancelled"):
+                wr.ended_at = wr.ended_at or utcnow()
+                if status == "completed":
+                    wr.current_step = "done"
+                elif status == "cancelled":
+                    wr.current_step = "terminated"
         audit("orchestrator", f"workflow_{status}", workflow, {"error": err} if err else {}, run_id=run_id)
+
+
+def terminate(run_id: str, user: str = "tester") -> dict:
+    """Stop a running or waiting_approval workflow run and clear its pending approvals and draft cases."""
+    from sqlalchemy import select
+    from app.db.models import AgentRun, TestCase
+    with _cancel_lock:
+        _cancelled.add(run_id)
+    now = utcnow()
+    cancelled_approvals = 0
+    with session_scope() as s:
+        wr = s.get(WorkflowRun, run_id)
+        if wr is None:
+            raise KeyError(run_id)
+        if wr.status not in ("running", "waiting_approval"):
+            raise ValueError(f"Run is already {wr.status}")
+        workflow, subject = wr.workflow, wr.subject
+        wr.status = "cancelled"
+        wr.current_step = "terminated"
+        wr.error = ""
+        wr.ended_at = now
+        wr.result = {**(wr.result or {}), "outcome": "terminated", "terminated_by": user}
+        for a in s.scalars(select(Approval).where(Approval.run_id == run_id, Approval.status == "pending")):
+            a.status = "cancelled"
+            a.decision = {"status": "cancelled", "terminated_by": user}
+            a.decided_by = user
+            a.decided_at = now
+            cancelled_approvals += 1
+        for ar in s.scalars(select(AgentRun).where(AgentRun.run_id == run_id, AgentRun.status == "running")):
+            ar.status = "cancelled"
+            ar.ended_at = now
+        for tc in s.scalars(select(TestCase).where(TestCase.run_id == run_id, TestCase.status == "draft")):
+            tc.status = "cancelled"
+    audit(user, "workflow_terminated", f"{workflow}:{subject}", {"cancelled_approvals": cancelled_approvals}, run_id=run_id)
+    return {"ok": True, "run_id": run_id, "status": "cancelled", "cancelled_approvals": cancelled_approvals}
 
 
 def recover_interrupted() -> int:

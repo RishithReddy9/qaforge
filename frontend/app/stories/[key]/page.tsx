@@ -1,8 +1,11 @@
 "use client";
 import Link from "next/link";
-import { use, useState } from "react";
+import { use, useContext, useState } from "react";
 import { useRouter } from "next/navigation";
+import { cn } from "@/lib/utils";
 import { currentUser, fmtDate, send } from "../../lib/api";
+import { PendingApprovals } from "../../lib/approvals";
+import { ActiveRuns, terminateRun, workflowLabel } from "../../lib/runs";
 import Assumptions from "./Assumptions";
 import { StoryPath } from "../../components/StoryPath";
 import { useMay } from "../../lib/auth";
@@ -10,7 +13,7 @@ import { AutomateButton, AutomationBadge } from "../../components/Automation";
 import { useToast } from "../../lib/toast";
 import { usePoll } from "../../lib/usePoll";
 import { Badge } from "@/components/ui/badge";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Empty, ErrorNote, PageHeader, Status } from "../../components/qf";
@@ -22,27 +25,75 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
   const { data: cov } = usePoll<any>(`/api/coverage/${key}`, 5000, () => true);
   const { data: library } = usePoll<any>("/api/tests", 8000, () => true);
   const [busy, setBusy] = useState(false);
+  const [terminating, setTerminating] = useState(false);
   const { toast } = useToast();
+  const { reload: reloadActiveRuns } = useContext(ActiveRuns);
+  const { reload: reloadApprovals } = useContext(PendingApprovals);
   const admin = useMay("admin_actions");
 
   const start = async () => {
     setBusy(true);
     try {
       const r = await send(`/api/stories/${key}/generate`, { user: currentUser() });
+      reloadActiveRuns();
       router.push(`/runs/${r.run_id}`);
     } catch (e: any) { toast(e.message, "error"); setBusy(false); }
+  };
+
+  const stopRun = async (runId: string) => {
+    setTerminating(true);
+    try {
+      await terminateRun(runId);
+      toast("Run terminated.", "success");
+      await reload();
+      reloadActiveRuns();
+      reloadApprovals?.();
+    } catch (e: any) { toast(e.message, "error"); } finally { setTerminating(false); }
   };
 
   const issue = data?.issue;
   const req = data?.requirement;
   const mine: any[] = (library?.cases || []).filter((c: any) => c.story?.key === key);
+  const runs: any[] = data?.runs || [];
+  const activeStoryRun = runs.find((r: any) => r.workflow === "story_to_tests" && (r.status === "running" || r.status === "waiting_approval"));
+  const activeAnyRun = runs.find((r: any) => r.status === "running" || r.status === "waiting_approval");
   return (
     <div>
       <PageHeader title={<>{key} · {issue?.summary || ""}</>} kicker="Story workspace">
-        <Button variant={mine.length ? "outline" : "default"} onClick={start} disabled={busy}>{busy ? "Starting…" : "Generate test cases"}</Button>
+        {activeStoryRun && (
+          <Link href={`/runs/${activeStoryRun.id}`} className={buttonVariants()}>
+            {activeStoryRun.status === "waiting_approval" ? "Resume review" : "View current run"}
+          </Link>
+        )}
+        <Button variant={mine.length || activeStoryRun ? "outline" : "default"} onClick={start}
+          disabled={busy || activeStoryRun?.status === "running"}
+          title={activeStoryRun?.status === "running" ? "Test generation is already running for this story" : undefined}>
+          {busy ? "Starting…" : activeStoryRun?.status === "running" ? "Generating…" : activeStoryRun ? "New run" : "Generate test cases"}
+        </Button>
         <AutomateButton storyKey={key} cases={mine} />
       </PageHeader>
       <ErrorNote error={error} />
+      {activeAnyRun && (
+        <div role="status" className={cn("mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm",
+          activeAnyRun.status === "waiting_approval" ? "border-amber/40 bg-amber-soft text-amber" : "border-primary/30 bg-primary-soft text-primary")}>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className={cn("size-2 shrink-0 rounded-full qf-pulse", activeAnyRun.status === "waiting_approval" ? "bg-amber" : "bg-primary")} aria-hidden />
+            <span className="font-semibold capitalize">{workflowLabel(activeAnyRun.workflow)}</span>
+            <Status s={activeAnyRun.status} />
+            {activeAnyRun.status === "running" && activeAnyRun.current_step && (
+              <span className="text-xs opacity-80">step: {activeAnyRun.current_step}</span>
+            )}
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href={`/runs/${activeAnyRun.id}`} className={buttonVariants({ size: "sm" })}>
+              {activeAnyRun.status === "waiting_approval" ? "Open & decide" : "Watch progress"}
+            </Link>
+            <Button size="sm" variant="danger" disabled={terminating} onClick={() => stopRun(activeAnyRun.id)}>
+              {terminating ? "Terminating…" : "Terminate"}
+            </Button>
+          </div>
+        </div>
+      )}
       <StoryPath storyKey={key} />
       {mine.length > 0 && (
         <Card className="mb-5"><CardHeader><CardTitle>{`Published test cases (${mine.length})`}</CardTitle></CardHeader><CardContent>
@@ -126,7 +177,8 @@ export default function StoryWorkspace({ params }: { params: Promise<{ key: stri
               <Table><TableHeader><TableRow><TableHead>Details</TableHead><TableHead>Status</TableHead><TableHead>Started</TableHead></TableRow></TableHeader><TableBody>
                 {data.runs.map((r: any) => (
                   <TableRow key={r.id}><TableCell className="py-2 pr-2"><Link className="text-primary text-xs font-mono" href={`/runs/${r.id}`}>{admin ? r.id : "Open"}</Link></TableCell>
-                    <TableCell className="pr-2"><Status s={r.status} /></TableCell><TableCell className="text-xs text-muted-foreground">{fmtDate(r.started_at)}</TableCell></TableRow>
+                    <TableCell className="pr-2"><div className="flex items-center gap-1.5"><Status s={r.status} />{(r.status === "running" || r.status === "waiting_approval") && <Button size="xs" variant="danger" disabled={terminating} onClick={() => stopRun(r.id)}>Terminate</Button>}</div></TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{fmtDate(r.started_at)}</TableCell></TableRow>
                 ))}
               </TableBody></Table>
             )}

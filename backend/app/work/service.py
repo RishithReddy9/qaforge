@@ -41,7 +41,8 @@ def _hash(r: Requirement) -> str:
 
 def _changed(s, r: Requirement) -> bool:
     """True when the story text differs from what its newest test cases were designed from."""
-    run_id = s.scalar(select(TestCase.run_id).where(TestCase.requirement_id == r.id).order_by(TestCase.created_at.desc()).limit(1))
+    run_id = s.scalar(select(TestCase.run_id).where(TestCase.requirement_id == r.id, TestCase.status != "cancelled")
+                      .order_by(TestCase.created_at.desc()).limit(1))
     if run_id is None:
         return False
     snap = s.get(StorySnapshot, (r.project, r.external_id))
@@ -58,7 +59,7 @@ def story_status(project: str, key: str) -> dict:
             raise KeyError(key)
         waiting = set(s.scalars(select(Approval.gate).join(WorkflowRun, WorkflowRun.id == Approval.run_id)
                                 .where(Approval.status == "pending", WorkflowRun.project == project, WorkflowRun.subject == key)))
-        cases = list(s.scalars(select(TestCase).where(TestCase.requirement_id == r.id)))
+        cases = list(s.scalars(select(TestCase).where(TestCase.requirement_id == r.id, TestCase.status != "cancelled")))
         published = [c for c in cases if c.status == "published"]
         automated = set(s.scalars(select(CaseAutomation.case_id).where(CaseAutomation.project == project)))
         if "clarify" in waiting:

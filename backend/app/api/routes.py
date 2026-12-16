@@ -79,7 +79,8 @@ def stories() -> list[dict]:
     project = wsx.current()
     with session_scope() as s:
         reqs = s.scalars(select(Requirement).where(Requirement.project == project).order_by(Requirement.external_id)).all()
-        runs = s.scalars(select(WorkflowRun).where(WorkflowRun.workflow == "story_to_tests", WorkflowRun.project == project)
+        runs = s.scalars(select(WorkflowRun).where(WorkflowRun.workflow == "story_to_tests", WorkflowRun.project == project,
+                                                   WorkflowRun.status != "cancelled")
                          .order_by(WorkflowRun.started_at.desc())).all()
         latest = {}
         for r in runs:
@@ -186,7 +187,8 @@ def automate_story(key: str, body: AutomateReq, request: Request) -> dict:
 def coverage(key: str) -> dict:
     with session_scope() as s:
         r = _requirement(s, key)
-        run = s.scalar(select(WorkflowRun).where(WorkflowRun.subject == key, WorkflowRun.workflow == "story_to_tests")
+        run = s.scalar(select(WorkflowRun).where(WorkflowRun.subject == key, WorkflowRun.workflow == "story_to_tests",
+                                                 WorkflowRun.status != "cancelled")
                        .order_by(WorkflowRun.started_at.desc()))
         conds = s.scalars(select(TestCondition).where(TestCondition.run_id == run.id)).all() if run else []
         cases = s.scalars(select(TestCase).where(TestCase.run_id == run.id)).all() if run else []
@@ -210,13 +212,50 @@ def coverage(key: str) -> dict:
 
 # --------------------------------------------------------------------------------- runs
 @router.get("/runs")
-def runs(workflow: Optional[str] = None, limit: int = 50) -> list[dict]:
+def runs(workflow: Optional[str] = None, active: bool = False, limit: int = 50) -> list[dict]:
     project = wsx.current()
     with session_scope() as s:
-        q = select(WorkflowRun).where(WorkflowRun.project == project).order_by(WorkflowRun.started_at.desc()).limit(max(1, min(limit, 200)))
+        q = select(WorkflowRun).where(WorkflowRun.project == project)
         if workflow:
             q = q.where(WorkflowRun.workflow == workflow)
+        if active:
+            q = q.where(WorkflowRun.status.in_(("running", "waiting_approval")))
+        q = q.order_by(WorkflowRun.started_at.desc()).limit(max(1, min(limit, 200)))
         return [_row(r) for r in s.scalars(q)]
+
+
+def _can_terminate(user: str, wr: WorkflowRun) -> tuple[bool, str]:
+    from app.governance.roles import enforced, person, role_of
+    if not enforced():
+        return True, ""
+    role = role_of(user)
+    if role in ("lead", "admin") or (wr.created_by and person(user) == person(wr.created_by)):
+        return True, ""
+    return False, f"role '{role}' may only terminate runs they started"
+
+
+@router.post("/runs/terminate-all")
+def terminate_all_runs(request: Request) -> dict:
+    from app.governance.roles import resolve_user
+    user = resolve_user(request)
+    project = wsx.current()
+    with session_scope() as s:
+        active = list(s.scalars(select(WorkflowRun).where(
+            WorkflowRun.project == project, WorkflowRun.status.in_(("running", "waiting_approval"))
+        ).order_by(WorkflowRun.started_at.desc())))
+    allowed = [wr.id for wr in active if _can_terminate(user, wr)[0]]
+    if active and not allowed:
+        why = _can_terminate(user, active[0])[1]
+        audit(user, "authorization_denied", "terminate_all_runs", {"reason": why})
+        raise HTTPException(403, why)
+    done = []
+    for run_id in allowed:
+        try:
+            engine.terminate(run_id, user=user)
+            done.append(run_id)
+        except (KeyError, ValueError):
+            pass
+    return {"ok": True, "terminated": len(done), "run_ids": done}
 
 
 @router.get("/runs/{run_id}")
@@ -248,6 +287,24 @@ def _cases(s, run_id: str) -> list[dict]:
         refs.setdefault(r.case_key, []).append({"path": r.path, "start_line": r.start_line, "end_line": r.end_line, "symbol": r.symbol})
     return [{**_row(c), "code_refs": refs.get(c.case_key, [])}
             for c in s.scalars(select(TestCase).where(TestCase.run_id == run_id).order_by(TestCase.case_key))]
+
+
+@router.post("/runs/{run_id}/terminate")
+def terminate_run(run_id: str, request: Request) -> dict:
+    from app.governance.roles import resolve_user
+    user = resolve_user(request)
+    with session_scope() as s:
+        wr = _run_in_scope(s, run_id)
+        ok, why = _can_terminate(user, wr)
+    if not ok:
+        audit(user, "authorization_denied", run_id, {"reason": why})
+        raise HTTPException(403, why)
+    try:
+        return engine.terminate(run_id, user=user)
+    except KeyError:
+        raise HTTPException(404, "Workflow run not found")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
 
 
 @router.get("/runs/{run_id}/trace")

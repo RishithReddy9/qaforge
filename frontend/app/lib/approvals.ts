@@ -14,7 +14,7 @@ export type Approval = {
 };
 
 export const APPROVAL_POLL_MS = 15000;
-export const PendingApprovals = createContext<{ data: Approval[] | null; error: string | null }>({
+export const PendingApprovals = createContext<{ data: Approval[] | null; error: string | null; reload?: () => void }>({
   data: null,
   error: null,
 });

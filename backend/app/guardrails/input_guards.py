@@ -9,6 +9,7 @@ from typing import Iterable
 
 from app.core.config import settings
 from app.core.observability import guardrail_event
+from app.governance.policy import pii_allow_names
 from app.safety import azure_guardrails, nemo
 
 
@@ -95,6 +96,8 @@ class PiiRedactor:
                 analyzer, anonymizer = _presidio()
                 result = analyzer.analyze(text=out, language="en", entities=["PERSON", "LOCATION", "EMAIL_ADDRESS",
                                           "PHONE_NUMBER", "CREDIT_CARD", "IP_ADDRESS", "IBAN_CODE", "US_SSN", "US_PASSPORT"])
+                allowed = pii_allow_names()        # synthetic test-user handles (governance/policy.yaml)
+                result = [r for r in result if not (r.entity_type == "PERSON" and out[r.start:r.end].strip().lower() in allowed)]
                 if result:
                     out = anonymizer.anonymize(text=out, analyzer_results=result).text
                     findings["PRESIDIO"] = len(result)

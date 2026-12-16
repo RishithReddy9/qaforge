@@ -79,6 +79,9 @@ export function DescribeStep({ workspaces, selected, onSaved }: { workspaces: { 
   ] : (cur?.gaps || []);
   const addModule = () => set(["modules"], [...(p.modules || []), { name: "", path: "", description: "", risk: "low" }]);
   const removeModule = (idx: number) => set(["modules"], (p.modules || []).filter((_: any, i: number) => i !== idx));
+  const users: any[] = p.test_users || [];
+  const setAuth = (k: string, v: string) => set(["auth"], { type: "unknown", notes: "", ...(p.auth || {}), [k]: v });
+  const setUser = (i: number, k: string, v: string) => set(["test_users"], users.map((u, j) => (j === i ? { ...u, [k]: v } : u)));
 
   return (
     <div className="space-y-4">
@@ -162,6 +165,39 @@ export function DescribeStep({ workspaces, selected, onSaved }: { workspaces: { 
                 </TableRow>
               ))}
             </TableBody></Table>
+            <div className="mt-6 space-y-3 border-t pt-4" aria-labelledby="signin-heading">
+              <div id="signin-heading" className="text-sm font-semibold text-heading">How tests sign in</div>
+              <p className="text-xs text-muted-foreground">Generated tests use exactly this. List only synthetic test accounts, never a real person.</p>
+              <div className="grid gap-3 md:grid-cols-3">
+                <div className="space-y-1.5">
+                  <Label htmlFor="p-auth-type">Sign-in method</Label>
+                  <NativeSelect id="p-auth-type" className="w-full" disabled={!editable} value={p.auth?.type || "unknown"} onChange={(e) => setAuth("type", e.target.value)}>
+                    <option value="unknown">Not known yet</option><option value="none">No sign-in</option><option value="header">A request header</option>
+                    <option value="session">A login form (session cookie)</option><option value="token">A bearer token</option>
+                  </NativeSelect>
+                </div>
+                <div className="space-y-1.5 md:col-span-2">
+                  <Label htmlFor="p-auth-notes">How, in one sentence</Label>
+                  <Input id="p-auth-notes" disabled={!editable} placeholder="e.g. Send X-User: <username> on every API call" value={p.auth?.notes || ""} onChange={(e) => setAuth("notes", e.target.value)} />
+                </div>
+              </div>
+              <div className="flex items-center justify-between gap-2">
+                <div className="text-sm font-semibold text-heading">Test users</div>
+                {editable && <Button type="button" size="sm" variant="outline" disabled={busy} onClick={() => set(["test_users"], [...users, { name: "", role: "", notes: "" }])}>Add test user</Button>}
+              </div>
+              {users.length === 0 ? <p className="text-xs text-muted-foreground">None listed. Tests then only know the users they can find in the code.</p> : (
+                <Table><TableHeader><TableRow><TableHead>Username</TableHead><TableHead>Role</TableHead><TableHead>Notes</TableHead>{editable && <TableHead className="w-16" />}</TableRow></TableHeader><TableBody>
+                  {users.map((u, i) => (
+                    <TableRow key={i}>
+                      <TableCell data-label="Username"><Input aria-label={`Username of test user ${i + 1}`} className="font-mono text-xs" disabled={!editable} value={u.name || ""} onChange={(e) => setUser(i, "name", e.target.value)} /></TableCell>
+                      <TableCell data-label="Role"><Input aria-label={`Role of ${u.name || `test user ${i + 1}`}`} disabled={!editable} placeholder="e.g. manager" value={u.role || ""} onChange={(e) => setUser(i, "role", e.target.value)} /></TableCell>
+                      <TableCell data-label="Notes"><Input aria-label={`Notes on ${u.name || `test user ${i + 1}`}`} disabled={!editable} value={u.notes || ""} onChange={(e) => setUser(i, "notes", e.target.value)} /></TableCell>
+                      {editable && <TableCell><Button type="button" size="sm" variant="ghost" disabled={busy} onClick={() => set(["test_users"], users.filter((_, j) => j !== i))}>Remove</Button></TableCell>}
+                    </TableRow>
+                  ))}
+                </TableBody></Table>
+              )}
+            </div>
             {[["Open questions for you", p.open_questions], ["Risks spotted", p.risks]].map(([title, list]: any) => list?.length > 0 && (
               <div key={title} className="mt-3 text-xs">
                 <div className="text-sm font-semibold text-heading">{title}</div>

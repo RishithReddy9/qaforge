@@ -3,7 +3,7 @@
 import { Bot, Hand, Hourglass } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { useContext, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -11,6 +11,7 @@ import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, D
 import { NativeSelect } from "@/components/ui/native-select";
 import { Label } from "@/components/ui/label";
 import { currentUser, get, send } from "../lib/api";
+import { ActiveRuns } from "../lib/runs";
 import { useToast } from "../lib/toast";
 
 const BATCH = 8; // the server automates at most this many per run
@@ -26,11 +27,20 @@ export function AutomationBadge({ value }: { value: string }) {
 export function AutomateButton({ storyKey, cases, size = "default" }: { storyKey: string; cases: any[]; size?: "default" | "sm" }) {
   const router = useRouter();
   const { toast } = useToast();
+  const { reload: reloadActiveRuns } = useContext(ActiveRuns);
   const [busy, setBusy] = useState(false);
   const [choices, setChoices] = useState<any[] | null>(null);
   const [picked, setPicked] = useState<string[]>([]);
   const [targets, setTargets] = useState<Target[]>([]);
   const [targetId, setTargetId] = useState("");
+  const kind = targets.find((t) => t.id === targetId)?.kind || "";
+  const fits = (c: any) => !kind || !c.kinds || c.kinds.includes(kind);
+  const NEEDS: Record<string, string> = { browser: "Needs a browser test", manual: "Needs a person", api: "Needs an API or browser test", unit: "" };
+  const pickTarget = (id: string) => {
+    setTargetId(id);
+    const k = targets.find((t) => t.id === id)?.kind || "";
+    setPicked((p) => p.filter((x) => { const c = choices?.find((y) => y.case_id === x); return !k || !c?.kinds || c.kinds.includes(k); }));
+  };
   const waiting = cases.find((c) => c.automation === "awaiting_approval");
   const manual = cases.filter((c) => c.automation === "manual").length;
 
@@ -53,6 +63,7 @@ export function AutomateButton({ storyKey, cases, size = "default" }: { storyKey
     setBusy(true);
     try {
       const r = await send(`/api/stories/${storyKey}/automate`, { user: currentUser(), case_ids: picked, target_id: targetId });
+      reloadActiveRuns();
       router.push(`/runs/${r.run_id}`);
     } catch (e: any) { toast(e.message, "error"); setBusy(false); }
   };
@@ -69,7 +80,7 @@ export function AutomateButton({ storyKey, cases, size = "default" }: { storyKey
           </DialogHeader>
           <div className="space-y-1.5">
             <Label htmlFor="automation-target">Test type and framework</Label>
-            <NativeSelect id="automation-target" value={targetId} onChange={(event) => setTargetId(event.target.value)} disabled={!targets.length}>
+            <NativeSelect id="automation-target" value={targetId} onChange={(event) => pickTarget(event.target.value)} disabled={!targets.length}>
               <option value="">Choose a detected framework</option>
               {targets.map((target) => <option key={target.id} value={target.id}>{target.kind === "api" ? "API" : target.kind} · {target.label} · {target.language} · {target.directory}</option>)}
             </NativeSelect>
@@ -79,9 +90,14 @@ export function AutomateButton({ storyKey, cases, size = "default" }: { storyKey
             {choices?.map((c) => (
               <li key={c.case_id}>
                 <label className="flex items-start gap-2 text-sm">
-                  <Checkbox checked={picked.includes(c.case_id)} disabled={!picked.includes(c.case_id) && picked.length >= BATCH}
+                  <Checkbox checked={picked.includes(c.case_id)} disabled={!fits(c) || (!picked.includes(c.case_id) && picked.length >= BATCH)}
                     onCheckedChange={(v) => setPicked((p) => (v ? [...p, c.case_id] : p.filter((x) => x !== c.case_id)))} />
-                  <span><span className="font-semibold text-heading">{c.title}</span>{c.reason && <span className="block text-xs text-muted-foreground">{c.reason}</span>}</span>
+                  <span className={fits(c) ? "" : "opacity-60"}>
+                    <span className="font-semibold text-heading">{c.title}</span>
+                    {c.test_type && <Badge variant={c.test_type === "manual" ? "gray" : "indigo"} className="ml-2 align-middle">{c.test_type === "api" ? "API" : c.test_type}</Badge>}
+                    {!fits(c) && NEEDS[c.test_type] && <span className="block text-xs font-semibold text-amber">{NEEDS[c.test_type]}: {c.test_type_reason}</span>}
+                    {c.reason && <span className="block text-xs text-muted-foreground">{c.reason}</span>}
+                  </span>
                 </label>
               </li>
             ))}

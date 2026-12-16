@@ -37,7 +37,14 @@ def main() -> int:
         for r in tier_chain(tier):          # ${VAR} refs expanded; Azure entries appear only when configured
             if (r, "chat") not in [(x, y) for x, y in refs]:
                 refs.append((r, "chat"))
-    refs.append((cfg["embeddings"]["primary"], "embed"))
+    # Embeddings moved from models.yaml to Azure AI Search's embedding deployment (AZURE_SEARCH_EMBEDDING_DEPLOYMENT).
+    # Older configs still list them in models.yaml; check whichever is configured.
+    if cfg.get("embeddings", {}).get("primary"):
+        refs.append((cfg["embeddings"]["primary"], "embed"))
+    elif os.getenv("AZURE_SEARCH_EMBEDDING_DEPLOYMENT", "").strip():
+        refs.append((f"azure/{os.environ['AZURE_SEARCH_EMBEDDING_DEPLOYMENT'].strip()}", "embed"))
+    else:
+        print(f"{YELLOW}No embedding model configured: set AZURE_SEARCH_EMBEDDING_DEPLOYMENT.{END}\n")
 
     live: dict[str, list[str] | str] = {}
     for prov in ("genailab", "azure", "groq", "gemini"):
@@ -89,6 +96,7 @@ def main() -> int:
             tools = bool(resp.choices[0].message.tool_calls)
         except Exception as e:  # noqa: BLE001
             note += f"{type(e).__name__}: {str(e)[:110]}"
+            chat = bool(chat)          # the call itself failed (auth, network, unknown model): FAIL, not SKIP
         if prov in ("genailab", "azure") and not chat:
             failures += 1
         print(f"{ref:62} {ok(chat):15} {ok(js):15} {ok(tools):15} {int((time.perf_counter()-t0)*1000):>6}  {note}")

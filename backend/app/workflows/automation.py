@@ -15,7 +15,7 @@ from app.core.observability import audit
 from app.db.models import Script, TestCase, TestDataSet, WorkflowRun
 from app.db.session import session_scope
 from app.mcp_client.gateway import mcp_gateway
-from app.testing import library
+from app.testing import case_types, library
 from app.workflows.engine import bump, gate, register, save_result, set_step, start
 from app.workflows.publish import publish_pr
 
@@ -29,6 +29,7 @@ class AutomationState(TypedDict, total=False):
     story_key: str
     target_id: str
     case_ids: list          # library ids, e.g. C9001
+    not_automated: list     # chosen cases this test type cannot check, with the reason
     gate_counts: dict
     cases: list
     scripts: dict
@@ -60,7 +61,11 @@ def suggest(project: str, story_key: str) -> list[dict]:
             ok, why = True, f"{c.get('priority')}: worth repeating on every change"
         else:
             ok, why = False, "low priority: keep manual unless it is run often"
-        out.append({"case_id": c["id"], "title": c.get("title", ""), "suggested": ok, "reason": why})
+        kind, kind_why = case_types.classify(c)
+        if kind == "manual":
+            ok, why = False, kind_why
+        out.append({"case_id": c["id"], "title": c.get("title", ""), "suggested": ok, "reason": why,
+                    "test_type": kind, "test_type_reason": kind_why, "kinds": sorted(case_types.COMPATIBLE[kind])})
     return out
 
 
@@ -70,7 +75,8 @@ def begin(project: str, story_key: str, user: str, wait: bool = False, case_ids:
     running = active_run(project, story_key)
     if running:
         raise library.LibraryError(f"automation for {story_key} is already in progress (run {running})", 409)
-    if not target_id or not any(t["id"] == target_id for t in AutomationEngineer(project).targets()):
+    target = next((t for t in AutomationEngineer(project).targets() if t["id"] == target_id), None) if target_id else None
+    if not target:
         raise library.LibraryError("Choose a detected test type and framework first.", 422)
     todo = candidates(project, story_key)
     if not todo:
@@ -80,8 +86,13 @@ def begin(project: str, story_key: str, user: str, wait: bool = False, case_ids:
         todo = [c for c in todo if c["id"] in chosen]
         if not todo:
             raise library.LibraryError("none of the chosen cases is a manual case of this story", 422)
+    todo, left = case_types.split(todo, target["kind"])        # never send a browser-only or manual case to API generation
+    if not todo:
+        raise library.LibraryError(f"None of the chosen cases can be checked by a {target['kind']} test: "
+                                   + "; ".join(f"{x['case_id']}: {x['reason']}" for x in left[:4]), 422)
     ids = [c["id"] for c in todo[:BATCH]]
-    return start(WORKFLOW, project, story_key, {"story_key": story_key, "case_ids": ids, "target_id": target_id}, user=user, wait=wait), len(ids)
+    return start(WORKFLOW, project, story_key, {"story_key": story_key, "case_ids": ids, "target_id": target_id,
+                                                "not_automated": left}, user=user, wait=wait), len(ids)
 
 
 # --------------------------------------------------------------------------------- nodes
@@ -115,14 +126,23 @@ def write_scripts(state: AutomationState) -> dict:
     return {"cases": cases, "gate_counts": {}, "scripts": {"files": files, "validations": validations, "covers": covers}}
 
 
+def blocking(run: dict) -> bool:
+    """A pre-review run blocks approval only for test mistakes. Failures sorted as a possible product bug, or as needing the
+    running app, are for the reviewer to judge: a test that correctly catches a bug must be allowed through."""
+    if run.get("status") != "failed":
+        return False
+    return run.get("blocking", True)
+
+
 def automation_gate(state: AutomationState) -> dict:
     sc = state["scripts"]
     decision, apr_id = gate(state, "automation", f"Review generated automation for {state['story_key']}",
-                            {"files": sc["files"], "validations": sc["validations"], "covers": sc["covers"]},
+                            {"files": sc["files"], "validations": sc["validations"], "covers": sc["covers"],
+                             "not_automated": state.get("not_automated") or []},
                             tools=["code.create_branch_with_patch"])
     out: dict[str, Any] = {"gate_counts": bump(state, "automation")}
     if decision.get("approve", True) and decision.get("status", "approved") == "approved":
-        if not sc["validations"] or any(not item["ok"] or item.get("run", {}).get("status") == "failed" for item in sc["validations"]):
+        if not sc["validations"] or any(not item["ok"] or blocking(item.get("run") or {}) for item in sc["validations"]):
             raise ValueError("Resolve the script validation or isolated test failures before opening a pull request.")
         branch = f"qaforge/{state['story_key'].lower()}-tests-{state['run_id'][-8:]}"
         res = mcp_gateway.call("automation_engineer", "code.create_branch_with_patch",

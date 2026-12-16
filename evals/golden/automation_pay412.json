@@ -1,0 +1,18 @@
+{
+  "_about": "Automation eval: generated tests for PAY-412 must pass on the corrected sample app and fail on each planted bug. evals/run_evals.py eval_automation. Runs generated code, so only in CI (CI=true) or with EVAL_RUN_GENERATED=1 on a throw-away machine.",
+  "story_title": "Partial refunds",
+  "app_dir": "sample-app",
+  "target": "pytest:unit:",
+  "max_cases": 8,
+  "prefer_acs": ["AC-1", "AC-2", "AC-4"],
+  "prefer_keywords": ["round", "99.995", "maximum", "partial refunds", "exceed"],
+  "fix": [
+    {"file": "app/refunds.py", "find": "MAX_PARTIAL_REFUNDS = 5", "replace": "MAX_PARTIAL_REFUNDS = 3"},
+    {"file": "app/refunds.py", "find": "rounding=ROUND_DOWN", "replace": "rounding=ROUND_HALF_UP"},
+    {"file": "app/refunds.py", "find": "from decimal import ROUND_DOWN, Decimal", "replace": "from decimal import ROUND_DOWN, ROUND_HALF_UP, Decimal"}
+  ],
+  "bugs": [
+    {"id": "max_partial_refunds", "story": "AC-4 allows at most 3 partial refunds; the code allows 5", "keep_buggy": [0]},
+    {"id": "rounding_half_up", "story": "PO answer Q2: amounts round half-up to 2 decimals; the code rounds down", "keep_buggy": [1]}
+  ]
+}

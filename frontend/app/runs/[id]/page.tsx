@@ -1,8 +1,11 @@
 "use client";
 import Link from "next/link";
-import { use, useState } from "react";
+import { use, useContext, useState } from "react";
 import { fmtDate, get } from "../../lib/api";
+import { PendingApprovals } from "../../lib/approvals";
 import { useMay } from "../../lib/auth";
+import { ActiveRuns, terminateRun } from "../../lib/runs";
+import { useToast } from "../../lib/toast";
 import { usePoll } from "../../lib/usePoll";
 import { AutomateButton } from "../../components/Automation";
 import GatePanel from "../../components/GatePanel";
@@ -22,7 +25,11 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   const { data, error, reload } = usePoll<any>(`/api/runs/${id}`, 2000, (d) => !d || LIVE.has(d.run.status));
   const [trace, setTrace] = useState<any>(null);
   const [type, setType] = useState<TypeFilter>("all");
+  const [terminating, setTerminating] = useState(false);
   const admin = useMay("admin_actions");
+  const { toast } = useToast();
+  const { reload: reloadActiveRuns } = useContext(ActiveRuns);
+  const { reload: reloadApprovals } = useContext(PendingApprovals);
 
   if (!data) return <div><ErrorNote error={error} />{!error && <SkeletonRows rows={6} />}</div>;
   const r = data.run;
@@ -31,9 +38,21 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   const critiques = data.agent_runs.filter((a: any) => a.agent === "critic" && a.output).map((a: any) => a.output);
   const summary = r.result?.summary;
 
+  const stop = async () => {
+    setTerminating(true);
+    try {
+      await terminateRun(id);
+      toast("Run terminated.", "success");
+      await reload();
+      reloadActiveRuns();
+      reloadApprovals?.();
+    } catch (e: any) { toast(e.message, "error"); } finally { setTerminating(false); }
+  };
+
   return (
     <div>
       <PageHeader kicker={r.workflow.replace(/_/g, " ").replace("triage", "failure sorting")} title={<>{r.subject} {admin && <span className="text-muted-foreground text-base font-normal">· {r.id}</span>}</>}>
+        {LIVE.has(r.status) && <Button variant="danger" disabled={terminating} onClick={stop}>{terminating ? "Terminating…" : "Terminate run"}</Button>}
         {["story_to_tests", "automate_story"].includes(r.workflow) && <Link href={`/stories/${r.subject}`}><Button variant="outline">Back to the story</Button></Link>}
         {admin && <Button variant="outline" onClick={async () => setTrace(await get(`/api/runs/${id}/trace`))}>Show trace</Button>}
       </PageHeader>
@@ -51,6 +70,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
         <Stat label="Started" value={<span className="text-sm">{fmtDate(r.started_at)}</span>} />
       </div>
       {r.error && <div className="mb-5 rounded-lg bg-rose-soft text-rose px-4 py-2 text-sm"><b>This did not finish:</b> {r.error}</div>}
+      {r.status === "cancelled" && <div className="mb-5 rounded-lg border border-border bg-muted px-4 py-2 text-sm text-muted-foreground">This run was terminated{r.result?.terminated_by ? ` by ${r.result.terminated_by}` : ""}.</div>}
 
       {pending.map((a: any) => <GatePanel key={a.id} approvalId={a.id} onDone={reload} />)}
       {r.status === "running" && <div className="mb-5 text-sm text-primary animate-pulse">● Working: {r.current_step}…</div>}

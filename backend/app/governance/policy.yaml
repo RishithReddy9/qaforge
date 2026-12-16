@@ -40,6 +40,11 @@ roles:
   release_approvers: [lead, admin]       # sign off a release and check test evidence on the server's copy of the code
   four_eyes_gates: [heal, automation, publish_pr, quarantine]    # the decider must not be the person who started the run
 
+# PII redaction keeps these names: the login handles of the SYNTHETIC demo users of the applications under test, which
+# generated API tests must send (for example X-User: alex). Person-name findings only, whole names, case-insensitive;
+# emails, phones, cards and secrets are always redacted. Never add a real person's name.
+pii_allow_names: [alex, sam, morgan, riley]   # expense-app (EXP) demo users
+
 # Sign-in (app/auth, QAFORGE_AUTH=on). Roles themselves are in the roles section above.
 auth:
   mfa_required_roles: [tester, lead, admin]   # these roles must use an authenticator app (TOTP); others may opt in

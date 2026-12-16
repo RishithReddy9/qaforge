@@ -5,6 +5,8 @@ import { useRouter } from "next/navigation";
 import { useContext, useEffect, useState } from "react";
 import { fmtDate } from "../lib/api";
 import { APPROVAL_POLL_MS, PendingApprovals, type Approval } from "../lib/approvals";
+import { ActiveRuns, terminateAllRuns, terminateRun } from "../lib/runs";
+import { useToast } from "../lib/toast";
 import { usePoll } from "../lib/usePoll";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
@@ -26,11 +28,27 @@ const GATE_HELP: Record<string, string> = {
 export default function ReviewQueue() {
   const [status, setStatus] = useState("pending");
   const pending = useContext(PendingApprovals);
+  const { reload: reloadActiveRuns } = useContext(ActiveRuns);
+  const { toast } = useToast();
+  const [busy, setBusy] = useState(false);
   const history = usePoll<Approval[]>(status === "all" ? "/api/approvals?status=all" : null, APPROVAL_POLL_MS, () => !document.hidden);
   const { data: raw, error } = status === "all" ? history : pending;
   const data = status === "for me" ? raw?.filter((a) => a.can_decide) : raw;
+  const waitingList = (data || []).filter((a) => a.status === "pending");
   const router = useRouter();
   const [cur, setCur] = useState(0);
+  const refresh = () => { reloadActiveRuns(); pending.reload?.(); history.reload?.(); };
+  const stopOne = async (runId: string) => {
+    setBusy(true);
+    try { await terminateRun(runId); toast("Run terminated.", "success"); refresh(); }
+    catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
+  };
+  const stopAll = async () => {
+    if (!confirm(`Terminate all active runs for these pending approvals?`)) return;
+    setBusy(true);
+    try { const r = await terminateAllRuns(); toast(`Terminated ${r.terminated} run${r.terminated === 1 ? "" : "s"}.`, "success"); refresh(); }
+    catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
+  };
   // J/K move, Enter or A/R open the item (approving happens on the run page, where the evidence is)
   useEffect(() => {
     const on = (e: KeyboardEvent) => {
@@ -46,6 +64,7 @@ export default function ReviewQueue() {
   return (
     <div>
       <PageHeader title="Approvals" kicker="Waiting for a person">
+        {waitingList.length > 1 && <Button variant="danger" disabled={busy} onClick={stopAll}>Terminate all pending</Button>}
         {["pending", "for me", "all"].map((s) => (
           <Button key={s} variant={status === s ? "default" : "outline"} aria-pressed={status === s} onClick={() => setStatus(s)}>{s}</Button>
         ))}
@@ -71,7 +90,7 @@ export default function ReviewQueue() {
                 <TableCell className="pr-3 text-xs">{a.subject}</TableCell>
                 <TableCell className="pr-3"><Status s={a.status} /></TableCell>
                 <TableCell className="pr-3 text-xs text-muted-foreground">{fmtDate(a.created_at)}</TableCell>
-                <TableCell><Link className="text-primary text-sm font-medium" href={`/runs/${a.run_id}`}>{a.status === "pending" ? (a.can_decide === false ? "Open →" : "Review →") : "Open →"}</Link></TableCell>
+                <TableCell><div className="flex flex-wrap items-center gap-2"><Link className="text-primary text-sm font-medium" href={`/runs/${a.run_id}`}>{a.status === "pending" ? (a.can_decide === false ? "Open →" : "Review →") : "Open →"}</Link>{a.status === "pending" && <Button size="xs" variant="danger" disabled={busy} onClick={() => stopOne(a.run_id)}>Terminate</Button>}</div></TableCell>
               </TableRow>
             ))}
           </TableBody></Table>

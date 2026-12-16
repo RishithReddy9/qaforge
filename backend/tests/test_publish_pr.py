@@ -352,7 +352,7 @@ def test_publish_then_automate_opens_a_pr_and_the_cases_show_as_automated(sample
     with wsx.use("PAY"):                                     # the repository is read through the workspace's tools
         targets = AutomationEngineer("PAY").targets()       # test types and frameworks detected in the repository
     assert targets, "the sample app's tests must be detected"
-    target = targets[0]["id"]
+    target = next(t["id"] for t in targets if t["kind"] == "browser")   # the fake model writes Playwright tests
     with wsx.use("PAY"):                                     # as the API does: inside the person's workspace
         run, n = automation.begin("PAY", "PAY-450", "dev1", wait=True, target_id=target)
     (apr, gate, payload), = _pending(run)

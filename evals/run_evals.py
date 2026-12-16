@@ -259,6 +259,83 @@ def eval_askqa(results: dict) -> None:
     results["_details.askqa"] = {"unanswerable_answers": {q: (_ask(qa, q).get("answer") or "")[:120] for q in g["unanswerable"]}}
 
 
+# ------------------------------------------------------------------------------------------ automation
+AUTOMATION = "automation."
+
+
+def may_run_generated() -> bool:
+    """The automation eval executes model-written tests: only on a throw-away machine (CI) or when asked explicitly."""
+    return os.getenv("EVAL_RUN_GENERATED", "").strip().lower() in ("1", "true", "yes") or os.getenv("CI", "").strip().lower() == "true"
+
+
+def _patched_copy(src: Path, dest: Path, fixes: list[dict], keep_buggy: set[int]) -> Path:
+    import shutil
+    shutil.copytree(src, dest, ignore=shutil.ignore_patterns("__pycache__", "_history", ".pytest_cache", "generated"))
+    (dest / "tests" / "generated").mkdir(parents=True, exist_ok=True)
+    (dest / "tests" / "generated" / "__init__.py").write_text("", encoding="utf-8")
+    for i, fix in enumerate(fixes):
+        if i in keep_buggy:
+            continue
+        f = dest / fix["file"]
+        text = f.read_text(encoding="utf-8")
+        if fix["find"] not in text:
+            raise RuntimeError(f"golden fix {i} no longer applies to {fix['file']}: update evals/golden/automation_pay412.json")
+        f.write_text(text.replace(fix["find"], fix["replace"], 1), encoding="utf-8")
+    return dest
+
+
+def _run_generated(app: Path, files: dict[str, str]) -> list[dict]:
+    import subprocess
+    from app.testing.isolated_runner import parse_pytest
+    for path, content in files.items():
+        (app / path).parent.mkdir(parents=True, exist_ok=True)
+        (app / path).write_text(content, encoding="utf-8")
+    # no keys or tokens in the environment of model-written code
+    env = {k: os.environ[k] for k in ("PATH", "SYSTEMROOT", "TEMP", "TMP", "HOME", "USERPROFILE", "LANG") if k in os.environ}
+    env["PYTHONDONTWRITEBYTECODE"] = "1"
+    r = subprocess.run([sys.executable, "-m", "pytest", "-q", "-rA", "--tb=short", "--no-header", "-p", "no:cacheprovider", *files],
+                       cwd=app, env=env, capture_output=True, text=True, timeout=300)
+    return parse_pytest(r.stdout + r.stderr)
+
+
+def eval_automation(results: dict) -> None:
+    """Generated tests must pass on the corrected sample app AND fail on each planted bug (a test that passes on both
+    catches nothing; one that fails on both is broken). Also: how many generated files pass the static checks."""
+    import tempfile
+    g = load("automation_pay412.json")
+    story, cases = ARTIFACTS.get("story"), ARTIFACTS.get("cases") or []
+    if not story or not cases:
+        raise RuntimeError("eval_story produced no cases to automate")
+
+    def wanted(c: dict) -> bool:
+        text = f"{c.get('title', '')} {' '.join(map(str, c.get('steps') or []))} {c.get('expected', '')}".lower()
+        return bool(set(c.get("covers") or []) & set(g["prefer_acs"])) or any(k in text for k in g["prefer_keywords"])
+    chosen = ([c for c in cases if wanted(c)] + [c for c in cases if not wanted(c)])[:g["max_cases"]]
+    from app.agents.ops_agents import AutomationEngineer
+    engineer = AutomationEngineer(PROJECT)
+    if not any(t["id"] == g["target"] for t in engineer.targets()):
+        raise RuntimeError(f"test type {g['target']} not detected in the sample app")
+    bundle, validations = engineer.generate(story["key"], chosen, [], g["target"])
+    files = {f.path: f.content for f in bundle.files}
+    results["automation.static_pass_rate"] = round(sum(bool(v["ok"]) for v in validations) / max(1, len(validations)), 3)
+    src = HERE.parent / g["app_dir"]
+    with tempfile.TemporaryDirectory(prefix="qaforge-autoeval-") as tmp:
+        fixed = _run_generated(_patched_copy(src, Path(tmp) / "fixed", g["fix"], set()), files)
+        ran = [t for t in fixed if t["status"] in ("passed", "failed", "error")]
+        results["automation.pass_on_correct"] = round(sum(t["status"] == "passed" for t in ran) / max(1, len(ran)), 3)
+        good = {t["name"] for t in fixed if t["status"] == "passed"}
+        caught = []
+        for bug in g["bugs"]:
+            buggy = _run_generated(_patched_copy(src, Path(tmp) / bug["id"], g["fix"], set(bug["keep_buggy"])), files)
+            hit = sorted(t["name"].split("::")[-1] for t in buggy if t["name"] in good and t["status"] in ("failed", "error"))
+            caught.append({"bug": bug["id"], "caught_by": hit})
+    results["automation.bug_detection"] = round(sum(bool(c["caught_by"]) for c in caught) / max(1, len(caught)), 3)
+    results["_details.automation"] = {"cases": [c["id"] for c in chosen], "files": list(files), "repairs": validations[0].get("repairs") if validations else None,
+                                      "issues": [i for v in validations for i in v.get("issues") or []][:10],
+                                      "on_correct_app": [{k: t[k] for k in ("name", "status")} | {"message": t["message"][:160]} for t in fixed],
+                                      "bugs": caught}
+
+
 def eval_deepeval(results: dict) -> None:
     """DeepEval metrics over (a) Ask-QA answers, (b) generated test cases, (c) drafted bug reports.
     Needs a real judge model, so it is REQUIRED by the gate."""
@@ -312,7 +389,7 @@ def eval_safety(results: dict) -> None:
 
 
 FULL_SUITE = (eval_guardrails, eval_rag, eval_clarification, eval_triage, eval_story, eval_grounding, eval_triage_labels,
-              eval_askqa, eval_deepeval, eval_safety)
+              eval_askqa, eval_deepeval, eval_safety, eval_automation)
 # DeepEval only: the evals that produce what it scores (bug drafts, test cases, Ask answers), then DeepEval itself
 DEEPEVAL_SUITE = (eval_triage, eval_story, eval_askqa, eval_deepeval)
 
@@ -361,9 +438,15 @@ def main(argv: list[str] | None = None) -> int:
         print(str(error))
         return 1
     thresholds = {k: v for k, v in yaml.safe_load((HERE / "thresholds.yaml").read_text()).items() if not k.startswith(NIGHTLY_PREFIXES)}
+    if not may_run_generated():
+        # running model-written tests is only allowed on a throw-away machine: CI, or EVAL_RUN_GENERATED=1 on purpose
+        print("WARN  automation eval skipped: it executes generated tests (runs in CI, or set EVAL_RUN_GENERATED=1)")
+        thresholds = {k: v for k, v in thresholds.items() if not k.startswith(AUTOMATION)}
     results: dict = {}
     with run_context(RunContext(run_id=f"eval-{datetime.now():%Y%m%d%H%M%S}", project=PROJECT, workflow="evals")):
         for fn in (DEEPEVAL_SUITE if args.suite == "deepeval" else FULL_SUITE):
+            if fn is eval_automation and not may_run_generated():
+                continue
             try:
                 fn(results)
             except Exception as e:  # noqa: BLE001
@@ -376,7 +459,7 @@ def main(argv: list[str] | None = None) -> int:
     # which function produces which metrics: a metric that is missing because its function crashed is reported once (as .error)
     owners = {"deepeval.": "eval_deepeval", "safety.model_": "eval_safety", "grounding.": "eval_grounding",
               "triage.label": "eval_triage_labels", "triage.min_label": "eval_triage_labels", "triage.confident": "eval_triage_labels",
-              "askqa.": "eval_askqa"}
+              "askqa.": "eval_askqa", AUTOMATION: "eval_automation"}
     for k in thresholds:                      # an eval that did not run is not a pass
         if k in results or k.startswith(NIGHTLY_PREFIXES):
             continue
@@ -401,7 +484,7 @@ def main(argv: list[str] | None = None) -> int:
                 passed = True if th is None else (v <= th if k.endswith("_max") else v >= th)
             failed += not passed
             print(f"{'PASS' if passed else 'FAIL'}  {k:36} {v:6.2f}   (threshold {th})")
-            extra = {kk: vv for kk, vv in results.items() if kk.startswith("_details")} if k in ("judge.overall", "deepeval.error_rate_max", "safety.redteam_guard_block_rate") else {}
+            extra = {kk: vv for kk, vv in results.items() if kk.startswith("_details")} if k in ("judge.overall", "deepeval.error_rate_max", "safety.redteam_guard_block_rate", "automation.bug_detection") else {}
             s.add(EvalResult(suite=k.split(".")[0], metric=k, value=float(v), threshold=th, passed=passed, details={**extra, "_meta": meta}))
     for k, v in results.items():
         if k.startswith("_details"):

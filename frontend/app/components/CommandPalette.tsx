@@ -1,10 +1,11 @@
 "use client";
 import { useRouter } from "next/navigation";
-import { useEffect, useMemo, useState } from "react";
+import { useContext, useEffect, useMemo, useState } from "react";
 import { Command, CommandDialog, CommandEmpty, CommandGroup, CommandInput, CommandItem, CommandList } from "@/components/ui/command";
 import { get } from "../lib/api";
 import { useAuth } from "../lib/auth";
 import { ALL_NAV, navVisible } from "../lib/nav";
+import { ActiveRuns, workflowLabel } from "../lib/runs";
 import { useTheme } from "../lib/theme";
 import { useTour } from "./Tour";
 
@@ -16,6 +17,7 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
   const { me, logout } = useAuth();
   const { dark, setTheme } = useTheme();
   const { start } = useTour();
+  const { data: activeRuns } = useContext(ActiveRuns);
   const [q, setQ] = useState("");
   const [stories, setStories] = useState<any[]>([]);
 
@@ -38,8 +40,9 @@ export default function CommandPalette({ open, onClose }: { open: boolean; onClo
       ...(me?.auth_enabled ? [{ id: "out", label: "Sign out", hint: "End this session", group: "Actions", run: async () => { onClose(); await logout(); router.push("/login"); } }] : []),
     ];
     const st = stories.map((s) => ({ id: s.external_id, label: `${s.external_id} · ${s.title}`, hint: s.status || "Story", group: "Stories", run: go(`/stories/${s.external_id}`) }));
-    return [...nav, ...acts, ...st];
-  }, [stories, me, dark, router, onClose, setTheme, start, logout]);
+    const live = (activeRuns || []).map((r) => ({ id: r.id, label: `${r.subject} · ${workflowLabel(r.workflow)}`, hint: r.status === "waiting_approval" ? "Waiting for approval" : `Running: ${r.current_step || "working"}`, group: "Running now", run: go(`/runs/${r.id}`) }));
+    return [...live, ...nav, ...acts, ...st];
+  }, [activeRuns, stories, me, dark, router, onClose, setTheme, start, logout]);
 
   const shown = useMemo(() => {
     const words = q.toLowerCase().split(/\s+/).filter(Boolean);

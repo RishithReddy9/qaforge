@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import re
 import threading
 from collections import OrderedDict
 from dataclasses import dataclass, field
@@ -38,6 +39,22 @@ GROUND_SRC_MAX = 50000
 CODE_CHUNK = 1000            # protected-material-for-code accepts short snippets: check the current limits before raising
 CODE_MIN = 110
 CODE_MAX_CHUNKS = 5
+
+# Azure Language flags code such as "with @pytest.mark.case" or "and @app.get" as an email address. Redacting those
+# broke generated tests: the model was told to use "<EMAIL>(...)" instead of @pytest.mark.case(...). An email finding is
+# kept only when it is shaped like an address (a local part directly before the @, a dotted domain after it).
+_EMAIL_SHAPE = re.compile(r"[A-Za-z0-9._%+'-]+@[A-Za-z0-9-]+(?:\.[A-Za-z0-9-]+)+")
+
+
+def _plausible(category: str, text: str) -> bool:
+    kind = category.lower().replace(" ", "")
+    if kind == "email":
+        return bool(_EMAIL_SHAPE.fullmatch(text.strip()))
+    if kind == "person":
+        from app.governance.policy import pii_allow_names
+        return text.strip().lower() not in pii_allow_names()
+    return True
+
 
 _PII_LABEL = {"person": "PERSON", "phonenumber": "PHONE", "email": "EMAIL", "address": "ADDRESS", "creditcardnumber": "CARD",
               "internationalbankingaccountnumber": "IBAN", "ipaddress": "IP", "password": "SECRET"}
@@ -369,7 +386,7 @@ def pii_redact(text: str, source: str = "") -> Optional[tuple[str, dict[str, int
     out_docs = []
     for doc, found in zip(docs, ents):
         keep = [e for e in found if len(e.text.strip()) >= 2 and e.confidence >= settings.azure_pii_min_confidence
-                and (not wanted or e.category.lower().replace(" ", "") in wanted)]
+                and (not wanted or e.category.lower().replace(" ", "") in wanted) and _plausible(e.category, e.text)]
         for e in sorted({(x.text, x.category) for x in keep}, key=lambda t: -len(t[0])):
             label = _PII_LABEL.get(e[1].lower().replace(" ", ""), e[1].upper())
             n = doc.count(e[0])

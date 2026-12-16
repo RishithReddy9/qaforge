@@ -29,5 +29,13 @@ def _cached(path: str, mtime: float) -> dict:
     return _load(Path(path), mtime)
 
 
+def pii_allow_names() -> frozenset[str]:
+    """Lower-case names that PII redaction leaves alone (synthetic test-user handles, see policy.yaml)."""
+    try:
+        return frozenset(str(n).strip().lower() for n in policy().get("pii_allow_names") or [] if str(n).strip())
+    except Exception:  # noqa: BLE001  (no policy file: nothing is allowed)
+        return frozenset()
+
+
 def is_production() -> bool:
     return settings.gov_environment == "production"

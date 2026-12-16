@@ -1,8 +1,8 @@
 "use client";
-import { LogOut, Menu, Moon, Search, ShieldCheck, Sparkles, Sun } from "lucide-react";
+import { ChevronDown, LogOut, Menu, Moon, Search, ShieldCheck, Sparkles, Sun, X } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { ReactNode, useEffect, useState } from "react";
+import { ReactNode, useEffect, useRef, useState } from "react";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuSeparator, DropdownMenuTrigger } from "@/components/ui/dropdown-menu";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -10,8 +10,9 @@ import { cn } from "@/lib/utils";
 import { useAuth } from "../lib/auth";
 import { get, getWorkspace, setWorkspace } from "../lib/api";
 import { APPROVAL_POLL_MS, PendingApprovals, type Approval } from "../lib/approvals";
+import { ACTIVE_RUN_POLL_MS, ActiveRuns, terminateAllRuns, terminateRun, workflowLabel, type ActiveRun } from "../lib/runs";
 import { useTheme } from "../lib/theme";
-import { ToastProvider } from "../lib/toast";
+import { ToastProvider, useToast } from "../lib/toast";
 import { usePoll } from "../lib/usePoll";
 import CommandPalette from "./CommandPalette";
 import PageReveal from "./PageReveal";
@@ -64,13 +65,125 @@ function UserMenu() {
   );
 }
 
+function ActiveRunsIndicator({ runs, path, onChanged }: { runs: ActiveRun[]; path: string; onChanged: () => void }) {
+  const router = useRouter();
+  const { toast } = useToast();
+  if (!runs.length) return null;
+  if (runs.length === 1) {
+    const r = runs[0];
+    const wait = r.status === "waiting_approval";
+    const onRun = path === `/runs/${r.id}`;
+    return (
+      <Link href={`/runs/${r.id}`} title={`${r.subject} · ${workflowLabel(r.workflow)} (${r.status.replace(/_/g, " ")})`}
+        className={cn("inline-flex h-9 shrink-0 items-center gap-2 rounded-full border px-3 text-xs font-semibold transition-colors",
+          wait ? "border-amber/40 bg-amber-soft text-amber hover:border-amber" : "border-primary/30 bg-primary-soft text-primary hover:border-primary",
+          onRun && "ring-2 ring-ember/40")}>
+        <span className={cn("size-2 shrink-0 rounded-full qf-pulse", wait ? "bg-amber" : "bg-primary")} aria-hidden />
+        <span className="font-mono">{r.subject}</span>
+        <span className="hidden text-[11px] font-normal sm:inline">· {wait ? "needs you" : r.current_step || "running"}</span>
+      </Link>
+    );
+  }
+  const hasWaiting = runs.some((r) => r.status === "waiting_approval");
+  const stopOne = async (e: React.MouseEvent, r: ActiveRun) => {
+    e.preventDefault();
+    e.stopPropagation();
+    try {
+      await terminateRun(r.id);
+      toast(`Terminated ${r.subject}.`, "success");
+      onChanged();
+    } catch (err: any) { toast(err.message, "error"); }
+  };
+  const stopAll = async () => {
+    if (!confirm(`Terminate all ${runs.length} active runs in this workspace?`)) return;
+    try {
+      const res = await terminateAllRuns();
+      toast(`Terminated ${res.terminated} run${res.terminated === 1 ? "" : "s"}.`, "success");
+      onChanged();
+    } catch (err: any) { toast(err.message, "error"); }
+  };
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger className={cn("inline-flex h-9 shrink-0 items-center gap-2 rounded-full border px-3 text-xs font-semibold transition-colors",
+        hasWaiting ? "border-amber/40 bg-amber-soft text-amber hover:border-amber" : "border-primary/30 bg-primary-soft text-primary hover:border-primary")}>
+        <span className={cn("size-2 shrink-0 rounded-full qf-pulse", hasWaiting ? "bg-amber" : "bg-primary")} aria-hidden />
+        <span>{runs.length} active runs</span>
+        <ChevronDown className="size-3.5 opacity-80" aria-hidden />
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="end" sideOffset={8} className="w-80">
+        <div className="flex items-center justify-between px-2 py-1.5">
+          <span className="font-mono text-[10px] uppercase tracking-widest text-muted-foreground">Active workflows</span>
+          <button type="button" onClick={stopAll} className="text-[11px] font-semibold text-rose hover:underline">Terminate all</button>
+        </div>
+        <DropdownMenuSeparator />
+        {runs.map((r) => {
+          const wait = r.status === "waiting_approval";
+          return (
+            <DropdownMenuItem key={r.id} className="flex items-center justify-between gap-2 px-2 py-2" onClick={() => router.push(`/runs/${r.id}`)}>
+              <span className={cn("size-2 shrink-0 rounded-full qf-pulse", wait ? "bg-amber" : "bg-primary")} aria-hidden />
+              <span className="min-w-0 flex-1">
+                <span className="block truncate font-semibold text-heading">{r.subject} · {workflowLabel(r.workflow)}</span>
+                <span className="block truncate text-xs text-muted-foreground">{wait ? "waiting for approval" : `working: ${r.current_step || "running"}`}</span>
+              </span>
+              <button type="button" aria-label={`Terminate ${r.subject}`} title="Terminate run"
+                onClick={(e) => stopOne(e, r)}
+                className="rounded p-1 text-muted-foreground hover:bg-rose-soft hover:text-rose">
+                <X className="size-3.5" aria-hidden />
+              </button>
+            </DropdownMenuItem>
+          );
+        })}
+      </DropdownMenuContent>
+    </DropdownMenu>
+  );
+}
+
 function Frame({ children }: { children: ReactNode }) {
   const path = usePathname();
+  const router = useRouter();
+  const { toast } = useToast();
   const [drawer, setDrawer] = useState(false);
   const [palette, setPalette] = useState(false);
   const [workspace, setWorkspaceState] = useState<WorkspaceState | null>(null);
   const [workspaceError, setWorkspaceError] = useState("");
   const pending = usePoll<Approval[]>(workspace?.active ? "/api/approvals" : null, APPROVAL_POLL_MS, () => !document.hidden);
+  const activeRuns = usePoll<ActiveRun[]>(workspace?.active ? "/api/runs?active=true&limit=20" : null, ACTIVE_RUN_POLL_MS, () => !document.hidden);
+  const prevRuns = useRef<Map<string, ActiveRun>>(new Map());
+  const prevWs = useRef<string | null>(null);
+
+  useEffect(() => {
+    const ws = workspace?.active ?? null;
+    if (prevWs.current !== ws) {
+      prevWs.current = ws;
+      prevRuns.current = new Map();
+    }
+  }, [workspace?.active]);
+
+  useEffect(() => {
+    const list = activeRuns.data;
+    if (!list) return;
+    const next = new Map(list.map((r) => [r.id, r]));
+    let becameWaiting = false;
+    for (const r of list) {
+      const prev = prevRuns.current.get(r.id);
+      if (r.status === "waiting_approval" && (!prev || prev.status !== "waiting_approval")) becameWaiting = true;
+    }
+    if (becameWaiting) pending.reload?.();
+    for (const [id, old] of prevRuns.current.entries()) {
+      if (!next.has(id)) {
+        pending.reload?.();
+        if (path !== `/runs/${id}`) {
+          get<any>(`/api/runs/${id}`).then((d) => {
+            const st = d?.run?.status;
+            if (!st || st === "running" || st === "waiting_approval" || st === "cancelled") return;
+            toast(`${old.subject}: ${workflowLabel(old.workflow)} ${st}`, st === "failed" ? "error" : "success",
+              { label: "Open run", run: () => router.push(`/runs/${id}`) });
+          }).catch(() => {});
+        }
+      }
+    }
+    prevRuns.current = next;
+  }, [activeRuns.data, path, router, toast]); // eslint-disable-line react-hooks/exhaustive-deps
   useEffect(() => {
     let current = true;
     const load = () => get<WorkspaceState>("/api/workspaces").then((state) => {
@@ -101,13 +214,14 @@ function Frame({ children }: { children: ReactNode }) {
             <kbd className="hidden rounded border bg-muted px-1.5 py-0.5 font-mono text-[10px] sm:block">Ctrl K</kbd>
           </Button>
           <div className="hidden flex-1 sm:block" />
+          {workspace?.active && <ActiveRunsIndicator runs={activeRuns.data || []} path={path} onChanged={() => { activeRuns.reload(); pending.reload(); }} />}
           {workspace && <WorkspaceSwitcher list={workspace.workspaces} active={workspace.active} />}
           <UserMenu />
         </header>
         <main id="main" className="mx-auto w-full max-w-[1400px] min-w-0 flex-1 px-4 py-6 sm:px-6 sm:py-9 lg:px-8">
           <PageReveal key={path}>
             {workspace?.active || WITHOUT_WORKSPACE.includes(path)
-              ? <PendingApprovals.Provider value={pending}>{children}</PendingApprovals.Provider>
+              ? <PendingApprovals.Provider value={pending}><ActiveRuns.Provider value={activeRuns}>{children}</ActiveRuns.Provider></PendingApprovals.Provider>
               : workspaceError ? <ErrorNote error={workspaceError} />
               : !workspace ? <Skeleton className="h-24 w-full" />
               : path === "/" && workspace.can_manage && !workspace.workspaces.length ? <FirstProjectSetup /> : (

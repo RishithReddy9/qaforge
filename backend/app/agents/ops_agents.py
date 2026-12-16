@@ -15,13 +15,15 @@ from app.guardrails.input_guards import in_scope, scan_injection, wrap_untrusted
 from app.guardrails.output_guards import check_generated_python
 from app.rag.retriever import format_context, pack_context
 from app.safety.output_policy import check_text, sanitize_model
-from app.testing import frameworks, script_validation
+from app.testing import contract, frameworks, generated_checks, preflight, script_validation
 from app.workspaces.context import app_url
 
 
 # --------------------------------------------------------------------------- automation
 class AutomationEngineer(BaseAgent):
     name = "automation_engineer"
+    # rounds in which problems found by the checks or the pre-review run go back to the model
+    MAX_REPAIRS = 2
 
     def _repository(self):
         files = self.tool("code.list_files", {}).get("files", [])
@@ -45,14 +47,34 @@ class AutomationEngineer(BaseAgent):
                 raise ValueError("Choose an available test type and framework for this repository.")
             words = {w for c in cases for w in re.findall(r"[a-z]{4,}", f"{c.get('title', '')} {c.get('module', '')}".lower())}
 
+            api = target["kind"] == "api"
+
             def relevance(f: str) -> tuple:
                 low = f.lower()
-                kind = 0 if low.endswith("conftest.py") or "fixture" in low else 1 if "pages/" in low or "page" in low else 2
+                name = low.rsplit("/", 1)[-1]
+                is_test = name.startswith("test_") or name.endswith(("_test.py", ".spec.ts", ".test.ts", ".spec.js", ".test.js"))
+                helper = low.endswith("conftest.py") or "fixture" in low or name in ("support.py", "helpers.py", "utils.py", "factories.py")
+                browser = "pages/" in low or "/ui/" in low or "page" in name
+                if api:   # API tests need fixtures/helpers, existing API tests and the app's routes and rules: never page objects
+                    kind = 0 if helper else 1 if is_test and ("/api/" in low or "api" in name) else 2 if not is_test and not browser else 4 if browser else 3
+                else:
+                    kind = 0 if helper else 1 if browser else 2
                 return (kind, -sum(w in low for w in words), f)
             source_suffixes = (".py", ".html", ".js", ".jsx", ".ts", ".tsx", ".toml", ".ini")
-            support = sorted((f for f in files if f.endswith(source_suffixes) and
+            support = sorted((f for f in files if f.endswith(source_suffixes) and "/generated/" not in f"/{f}" and
                               (not target["root"] or f.startswith(target["root"] + "/"))), key=relevance)
-            support_code = {f: read(f)[:2200] for f in support[:12]}
+            if api:
+                support = [f for f in support if relevance(f)[0] < 4]
+            # the first files (fixtures, helpers, examples, routes, rules) matter most: give them room
+            support_code = {f: read(f)[:4500 if i < 6 else 2200] for i, f in enumerate(support[:14])}
+            fixtures = generated_checks.conftest_fixtures(files, read)
+            from app.onboarding.service import active as active_profile
+            try:
+                profile = (active_profile(self.project) or {}).get("profile") or {}
+            except Exception:  # noqa: BLE001  (no confirmed profile yet: the contract comes from the code alone)
+                profile = {}
+            examples = [f for f in support if relevance(f)[0] == 1 and (target["kind"] != "api" or "api" in f.lower())]
+            test_contract = contract.build(target, files, read, profile, examples)
             live = ""
             if target["kind"] == "browser" and self.browser_available() and (url := app_url(self.project)):
                 try:  # ground locators in the real page (Microsoft Playwright MCP)
@@ -60,26 +82,77 @@ class AutomationEngineer(BaseAgent):
                 except Exception as e:  # noqa: BLE001
                     live = f"(live page unavailable: {e})"
             marker = 'Use @pytest.mark.case("<case id>") on the test function and record_property("qaforge_case", "<case id>") in the test.' if target["language"] == "python" else 'Put [case:<case id>] in each test title, for example [case:C1234].'
+            rules = ""
+            if target["language"] == "python":
+                rules = ("RULES FOR THESE TESTS:\n"
+                         "- Use only the contract's fixtures plus pytest's own (request, monkeypatch, tmp_path, record_property…). "
+                         "A test argument that is not one of these needs @pytest.mark.parametrize.\n"
+                         "- Send exactly the request fields the contract lists; a field you leave out takes its default "
+                         "(for example a status flag that defaults to false).\n"
+                         "- Every test needs a real assertion. No sleeps, no hard-coded URLs (use the fixtures), no skipped tests: "
+                         "leave out a case this test type cannot check and say so in notes.\n"
+                         "- record_property is a fixture: take it as a test argument; never import it.\n"
+                         "- Reuse helper functions from the existing support modules by importing them; do not redefine them.\n"
+                         "- Every rule in the implementation applies to every request. Build request data that satisfies all "
+                         "other rules (required fields, limits, receipts, roles), so each test fails only on its own case.\n"
+                         + ("- These are API tests: call the application only through the API fixture. Never use page, "
+                            "Playwright or other browser fixtures. Leave out a case that can only be checked in a browser "
+                            "and say so in notes.\n" if api else ""))
             user = (f"TEST TYPE: {target['kind']}. FRAMEWORK: {target['label']}. LANGUAGE: {target['language']}.\n"
                     f"Place new test files directly in {target['directory']}/. {marker}\n\n"
+                    f"{wrap_untrusted(contract.render(test_contract), 'repository')}\n\n{rules}\n"
                     f"APPROVED TEST CASES:\n{dumps(cases, 10000)}\n\n"
                     f"TEST DATA SETS (a case's data_ref names the set it uses):\n{dumps(datasets or [], 4000)}\n\n"
                     f"EXISTING TESTS, FIXTURES AND IMPLEMENTATION:\n{wrap_untrusted(dumps(support_code, 16000), 'repository')}"
                     + (f"\n\nLIVE ACCESSIBILITY SNAPSHOT OF THE APP (real browser):\n{wrap_untrusted(live, 'browser')}" if live else ""))
-            bundle = self.ask(ScriptBundle, user, hint={"story": {"key": story_key}, "cases": cases, "target": target})
-            paths = {f.path for f in bundle.files}
-            validations = [script_validation.validate(f.path, f.content, target, files) for f in bundle.files]
-            if len(paths) != len(bundle.files):
-                raise ValueError("The generator returned duplicate test file paths.")
-            from app.testing.isolated_runner import run_tests
+            case_ids = [c["id"] for c in cases]
 
-            if validations and all(item["ok"] for item in validations):
-                result = run_tests(self.project, target, {f.path: f.content for f in bundle.files})
-            else:
-                result = {"status": "not run", "detail": "Resolve static validation issues before running these tests."}
+            def check(b: ScriptBundle) -> list[dict]:
+                out = [script_validation.validate(f.path, f.content, target, files) for f in b.files]
+                for f, v in zip(b.files, out):
+                    extra = (generated_checks.python_problems(f.content, target["kind"], fixtures) if target["language"] == "python"
+                             else generated_checks.js_problems(f.content, target["kind"]))
+                    if extra:
+                        v["issues"] = list(v.get("issues") or []) + extra
+                        v["ok"] = False
+                markers = generated_checks.marker_problems({f.path: f.content for f in b.files}, case_ids)
+                if markers and out:
+                    out[0]["issues"] = list(out[0].get("issues") or []) + markers
+                    out[0]["ok"] = False
+                return out
+
+            hint = {"story": {"key": story_key}, "cases": cases, "target": target}
+            story = preflight.story_text(self.project, story_key)
+            bundle = self.ask(ScriptBundle, user, hint=hint)
+            repairs, history = 0, []
+            while True:
+                if len({f.path for f in bundle.files}) != len(bundle.files):
+                    raise ValueError("The generator returned duplicate test file paths.")
+                validations = check(bundle)
+                problems = [f"- {f.path}: {issue}" for f, v in zip(bundle.files, validations) for issue in v.get("issues") or []]
+                if problems:
+                    result = {"status": "not run", "detail": "Resolve static validation issues before running these tests."}
+                else:
+                    # run before review (isolated runner only) and sort each failure against the story
+                    result = preflight.run(self.project, story_key, target, {f.path: f.content for f in bundle.files}, story=story)
+                    problems = [f"- {t['name']} failed when run: {t.get('message', '')[:300]} (why: {t.get('why', '')[:200]})"
+                                for t in preflight.mistakes(result)]
+                history.append({"round": repairs, "problems": len(problems), "run": result.get("status")})
+                if not problems or repairs >= self.MAX_REPAIRS:
+                    break
+                repairs += 1
+                # show the model exactly what is wrong before a person has to look at it
+                guardrail_event("output", "automation_repair", "retry", {"round": repairs, "issues": "\n".join(problems)[:1500]})
+                bundle = self.ask(ScriptBundle, f"{user}\n\nYOUR PREVIOUS ANSWER HAD THESE PROBLEMS. Return corrected, complete "
+                                                f"files that fix every one. Do not change what a test checks to make it pass when "
+                                                f"the application contradicts the story:\n" + "\n".join(problems),
+                                  hint={**hint, "repair": repairs})
+            summary = contract.summary(test_contract)
             for verdict in validations:
                 verdict["run"] = result
-            acc["output"] = {"files": [f.path for f in bundle.files], "validations": validations}
+                verdict["repairs"] = repairs
+                verdict["contract"] = summary
+            acc["output"] = {"files": [f.path for f in bundle.files], "validations": validations, "rounds": history}
             return bundle, validations
 
 

@@ -278,3 +278,68 @@ def test_incremental_fetch_returns_only_recent_changes():
         recent = mcp_gateway.call("ingestion", "jira.list_all", {"project": "PAY", "updated_since_minutes": 5})["issues"]
         every = mcp_gateway.call("ingestion", "jira.list_all", {"project": "PAY"})["issues"]
     assert "PAY-460" in {i["key"] for i in recent} and len(recent) < len(every)
+
+
+def test_active_runs_filter_returns_only_running_and_waiting_in_workspace(people):
+    ids = {}
+    with session_scope() as s:
+        for name, st in (("run_act_r", "running"), ("run_act_w", "waiting_approval"),
+                         ("run_act_c", "completed"), ("run_act_f", "failed")):
+            s.add(WorkflowRun(id=name, workflow="story_to_tests", project="PAY", subject="PAY-1", status=st))
+            ids[st] = name
+    try:
+        got = {r["id"] for r in people.tester.get("/api/runs", params={"active": "true"}).json()}
+        assert {"run_act_r", "run_act_w"} <= got
+        assert "run_act_c" not in got and "run_act_f" not in got
+    finally:
+        with session_scope() as s:
+            for name in ids.values():
+                obj = s.get(WorkflowRun, name)
+                if obj is not None:
+                    s.delete(obj)
+
+
+def test_terminate_run_and_terminate_all(people):
+    created_runs = ("run_term_tess", "run_term_admin", "run_term_done")
+    created_aprs = ("apr_term_tess", "apr_term_admin")
+    with session_scope() as s:
+        s.add(WorkflowRun(id="run_term_tess", workflow="story_to_tests", project="PAY", subject="PAY-1",
+                          status="waiting_approval", created_by="tess"))
+        s.add(WorkflowRun(id="run_term_admin", workflow="story_to_tests", project="PAY", subject="PAY-1",
+                          status="waiting_approval", created_by="asha"))
+        s.add(WorkflowRun(id="run_term_done", workflow="story_to_tests", project="PAY", subject="PAY-1",
+                          status="completed", created_by="asha"))
+        s.add(Approval(id="apr_term_tess", run_id="run_term_tess", gate="review", title="Review tess"))
+        s.add(Approval(id="apr_term_admin", run_id="run_term_admin", gate="clarify", title="Clarify admin"))
+    try:
+        # Cross-workspace run appears non-existent (404), tester cannot terminate admin's run (403)
+        assert post(people.tester, "/api/runs/run_other_ws/terminate").status_code == 404
+        assert post(people.tester, "/api/runs/run_term_admin/terminate").status_code == 403
+
+        # Starter can terminate their own pending run, clearing its pending approval and active status
+        r = post(people.tester, "/api/runs/run_term_tess/terminate")
+        assert r.status_code == 200 and r.json()["status"] == "cancelled"
+        assert post(people.tester, "/api/runs/run_term_tess/terminate").status_code == 409
+
+        active_ids = {x["id"] for x in people.tester.get("/api/runs", params={"active": "true"}).json()}
+        pending_aprs = {x["id"] for x in people.tester.get("/api/approvals").json()}
+        assert "run_term_tess" not in active_ids and "apr_term_tess" not in pending_aprs
+        assert "run_term_admin" in active_ids and "apr_term_admin" in pending_aprs
+
+        # Lead can terminate all remaining active runs in the workspace without affecting completed runs
+        r_all = post(people.lead, "/api/runs/terminate-all")
+        assert r_all.status_code == 200 and "run_term_admin" in r_all.json()["run_ids"]
+        assert {x["id"] for x in people.lead.get("/api/runs", params={"active": "true"}).json()} == set()
+        with session_scope() as s:
+            assert s.get(WorkflowRun, "run_term_done").status == "completed"
+            assert s.get(Approval, "apr_term_admin").status == "cancelled"
+    finally:
+        with session_scope() as s:
+            for aid in created_aprs:
+                obj = s.get(Approval, aid)
+                if obj is not None:
+                    s.delete(obj)
+            for rid in created_runs:
+                obj = s.get(WorkflowRun, rid)
+                if obj is not None:
+                    s.delete(obj)

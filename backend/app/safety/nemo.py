@@ -135,6 +135,19 @@ def _chunks(text: str, size: int = _CHUNK_CHARS) -> list[str]:
     return [c for c in (text[i:i + size] for i in range(0, len(text), size)) if c.strip()]
 
 
+def _content_filtered(error: BaseException) -> bool:
+    """True when any exception in the chain is a provider content-filter refusal (NeMo wraps the client error)."""
+    from app.llm.providers import is_content_filter
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, Exception) and is_content_filter(current):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
 def allows(text: str, layer: str, source: str) -> bool:
     if not required() or not text.strip():
         return True
@@ -152,6 +165,10 @@ def allows(text: str, layer: str, source: str) -> bool:
                     guardrail_event(layer, "nemo", "blocked", {"source": source})
                     return False
     except Exception as error:
+        if _content_filtered(error):
+            # The policy model's provider (e.g. Azure OpenAI) refused to even read the text: that is a verdict, not an outage.
+            guardrail_event(layer, "nemo", "blocked", {"source": source, "reason": "provider_content_filter"})
+            return False
         guardrail_event(layer, "nemo", "unavailable", {"source": source, "error_type": type(error).__name__})
         raise SafetyUnavailable("NeMo Guardrails is unavailable. Retry once the safety service has recovered.") from None
     guardrail_event(layer, "nemo", "passed", {"source": source})
