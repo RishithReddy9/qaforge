@@ -260,16 +260,15 @@ function Review({ a, busy, decide }: GP) {
 
 function Automation({ a, busy, decide }: GP) {
   const validations = a.payload.validations || [];
-  const run = validations[0]?.run || {};
-  const runBlocks = run.status === "failed" && run.blocking !== false;
-  const blocked = !validations.length || validations.some((check: any) => !check.ok) || runBlocks;
+  const blocksRun = (run: any) => run?.status === "failed" && run?.blocking !== false;
+  const blocked = !validations.length || validations.some((check: any) => !check.ok || blocksRun(check.run));
+  const batches = a.payload.batches || 1;
   const contract = validations[0]?.contract;
-  const repairs = validations[0]?.repairs || 0;
+  const repairs = validations.reduce((n: number, v: any) => n + (v.repairs || 0), 0);
   const left: any[] = a.payload.not_automated || [];
   const SORT: Record<string, [string, any]> = {
     test_mistake: ["Test mistake", "rose"], possible_bug: ["Possible product bug", "amber"], needs_app: ["Needs the running app: runs in CI", "gray"],
   };
-  const tests: any[] = run.tests || [];
   return (
     <div className="space-y-3 text-sm">
       {contract && (
@@ -280,43 +279,49 @@ function Automation({ a, busy, decide }: GP) {
           {contract.routes ? `; ${contract.routes} API routes` : ""}
           {contract.test_users?.length ? `; test users ${contract.test_users.join(", ")}` : ""}
           {contract.profile_confirmed ? "; confirmed application profile" : "; no confirmed application profile yet"}
-          {repairs > 0 && <> · <b className="text-heading">Fixed automatically in {repairs} round{repairs > 1 ? "s" : ""}</b></>}
+          {batches > 1 && <> · <b className="text-heading">{batches} batches</b></>}
+          {repairs > 0 && <> · <b className="text-heading">{repairs} automatic repair round{repairs > 1 ? "s" : ""}</b></>}
         </p>
       )}
-      <div className="rounded-lg border px-3 py-2">
-        <div className="flex flex-wrap items-center gap-2">
-          <b className="text-heading">Run before review:</b>
-          <Badge variant={run.status === "passed" ? "teal" : run.status === "failed" ? (runBlocks ? "rose" : "amber") : "gray"}>{run.status || "not run"}</Badge>
-          <span className="text-xs text-muted-foreground">{run.detail || "No isolated run was recorded."}</span>
-        </div>
-        {tests.length > 0 && (
-          <ul className="mt-2 space-y-1 text-xs">
-            {tests.map((t: any) => (
-              <li key={t.name}>
-                <Badge variant={t.status === "passed" ? "teal" : SORT[t.sorted]?.[1] || "rose"}>{t.status === "passed" ? "passed" : SORT[t.sorted]?.[0] || t.status}</Badge>{" "}
-                <code className="break-all">{t.name.split("::").pop()}</code>
-                {t.status !== "passed" && (t.why || t.message) && <span className="block pl-1 text-muted-foreground">{t.why || t.message}</span>}
-              </li>
-            ))}
-          </ul>
-        )}
-        {run.status === "failed" && !runBlocks && <p className="mt-2 text-xs text-amber">Every failure is a possible product bug or needs the running app. Check them before approving: a test that catches a real bug should be kept.</p>}
-      </div>
       {left.length > 0 && (
         <div className="text-xs">
           <b className="text-heading">Not automated with this test type</b>
           <ul className="list-disc pl-5 text-muted-foreground">{left.map((x) => <li key={x.case_id}>{x.case_id} {x.title}: {x.reason}</li>)}</ul>
         </div>
       )}
-      {a.payload.files.map((f: any, i: number) => (
-        <div key={f.path}>
-          <div className="flex items-center gap-2 mb-1"><code className="text-xs">{f.path}</code>
+      {a.payload.files.map((f: any, i: number) => {
+        const run = validations[i]?.run || {};
+        const tests: any[] = run.tests || [];
+        return (
+        <div key={f.path} className="space-y-2">
+          <div className="flex flex-wrap items-center gap-2"><code className="text-xs">{f.path}</code>
+            {validations[i]?.batch && batches > 1 && <Badge variant="gray">batch {validations[i].batch}</Badge>}
             <Badge variant={validations[i]?.ok ? "teal" : "rose"}>{validations[i]?.ok ? "static checks passed" : "issues"}</Badge>
+          </div>
+          <div className="rounded-lg border px-3 py-2">
+            <div className="flex flex-wrap items-center gap-2">
+              <b className="text-heading">Run before review:</b>
+              <Badge variant={run.status === "passed" ? "teal" : run.status === "failed" ? (blocksRun(run) ? "rose" : "amber") : "gray"}>{run.status || "not run"}</Badge>
+              <span className="text-xs text-muted-foreground">{run.detail || "No isolated run was recorded."}</span>
+            </div>
+            {tests.length > 0 && (
+              <ul className="mt-2 space-y-1 text-xs">
+                {tests.map((t: any) => (
+                  <li key={t.name}>
+                    <Badge variant={t.status === "passed" ? "teal" : SORT[t.sorted]?.[1] || "rose"}>{t.status === "passed" ? "passed" : SORT[t.sorted]?.[0] || t.status}</Badge>{" "}
+                    <code className="break-all">{t.name.split("::").pop()}</code>
+                    {t.status !== "passed" && (t.why || t.message) && <span className="block pl-1 text-muted-foreground">{t.why || t.message}</span>}
+                  </li>
+                ))}
+              </ul>
+            )}
+            {run.status === "failed" && !blocksRun(run) && <p className="mt-2 text-xs text-amber">Every failure is a possible product bug or needs the running app. Check them before approving: a test that catches a real bug should be kept.</p>}
           </div>
           {validations[i]?.issues?.length > 0 && <div className="text-rose text-xs">{validations[i].issues.join("; ")}</div>}
           <DiffView diff={f.content} path={f.path} />
         </div>
-      ))}
+        );
+      })}
       <div className="flex gap-2 qf-decide">
         <Button disabled={busy || blocked} onClick={() => decide({ status: "approved" })}>Create branch + patch</Button>
         <Button variant="danger" disabled={busy} onClick={() => decide({ status: "rejected", approve: false })}>Reject</Button>

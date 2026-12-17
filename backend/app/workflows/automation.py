@@ -20,7 +20,8 @@ from app.workflows.engine import bump, gate, register, save_result, set_step, st
 from app.workflows.publish import publish_pr
 
 WORKFLOW = "automate_story"
-BATCH = 8          # cases per run: more than this and the model's answer gets cut short
+CHUNK = 6          # cases per model answer: more than this and the answer risks being cut short
+MAX_CASES = 40     # cases per run (several batches of CHUNK, one review): a bound on time, cost and review size
 
 
 class AutomationState(TypedDict, total=False):
@@ -90,7 +91,7 @@ def begin(project: str, story_key: str, user: str, wait: bool = False, case_ids:
     if not todo:
         raise library.LibraryError(f"None of the chosen cases can be checked by a {target['kind']} test: "
                                    + "; ".join(f"{x['case_id']}: {x['reason']}" for x in left[:4]), 422)
-    ids = [c["id"] for c in todo[:BATCH]]
+    ids = [c["id"] for c in todo[:MAX_CASES]]
     return start(WORKFLOW, project, story_key, {"story_key": story_key, "case_ids": ids, "target_id": target_id,
                                                 "not_automated": left}, user=user, wait=wait), len(ids)
 
@@ -110,20 +111,54 @@ def write_scripts(state: AutomationState) -> dict:
     refs = {t: r for t, r in keys if r}
     for c in cases:
         c["data_ref"] = c.get("data_ref") or refs.get(c["title"])
-    bundle, validations = AutomationEngineer(state["project"]).generate(state["story_key"], cases, datasets, state.get("target_id", ""))
-    files = [f.model_dump() for f in bundle.files]
+    engineer = AutomationEngineer(state["project"])
+    batches = [cases[i:i + CHUNK] for i in range(0, len(cases), CHUNK)]
+    tag = f"{state['story_key']}_{state['run_id'][-6:]}"
+    files: list[dict] = []
+    validations: list[dict] = []
+    covers: set[str] = set()
+    left: list[dict] = list(state.get("not_automated") or [])
+    failed: list[tuple[list[dict], list[dict]]] = []          # (files, validations) of batches that still had problems
+    for n, batch in enumerate(batches, 1):
+        set_step(state["run_id"], f"automation batch {n} of {len(batches)}")
+        ids = {c["id"] for c in batch}
+
+        def leave(reason: str) -> None:
+            left.extend({"case_id": c["id"], "title": c.get("title", ""), "type": "", "reason": reason} for c in batch)
+        try:
+            bundle, vals = engineer.generate(state["story_key"], batch, datasets, state.get("target_id", ""),
+                                             file_stem=f"{tag}_{n}" if len(batches) > 1 else tag)
+        except Exception as e:  # noqa: BLE001  (one batch must not take the others down)
+            leave(f"batch {n} could not be generated ({type(e).__name__}: {str(e)[:160]}); automate these cases again")
+            continue
+        batch_files = [f.model_dump() for f in bundle.files]
+        marked = library.case_markers({f["path"]: f["content"] for f in batch_files})
+        if marked != ids and vals and not any("@pytest.mark.case" in i or "Case markers" in i for i in vals[0].get("issues") or []):
+            vals[0]["issues"] = list(vals[0].get("issues") or []) + ["Generated test markers must match the selected cases exactly."]
+            vals[0]["ok"] = False
+        for v in vals:
+            v["batch"], v["cases"] = n, sorted(ids & marked)
+        if not batch_files or any(not v["ok"] or blocking(v.get("run") or {}) for v in vals):
+            failed.append((batch_files, vals))
+            issues = "; ".join(i for v in vals for i in v.get("issues") or [])[:220] or "its tests failed when run"
+            leave(f"batch {n} still had problems after {vals[0].get('repairs', 0) if vals else 0} repair round(s): {issues}")
+            continue
+        files += batch_files
+        validations += vals
+        covers |= ids & marked
     if not files:
-        raise ValueError("No test files were generated.")
-    markers = library.case_markers({f["path"]: f["content"] for f in files})
-    covers = sorted(wanted & markers)
-    if markers != wanted and validations:
-        validations[0]["issues"].append("Generated test markers must match the selected cases exactly.")
-        validations[0]["ok"] = False
+        if not failed:
+            raise ValueError("No test files were generated: " + "; ".join(x["reason"] for x in left[-3:]))
+        for batch_files, vals in failed:          # nothing usable: show the reviewer what went wrong
+            files += batch_files
+            validations += vals
+        left = list(state.get("not_automated") or [])
     with session_scope() as s:
         for f, v in zip(files, validations):
-            s.add(Script(run_id=state["run_id"], test_case_keys=covers, path=f["path"], content=f["content"],
+            s.add(Script(run_id=state["run_id"], test_case_keys=v.get("cases") or [], path=f["path"], content=f["content"],
                          status="validated" if v["ok"] else "draft", validation=v))
-    return {"cases": cases, "gate_counts": {}, "scripts": {"files": files, "validations": validations, "covers": covers}}
+    return {"cases": cases, "gate_counts": {}, "not_automated": left,
+            "scripts": {"files": files, "validations": validations, "covers": sorted(covers), "batches": len(batches)}}
 
 
 def blocking(run: dict) -> bool:
@@ -138,7 +173,7 @@ def automation_gate(state: AutomationState) -> dict:
     sc = state["scripts"]
     decision, apr_id = gate(state, "automation", f"Review generated automation for {state['story_key']}",
                             {"files": sc["files"], "validations": sc["validations"], "covers": sc["covers"],
-                             "not_automated": state.get("not_automated") or []},
+                             "not_automated": state.get("not_automated") or [], "batches": sc.get("batches", 1)},
                             tools=["code.create_branch_with_patch"])
     out: dict[str, Any] = {"gate_counts": bump(state, "automation")}
     if decision.get("approve", True) and decision.get("status", "approved") == "approved":

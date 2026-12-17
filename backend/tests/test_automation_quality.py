@@ -234,3 +234,61 @@ def test_the_automation_eval_only_runs_where_generated_code_may_run(run_evals, m
     assert not run_evals.may_run_generated()
     monkeypatch.setenv("CI", "true")
     assert run_evals.may_run_generated()
+
+
+# ------------------------------------------------------------------------------------------ batches
+def test_each_batch_gets_its_own_new_file_name():
+    from app.agents.ops_agents import AutomationEngineer
+    py = {"language": "python"}
+    assert AutomationEngineer.file_name(py, "EXP-3_ab12cd_2") == "test_exp_3_ab12cd_2.py"
+    assert AutomationEngineer.file_name({"language": "typescript"}, "EXP-3_ab12cd_1") == "exp_3_ab12cd_1.spec.ts"
+
+
+def test_automation_runs_in_batches_and_one_bad_batch_does_not_break_the_others(monkeypatch):
+    from app.agents.schemas import ScriptBundle
+    from app.workflows import automation
+
+    cases = [{"id": f"C{i:04d}", "title": f"case {i}", "steps": ["do"], "expected": "ok"} for i in range(1, 15)]   # 14 cases -> 3 batches
+    monkeypatch.setattr(automation.library, "cases", lambda project: cases)
+    monkeypatch.setattr(automation, "set_step", lambda *a, **k: None)
+    calls = []
+
+    def fake_generate(self, story, batch, datasets, target_id, file_stem=""):
+        calls.append((file_stem, [c["id"] for c in batch]))
+        n = len(calls)
+        if n == 2:
+            raise RuntimeError("model answer was cut short")
+        body = "\n".join(f'@pytest.mark.case("{c["id"]}")\ndef test_{c["id"].lower()}(api):\n    assert api\n' for c in batch)
+        path = f"tests/generated/test_{file_stem.lower()}.py"
+        ok = n != 3
+        return (ScriptBundle(files=[{"path": path, "content": "import pytest\n\n" + body}], covers_cases=[c["id"] for c in batch]),
+                [{"ok": ok, "compiled": True, "issues": [] if ok else ["test_c0013 has no assertion"], "repairs": 2, "run": {"status": "not run"}}])
+
+    monkeypatch.setattr(automation.AutomationEngineer, "generate", fake_generate)
+    state = {"run_id": "run_batchtest01", "project": "EXP", "story_key": "EXP-3", "target_id": "pytest:api:",
+             "case_ids": [c["id"] for c in cases], "not_automated": [{"case_id": "C0099", "title": "x", "reason": "needs a browser test"}]}
+    out = automation.write_scripts(state)
+    assert [len(ids) for _, ids in calls] == [6, 6, 2]                                   # every case was attempted
+    assert len({stem for stem, _ in calls}) == 3 and all(stem.startswith("EXP-3_") for stem, _ in calls)
+    sc = out["scripts"]
+    assert sc["batches"] == 3 and [f["path"] for f in sc["files"]] == [f"tests/generated/test_{calls[0][0].lower()}.py"]
+    assert sc["covers"] == [c["id"] for c in cases[:6]] and all(v["ok"] and v["batch"] == 1 for v in sc["validations"])
+    reasons = {x["case_id"]: x["reason"] for x in out["not_automated"]}
+    assert reasons["C0099"] == "needs a browser test"                                      # routing results are kept
+    assert all("batch 2 could not be generated" in reasons[c["id"]] for c in cases[6:12])
+    assert all("batch 3 still had problems after 2 repair round(s)" in reasons[c["id"]] for c in cases[12:])
+    assert not automation.blocking(sc["validations"][0]["run"])                             # the good batch can be approved
+
+
+def test_if_every_batch_fails_the_reviewer_still_sees_why(monkeypatch):
+    from app.agents.schemas import ScriptBundle
+    from app.workflows import automation
+    cases = [{"id": "C0001", "title": "one"}]
+    monkeypatch.setattr(automation.library, "cases", lambda project: cases)
+    monkeypatch.setattr(automation, "set_step", lambda *a, **k: None)
+    monkeypatch.setattr(automation.AutomationEngineer, "generate", lambda self, *a, **k: (
+        ScriptBundle(files=[{"path": "tests/generated/test_x.py", "content": "def test_x():\n    pass\n"}], covers_cases=[]),
+        [{"ok": False, "compiled": True, "issues": ["test_x has no assertion"], "repairs": 2, "run": {"status": "not run"}}]))
+    out = automation.write_scripts({"run_id": "run_batchtest02", "project": "EXP", "story_key": "EXP-3", "target_id": "t", "case_ids": ["C0001"]})
+    assert out["scripts"]["files"] and not out["scripts"]["validations"][0]["ok"]          # shown, and approval stays blocked
+    assert out["not_automated"] == []

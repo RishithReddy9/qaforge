@@ -37,8 +37,17 @@ class AutomationEngineer(BaseAgent):
     def targets(self) -> list[dict]:
         return frameworks.detect(*self._repository())
 
+    @staticmethod
+    def file_name(target: dict, stem: str) -> str:
+        """A new test file name in the framework's convention, for one batch of cases."""
+        stem = re.sub(r"[^a-z0-9_]+", "_", stem.lower()).strip("_") or "generated"
+        ext = {"python": None, "typescript": "ts"}.get(target["language"], "js")
+        return f"test_{stem}.py" if ext is None else f"{stem}.spec.{ext}"
+
     def generate(self, story_key: str, cases: list[dict], datasets: Optional[list] = None,
-                 target_id: str = "") -> tuple[ScriptBundle, list[dict]]:
+                 target_id: str = "", file_stem: str = "") -> tuple[ScriptBundle, list[dict]]:
+        """Write the tests for one batch of cases. With `file_stem`, every test goes into one new file named after it,
+        so batches of the same run never collide with each other or with existing tests."""
         with self.agent_run() as acc:
             files, read = self._repository()
             targets = frameworks.detect(files, read)
@@ -99,7 +108,9 @@ class AutomationEngineer(BaseAgent):
                             "Playwright or other browser fixtures. Leave out a case that can only be checked in a browser "
                             "and say so in notes.\n" if api else ""))
             user = (f"TEST TYPE: {target['kind']}. FRAMEWORK: {target['label']}. LANGUAGE: {target['language']}.\n"
-                    f"Place new test files directly in {target['directory']}/. {marker}\n\n"
+                    + (f"Put every test for these cases in ONE file: {target['directory']}/{self.file_name(target, file_stem)}. "
+                       if file_stem else f"Place new test files directly in {target['directory']}/. ")
+                    + f"{marker}\n\n"
                     f"{wrap_untrusted(contract.render(test_contract), 'repository')}\n\n{rules}\n"
                     f"APPROVED TEST CASES:\n{dumps(cases, 10000)}\n\n"
                     f"TEST DATA SETS (a case's data_ref names the set it uses):\n{dumps(datasets or [], 4000)}\n\n"
@@ -123,7 +134,14 @@ class AutomationEngineer(BaseAgent):
 
             hint = {"story": {"key": story_key}, "cases": cases, "target": target}
             story = preflight.story_text(self.project, story_key)
-            bundle = self.ask(ScriptBundle, user, hint=hint)
+            def pin_paths(b: ScriptBundle) -> ScriptBundle:
+                if file_stem:       # the model may still pick its own names: enforce the batch's file name
+                    name = self.file_name(target, file_stem)
+                    for i, f in enumerate(b.files):
+                        f.path = f"{target['directory']}/{name}" if i == 0 else f"{target['directory']}/{self.file_name(target, f'{file_stem}_{i + 1}')}"
+                return b
+
+            bundle = pin_paths(self.ask(ScriptBundle, user, hint=hint))
             repairs, history = 0, []
             while True:
                 if len({f.path for f in bundle.files}) != len(bundle.files):
@@ -143,10 +161,10 @@ class AutomationEngineer(BaseAgent):
                 repairs += 1
                 # show the model exactly what is wrong before a person has to look at it
                 guardrail_event("output", "automation_repair", "retry", {"round": repairs, "issues": "\n".join(problems)[:1500]})
-                bundle = self.ask(ScriptBundle, f"{user}\n\nYOUR PREVIOUS ANSWER HAD THESE PROBLEMS. Return corrected, complete "
+                bundle = pin_paths(self.ask(ScriptBundle, f"{user}\n\nYOUR PREVIOUS ANSWER HAD THESE PROBLEMS. Return corrected, complete "
                                                 f"files that fix every one. Do not change what a test checks to make it pass when "
                                                 f"the application contradicts the story:\n" + "\n".join(problems),
-                                  hint={**hint, "repair": repairs})
+                                  hint={**hint, "repair": repairs}))
             summary = contract.summary(test_contract)
             for verdict in validations:
                 verdict["run"] = result

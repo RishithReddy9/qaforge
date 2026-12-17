@@ -14,7 +14,8 @@ import { currentUser, get, send } from "../lib/api";
 import { ActiveRuns } from "../lib/runs";
 import { useToast } from "../lib/toast";
 
-const BATCH = 8; // the server automates at most this many per run
+const MAX = 40; // per run; the server writes them in batches of CHUNK and shows them in one review
+const CHUNK = 6;
 type Target = { id: string; label: string; kind: string; language: string; directory: string };
 
 export function AutomationBadge({ value }: { value: string }) {
@@ -54,7 +55,7 @@ export function AutomateButton({ storyKey, cases, size = "default" }: { storyKey
         get<Target[]>(`/api/work/stories/${storyKey}/automation-targets`),
       ]);
       setChoices(list);
-      setPicked(list.filter((c) => c.suggested).map((c) => c.case_id).slice(0, BATCH));
+      setPicked(list.filter((c) => c.suggested).map((c) => c.case_id).slice(0, MAX));
       setTargets(supported);
       setTargetId("");
     } catch (e: any) { toast(e.message, "error"); } finally { setBusy(false); }
@@ -76,7 +77,7 @@ export function AutomateButton({ storyKey, cases, size = "default" }: { storyKey
         <DialogContent className="sm:max-w-lg">
           <DialogHeader>
             <DialogTitle>Which cases should be automated?</DialogTitle>
-            <DialogDescription>Suggested ones are ticked. Up to {BATCH} at a time. A lead reviews the scripts before anything is saved.</DialogDescription>
+            <DialogDescription>Suggested ones are ticked. QAForge writes them in batches of {CHUNK} and shows every batch in one review (up to {MAX} cases per run). A lead reviews the scripts before anything is saved.</DialogDescription>
           </DialogHeader>
           <div className="space-y-1.5">
             <Label htmlFor="automation-target">Test type and framework</Label>
@@ -90,7 +91,7 @@ export function AutomateButton({ storyKey, cases, size = "default" }: { storyKey
             {choices?.map((c) => (
               <li key={c.case_id}>
                 <label className="flex items-start gap-2 text-sm">
-                  <Checkbox checked={picked.includes(c.case_id)} disabled={!fits(c) || (!picked.includes(c.case_id) && picked.length >= BATCH)}
+                  <Checkbox checked={picked.includes(c.case_id)} disabled={!fits(c) || (!picked.includes(c.case_id) && picked.length >= MAX)}
                     onCheckedChange={(v) => setPicked((p) => (v ? [...p, c.case_id] : p.filter((x) => x !== c.case_id)))} />
                   <span className={fits(c) ? "" : "opacity-60"}>
                     <span className="font-semibold text-heading">{c.title}</span>
@@ -104,7 +105,7 @@ export function AutomateButton({ storyKey, cases, size = "default" }: { storyKey
           </ul>
           <DialogFooter>
             <Button variant="outline" onClick={() => setChoices(null)}>Cancel</Button>
-            <Button disabled={busy || !picked.length || !targetId} onClick={start}>Automate {picked.length}</Button>
+            <Button disabled={busy || !picked.length || !targetId} onClick={start}>Automate {picked.length}{picked.length > CHUNK ? ` in ${Math.ceil(picked.length / CHUNK)} batches` : ""}</Button>
           </DialogFooter>
         </DialogContent>
       </Dialog>
