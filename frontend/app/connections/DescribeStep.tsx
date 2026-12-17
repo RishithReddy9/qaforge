@@ -79,8 +79,9 @@ export function DescribeStep({ workspaces, selected, onSaved }: { workspaces: { 
   ] : (cur?.gaps || []);
   const addModule = () => set(["modules"], [...(p.modules || []), { name: "", path: "", description: "", risk: "low" }]);
   const removeModule = (idx: number) => set(["modules"], (p.modules || []).filter((_: any, i: number) => i !== idx));
-  const users: any[] = p.test_users || [];
-  const setAuth = (k: string, v: string) => set(["auth"], { type: "unknown", notes: "", ...(p.auth || {}), [k]: v });
+  // p is undefined until a profile has loaded (or when the workspace has none yet): these run on every render
+  const users: any[] = p?.test_users || [];
+  const setAuth = (k: string, v: string) => set(["auth"], { type: "unknown", notes: "", ...(p?.auth || {}), [k]: v });
   const setUser = (i: number, k: string, v: string) => set(["test_users"], users.map((u, j) => (j === i ? { ...u, [k]: v } : u)));
 
   return (
