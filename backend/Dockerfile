@@ -1,5 +1,5 @@
 # QAForge API. Build from the repository root:  docker build -f backend/Dockerfile -t qaforge-api .
-FROM python:3.12-slim
+FROM python:3.15-slim
 ENV PYTHONUNBUFFERED=1 PIP_NO_CACHE_DIR=1
 # git is needed: the code tool creates branches and pushes them
 # upgrade: the base image lags behind Debian's security fixes, and the release scan fails on fixable HIGH/CRITICAL
