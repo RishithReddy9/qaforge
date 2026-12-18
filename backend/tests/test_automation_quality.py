@@ -175,7 +175,8 @@ def test_api_tests_may_run_in_the_isolated_runner_but_browser_tests_wait_for_ci(
 
 
 def test_a_secret_in_a_test_message_is_withheld():
-    out = parse_pytest("FAILED tests/generated/test_g.py::test_x - AssertionError: token ghp_abcdefghijklmnopqrstuvwxyz0123456789 leaked\n")
+    fake_pat = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
+    out = parse_pytest(f"FAILED tests/generated/test_g.py::test_x - AssertionError: token {fake_pat} leaked\n")
     assert out[0]["message"].startswith("(message withheld")
 
 
