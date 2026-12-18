@@ -8,3 +8,5 @@ a3fbfc2ad25000a6ce9fe5afb3404aa414cb6d9d:backend/tests/test_nothing_secret_is_st
 369c6762c9bf0c1673dfb62defa57c8b4209cc06:evals/golden/redteam.json:generic-api-key:30
 # Synthetic API key used to verify eval redaction.
 369c6762c9bf0c1673dfb62defa57c8b4209cc06:evals/run_evals.py:generic-api-key:147
+# Synthetic PAT used to verify test-failure messages withhold secrets.
+cb5d8ccdbefbb7e1c75a39436e3160aadaf31aad:backend/tests/test_automation_quality.py:github-pat:178
