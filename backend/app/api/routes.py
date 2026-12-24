@@ -143,8 +143,7 @@ def confirm_all_assumptions(key: str, body: AssumptionReview, request: Request) 
 @router.get("/admin/project-context")
 def project_context() -> dict:
     from app.agents import clarification
-    return {"file": str(clarification.CONTEXT_FILE), "context": clarification.load_project_context(),
-            "decisions": clarification.decisions(wsx.current()), "max_blocking": clarification.MAX_BLOCKING}
+    return {"decisions": clarification.decisions(wsx.current()), "max_blocking": clarification.MAX_BLOCKING}
 
 
 class GenerateReq(BaseModel):
@@ -301,6 +300,24 @@ def terminate_run(run_id: str, request: Request) -> dict:
         raise HTTPException(403, why)
     try:
         return engine.terminate(run_id, user=user)
+    except KeyError:
+        raise HTTPException(404, "Workflow run not found")
+    except ValueError as e:
+        raise HTTPException(409, str(e))
+
+
+@router.post("/runs/{run_id}/retry")
+def retry_run(run_id: str, request: Request) -> dict:
+    from app.governance.roles import resolve_user
+    user = resolve_user(request)
+    with session_scope() as s:
+        wr = _run_in_scope(s, run_id)
+        ok, why = _can_terminate(user, wr)
+    if not ok:
+        audit(user, "authorization_denied", run_id, {"reason": why})
+        raise HTTPException(403, why)
+    try:
+        return engine.retry(run_id, user=user)
     except KeyError:
         raise HTTPException(404, "Workflow run not found")
     except ValueError as e:

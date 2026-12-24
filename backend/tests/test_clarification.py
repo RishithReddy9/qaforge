@@ -25,13 +25,29 @@ def test_twelve_questions_become_few():
     assert len(qs) == 12
     plan = cl.triage_questions("PAY", story, qs)
     st = plan["stats"]
-    assert st["raised"] == 12 and st["from_context"] == 9
+    assert st["raised"] == 12 and st["from_context"] == 0
     assert len(plan["questions"]) <= cl.MAX_BLOCKING
     # every question is either asked or has an assumption with a source
     assert len(plan["questions"]) + len(plan["assumptions"]) == 12
     assert all(a["source"] and a["statement"] for a in plan["assumptions"])
-    resolved = [a for a in plan["assumptions"] if a["status"] == "resolved"]
-    assert all(a["source"].startswith("project_context:") for a in resolved)
+
+
+def test_no_hand_written_context_file_answers_questions():
+    """Answers come only from this workspace's decisions and its Jira, Confluence and code, never from a global file."""
+    q = {"id": "Q1", "question": "Is CVV re-entry mandatory for every saved card payment?", "why": "", "blocking": True}
+    plan = cl.triage_questions("OTHER", {"key": "OTHER-1"}, [q])
+    assert plan["questions"] and not any(a["source"].startswith("project_context") for a in plan["assumptions"])
+    assert not hasattr(cl, "load_project_context")
+
+
+def test_scope_terms_come_from_the_workspace_own_stories():
+    from app.db.models import Requirement
+    with session_scope() as s:
+        s.add(Requirement(project="SCOPEA", external_id="SCOPEA-1", title="Warehouse pallet relabelling", module="logistics.pallets"))
+        s.add(Requirement(project="SCOPEB", external_id="SCOPEB-1", title="Telescope mirror calibration", module="optics"))
+    a, b = cl.scope_terms("SCOPEA"), cl.scope_terms("SCOPEB")
+    assert {"warehouse", "pallet", "relabelling", "logistics"} <= set(a) and "telescope" not in a
+    assert "telescope" in b and "pallet" not in b
 
 
 def test_cap_keeps_at_most_three_blocking_and_demotes_the_rest():
@@ -49,11 +65,6 @@ def test_non_blocking_questions_are_never_asked():
     qs = [{"id": "Q1", "question": "What colour is the footer widget?", "why": "", "blocking": False, "assumed_answer": "Brand blue"}]
     plan = cl.triage_questions("PAY", {"key": "X"}, qs)
     assert plan["questions"] == [] and plan["assumptions"][0]["statement"] == "Brand blue"
-
-
-def test_glossary_only_answers_definition_questions():
-    assert cl.match_glossary("What qualifies a guest checkout for this feature?")
-    assert cl.match_glossary("Should a guest see an error banner when the gateway times out?") is None
 
 
 def test_decisions_are_remembered_across_stories():
@@ -97,11 +108,6 @@ def test_kb_lookup_failure_falls_back_to_asking():
     q = {"id": "Q1", "question": "What is the quantum flux limit for tenants?", "why": "", "blocking": True}
     plan = cl.triage_questions("PAY", {"key": "X"}, [q], kb_lookup=boom)
     assert len(plan["questions"]) == 1
-
-
-def test_standard_checks_apply_by_module():
-    assert cl.standard_checks_for("payments.checkout", "Saved cards at checkout")
-    assert not cl.standard_checks_for("payments.upi", "UPI collect requests")
 
 
 def test_pay460_workflow_asks_few_and_tags_cases():

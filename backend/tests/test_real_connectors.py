@@ -59,7 +59,7 @@ FLOW = textwrap.dedent('''
     init_db()
     make_workspace("PAY", github_repo="demo/shoppay-ui-tests", github_workflow="ui-tests.yml", source_path=str(WORK))
     st = ingest_all("PAY"); print("INGEST", st)
-    assert st["issues"] == 20 and st["pages"] == 3 and st["test_cases"] == 0      # a real project starts with an empty library
+    assert st["issues"] == 20 and st["pages"] == 4 and st["test_cases"] == 0      # a real project starts with an empty library
     ci = sync_ci("PAY"); print("CI", ci)
     assert not ci.get("errors"), ci
     with session_scope() as s:

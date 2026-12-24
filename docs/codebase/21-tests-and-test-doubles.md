@@ -68,7 +68,6 @@ passes to `gateway.complete()` (see [09](09-agents.md#92-baseagent-basepy)):
 | `HealProposal` | `_heal` |
 | `QAAnswer` | `_qa` |
 | `ResolutionBatch` | `_resolution` |
-| `ContextDraft` | `_context_draft` |
 | `JudgeScore` | `_judge` |
 | `GroundingVerdicts` | `_grounding` |
 | `MemoryLessons` | `_lessons` |

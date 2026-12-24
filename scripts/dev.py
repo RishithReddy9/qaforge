@@ -15,7 +15,6 @@ Usage:  python scripts/dev.py <command>
   seed-real   load the demo scenario into your real Jira / Confluence / GitHub Actions  (optional: one system name)
   browsers    install Playwright + Chromium so the sample app's UI tests can run
   push-sample     upload changed sample-app files to your GitHub repo (GITHUB_REPO), triggers a new CI run
-  context-draft   draft project_context.yaml facts from ingested docs into project_context.draft.yaml (review, then paste)
   evals       run the evaluation suite and print a scorecard
   test        run the backend test suite (uses a test-only fake model, no keys needed)
   check       compile + tests + evals (quality gate)
@@ -181,17 +180,6 @@ def cmd_push_sample() -> None:
     run([PY, str(ROOT / "scripts" / "seed_real.py"), "github-push"], ROOT, check=False)
 
 
-def cmd_context_draft() -> None:
-    """Draft glossary + decided facts from ingested documents into project_context.draft.yaml (review, then paste)."""
-    out = ROOT / "project_context.draft.yaml"
-    run([PY, "-c", "from app.core.observability import setup_logging; setup_logging();"
-                   "from app.db.session import init_db; init_db();"
-                   "from app.agents.clarification import draft_context;"
-                   f"import pathlib; t = draft_context('PAY'); pathlib.Path(r'{out}').write_text(t, encoding='utf-8');"
-                   f"print('Draft written to {out.name} — review every line before copying it into project_context.yaml');"
-                   "from app.mcp_client.gateway import mcp_gateway; mcp_gateway.shutdown()"], BACKEND)
-
-
 # ----------------------------------------------------------------------------------- run
 def _spawn(cmd: list[str], cwd: Path, env: dict | None = None) -> subprocess.Popen:
     kw: dict = {}
@@ -284,7 +272,7 @@ def cmd_check() -> None:
 COMMANDS = {"setup": cmd_setup, "dev": cmd_dev, "api": lambda: cmd_dev(only_api=True), "reset": cmd_reset,
             "demo": lambda: cmd_dev(sample=True), "ingest": cmd_ingest, "models": cmd_models,
             "mcp-tools": cmd_mcp_tools, "connect-check": cmd_connect_check, "seed-real": cmd_seed_real,
-            "browsers": cmd_browsers, "context-draft": cmd_context_draft, "push-sample": cmd_push_sample, "evals": cmd_evals, "test": cmd_test, "check": cmd_check}
+            "browsers": cmd_browsers, "push-sample": cmd_push_sample, "evals": cmd_evals, "test": cmd_test, "check": cmd_check}
 
 if __name__ == "__main__":
     if len(sys.argv) < 2 or sys.argv[1] not in COMMANDS:

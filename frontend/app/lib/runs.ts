@@ -21,6 +21,10 @@ export async function terminateRun(runId: string) {
   return send<{ ok: boolean; run_id: string; status: string }>(`/api/runs/${runId}/terminate`);
 }
 
+export async function retryRun(runId: string) {
+  return send<{ ok: boolean; run_id: string; status: string; from_step: string }>(`/api/runs/${runId}/retry`);
+}
+
 export async function terminateAllRuns() {
   return send<{ ok: boolean; terminated: number; run_ids: string[] }>("/api/runs/terminate-all");
 }

@@ -332,6 +332,11 @@
       "id": "CONF-HOW-TO-TEST-REFUNDS",
       "title": "How we test refunds",
       "body": "# How we test refunds\n\nUse order fixtures ORD-1001..ORD-1006 in staging. Always check the refund history entry and the remaining balance after each refund. Run the chargeback regression (BUG-231) and rounding regression (BUG-305) whenever refunds code changes."
+    },
+    "CONF-SAVED-CARDS-RULES": {
+      "id": "CONF-SAVED-CARDS-RULES",
+      "title": "Saved cards at checkout — decided rules",
+      "body": "# Saved cards at checkout — decided rules\n\n## Who and where\nSaved cards are available to registered customers on web and mobile web, in all supported regions. Guests cannot use saved cards. There are no role restrictions for customers.\n\n## Display\nSaved cards are shown automatically at the top of the payment step for logged-in customers, above the new-card form. A saved card is displayed as \"<Brand> ending <last4>\" (for example \"Visa ending 4242\"). Supported brands are Visa, Mastercard, RuPay and Amex; a card of any other brand is shown as \"Card ending <last4>\" with a generic card icon.\n\n## Several cards\nA customer can save up to 5 cards. They are ordered by most recently used first, and the most recently used card is preselected.\n\n## No saved cards\nWith no saved cards, or if the gateway cannot return them, the saved-card section is hidden and the normal new-card form is shown. Checkout is never blocked by this.\n\n## CVV\nCVV re-entry is mandatory on every payment with a saved card, for all card brands. The CVV is never stored. CVV is numeric only, 3 digits (4 for Amex), masked while typing. Invalid input is rejected client-side and server-side with the message \"Enter a valid CVV\".\n\n## APIs\nCard APIs return brand, last4 and an opaque token id only, as separate fields. PAN and CVV never appear in any response or log (PCI DSS)."
     }
   },
   "comments_added": []

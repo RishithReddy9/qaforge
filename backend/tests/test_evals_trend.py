@@ -65,7 +65,7 @@ def test_golden_files_are_well_formed():
     r = json.loads((EVALS / "golden" / "askqa_refusals.json").read_text(encoding="utf-8"))
     from app.agents.clarification import scope_terms
     from app.guardrails.input_guards import in_scope as _in_scope, scan_injection
-    terms = scope_terms()
+    terms = scope_terms("PAY")
 
     def in_scope(q):                                  # exactly what Ask-QA uses
         return _in_scope(q, terms)
@@ -111,6 +111,27 @@ def test_new_evals_run_and_every_metric_they_produce_has_a_threshold():
     assert wanted <= produced, f"thresholds with no metric: {wanted - produced}"
     assert results["askqa.guard_refusal_rate"] == 1.0 and results["askqa.answerable_not_refused"] == 1.0      # deterministic guards need no model
     assert results["grounding.judge_control_accuracy"] == 1.0                                                  # the test double knows the planted words
+
+
+def test_the_clarification_eval_asks_the_knowledge_base(monkeypatch):
+    """With no context file, the eval must use the same knowledge-base lookup as a live run, or every fact would count as unanswered."""
+    ev = _load_evals()
+    from app.agents.design_agents import RequirementsAnalyst
+    calls = []
+    real = RequirementsAnalyst.kb_lookup
+
+    def spy(self):
+        lookup = real(self)
+        return lambda qs: calls.append(len(qs)) or lookup(qs)
+    monkeypatch.setattr(RequirementsAnalyst, "kb_lookup", spy)
+    results: dict = {}
+    from app.workspaces import context as wsx
+    with wsx.use(ev.PROJECT):
+        ev.eval_clarification(results)
+    assert calls and calls[0] > 0
+    assert results["_details.clarify"]["from_context"] == 0
+    for k in ("clarify.asked_within_cap", "clarify.assumptions_sourced", "clarify.nothing_lost", "clarify.real_decisions_preserved"):
+        assert results[k] == 1.0, k
 
 
 def test_a_missing_metric_fails_the_gate(monkeypatch, capsys):

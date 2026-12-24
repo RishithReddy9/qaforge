@@ -154,6 +154,37 @@ def resume(run_id: str, approval_id: str, decision: dict, user: str = "tester", 
         fut.result()
 
 
+def retry(run_id: str, user: str = "tester", wait: bool = False) -> dict:
+    """Resume a failed workflow run from its last saved LangGraph checkpoint without re-running completed steps."""
+    with session_scope() as s:
+        wr = s.get(WorkflowRun, run_id)
+        if wr is None:
+            raise KeyError(run_id)
+        if wr.status != "failed":
+            raise ValueError(f"Only failed runs can be retried (run is {wr.status})")
+        workflow, project, subject = wr.workflow, wr.project, wr.subject
+    cfg = {"configurable": {"thread_id": run_id}}
+    snap = graph(workflow).get_state(cfg)
+    if not snap.next:
+        raise ValueError("This run has no saved step to retry from. Start a new run instead.")
+    from_step = ", ".join(str(x) for x in snap.next)
+    with _cancel_lock:
+        _cancelled.discard(run_id)
+    with session_scope() as s:
+        wr = s.get(WorkflowRun, run_id)
+        if wr is None:
+            raise KeyError(run_id)
+        if wr.status != "failed":
+            raise ValueError(f"Only failed runs can be retried (run is {wr.status})")
+        wr.status, wr.error, wr.ended_at = "running", "", None
+        wr.current_step = from_step
+    audit(user, "workflow_retried", f"{workflow}:{subject}", {"from_step": from_step}, run_id=run_id)
+    fut = _executor.submit(_execute, workflow, run_id, project, None, user)
+    if wait:
+        fut.result()
+    return {"ok": True, "run_id": run_id, "status": "running", "from_step": from_step}
+
+
 def _execute(workflow: str, run_id: str, project: str, payload: Any, user: str) -> None:
     lock = _run_locks.setdefault(run_id, threading.Lock())
     with lock:
@@ -166,7 +197,8 @@ def _execute(workflow: str, run_id: str, project: str, payload: Any, user: str) 
         status, err, result = "completed", "", None
         with run_context(ctx):
             try:
-                with span(f"workflow:{workflow}", "workflow", run_id=run_id, resumed=isinstance(payload, Command)):
+                with span(f"workflow:{workflow}", "workflow", run_id=run_id,
+                          resumed=payload is None or isinstance(payload, Command)):
                     out = g.invoke(payload, cfg)
                 snap = g.get_state(cfg)
                 if snap.next:

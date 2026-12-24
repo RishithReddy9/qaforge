@@ -111,8 +111,8 @@ unchanged (SHA-256 fingerprint) → approval not used before (single use).
 Reporter may only create issues.
 
 ### 2.7 GenAI quality techniques that reduce hallucination
-1. **Context-first clarification**: questions are answered from earlier answers → `project_context.yaml` (decided facts) →
-   remembered PO decisions → the knowledge base (answer must cite real evidence). **At most 3 questions** reach the PO; the
+1. **Context-first clarification**: questions are answered from earlier answers → remembered PO decisions → the knowledge base
+   (Jira, Confluence, code; answer must cite real evidence). **At most 3 questions** reach the PO; the
    rest become **assumptions with sources** that the PO confirms later. The same question is never asked twice.
 2. **Conditions before cases**: the model lists what must be tested first; code then adds any standard checks it skipped
    (module rules, **AI-specific checks** for AI stories, and **non-functional checks** chosen from the story's words:
@@ -232,8 +232,8 @@ For every slide give: **title** (a full-sentence message, not a topic), **3–5 
     "pauses for days, resumes after restart (checkpointer)".
 11. **Tools through MCP with least privilege**: diagram of the tool gateway's 6 checks; table: agent → allowed tools
     (Ask: none · Bug Reporter: create issue only · Orchestrator: comment + CI re-run).
-12. **Context-first clarification**: funnel: all raised questions → answered from context → from past decisions → from
-    knowledge base (cited) → at most 3 to the PO → the rest become sourced assumptions. Notes: "never ask twice".
+12. **Context-first clarification**: funnel: all raised questions → from past decisions → from knowledge base (Jira,
+    Confluence, code; cited) → at most 3 to the PO → the rest become sourced assumptions. Notes: "never ask twice".
 13. **From story to test cases: how hallucination is controlled**: the 8 techniques of 2.7 as a numbered layered stack;
     highlight "code checks the model cannot overrule".
 14. **Structured output you can trust**: the TestCaseDraft schema as a clean code card with field-purpose callouts

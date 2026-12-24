@@ -4,7 +4,7 @@ import { use, useContext, useState } from "react";
 import { fmtDate, get } from "../../lib/api";
 import { PendingApprovals } from "../../lib/approvals";
 import { useMay } from "../../lib/auth";
-import { ActiveRuns, terminateRun } from "../../lib/runs";
+import { ActiveRuns, retryRun, terminateRun } from "../../lib/runs";
 import { useToast } from "../../lib/toast";
 import { usePoll } from "../../lib/usePoll";
 import { AutomateButton } from "../../components/Automation";
@@ -26,6 +26,7 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
   const [trace, setTrace] = useState<any>(null);
   const [type, setType] = useState<TypeFilter>("all");
   const [terminating, setTerminating] = useState(false);
+  const [retrying, setRetrying] = useState(false);
   const admin = useMay("admin_actions");
   const { toast } = useToast();
   const { reload: reloadActiveRuns } = useContext(ActiveRuns);
@@ -49,6 +50,16 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
     } catch (e: any) { toast(e.message, "error"); } finally { setTerminating(false); }
   };
 
+  const retry = async () => {
+    setRetrying(true);
+    try {
+      const res = await retryRun(id);
+      toast(`Retrying from ${res.from_step}…`, "success");
+      await reload();
+      reloadActiveRuns();
+    } catch (e: any) { toast(e.message, "error"); } finally { setRetrying(false); }
+  };
+
   return (
     <div>
       <PageHeader kicker={r.workflow.replace(/_/g, " ").replace("triage", "failure sorting")} title={<>{r.subject} {admin && <span className="text-muted-foreground text-base font-normal">· {r.id}</span>}</>}>
@@ -69,7 +80,16 @@ export default function RunPage({ params }: { params: Promise<{ id: string }> })
         </>}
         <Stat label="Started" value={<span className="text-sm">{fmtDate(r.started_at)}</span>} />
       </div>
-      {r.error && <div className="mb-5 rounded-lg bg-rose-soft text-rose px-4 py-2 text-sm"><b>This did not finish:</b> {r.error}</div>}
+      {r.error && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-rose-soft text-rose px-4 py-2 text-sm">
+          <span><b>This did not finish:</b> {r.error}</span>
+          {r.status === "failed" && (
+            <Button variant="outline" size="sm" disabled={retrying} onClick={retry}>
+              {retrying ? "Retrying…" : "Retry failed step"}
+            </Button>
+          )}
+        </div>
+      )}
       {r.status === "cancelled" && <div className="mb-5 rounded-lg border border-border bg-muted px-4 py-2 text-sm text-muted-foreground">This run was terminated{r.result?.terminated_by ? ` by ${r.result.terminated_by}` : ""}.</div>}
 
       {pending.map((a: any) => <GatePanel key={a.id} approvalId={a.id} onDone={reload} />)}

@@ -71,13 +71,31 @@ def verify() -> dict:
         seals = list(s.scalars(select(AuditSeal).order_by(literal_column("gov_audit_seals.rowid"))))
         seal_data = [(x.ts.isoformat(), x.count, x.head_hash) for x in seals]
     problems = []
-    total, _ = _chain()
+    # ONE pass over the events: the running hash after event n is the chain head of the first n events, so every seal is
+    # checked when the pass reaches its count. (Recomputing the chain per seal cost seals x events and made the
+    # governance pages take half a minute.)
+    expected: dict[int, list[tuple[str, str]]] = {}
+    for ts, count, head in seal_data:
+        expected.setdefault(count, []).append((ts, head))
+    mismatched: list[tuple[str, int]] = []
+
+    def check(n: int, h: str) -> None:
+        for ts, head in expected.get(n, ()):
+            if h != head:
+                mismatched.append((ts, n))
+
+    h, total = "0" * 64, 0
+    check(0, h)
+    with session_scope() as s:
+        for e in s.scalars(select(AuditEvent).order_by(literal_column("audit_events.rowid")).execution_options(yield_per=2000)):
+            h = hashlib.sha256((h + _canon(e)).encode("utf-8")).hexdigest()
+            total += 1
+            check(total, h)
+    bad = {(ts, n) for ts, n in mismatched}
     for ts, count, head in seal_data:
         if total < count:
             problems.append(f"seal {ts}: {count} events were sealed but only {total} exist now (events deleted)")
-            continue
-        _, now = _chain(count)
-        if now != head:
+        elif (ts, count) in bad:
             problems.append(f"seal {ts}: the first {count} events no longer match what was sealed (events changed or removed)")
     in_db = {(count, head) for _, count, head in seal_data}
     gone = [a for a in _anchors() if a not in in_db]

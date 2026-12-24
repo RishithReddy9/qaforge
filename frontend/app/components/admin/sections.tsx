@@ -135,31 +135,14 @@ export function Guardrails() {
 
 export function ProjectContext() {
   const { data } = useLoad<any>("/api/admin/project-context");
-  const ctx = data?.context || {};
   return (
     <div className="space-y-5">
-      <Card><CardHeader><CardTitle>Project context — facts QAForge never asks the PO about</CardTitle></CardHeader><CardContent>
-        <div className="text-sm text-muted-foreground mb-3">
-          Edit <code>{data?.file || "project_context.yaml"}</code> in your editor (changes are picked up automatically). At most{" "}
-          <b className="text-heading">{data?.max_blocking ?? 3}</b> questions per story reach the PO. Run <code>python scripts/dev.py context-draft</code> to draft facts from your Confluence pages.
+      <Card><CardHeader><CardTitle>Where answers to clarifying questions come from</CardTitle></CardHeader><CardContent>
+        <div className="text-sm text-muted-foreground">
+          Before a question reaches the PO, QAForge looks for the answer in earlier PO decisions (below) and in this
+          workspace&apos;s Jira stories and bugs, Confluence pages and code. An answer found there must cite its source. At most{" "}
+          <b className="text-heading">{data?.max_blocking ?? 3}</b> questions per story reach the PO; the rest become assumptions to confirm.
         </div>
-        {!ctx.facts?.length && !Object.keys(ctx.glossary || {}).length ? <Empty>The context file is empty or missing.</Empty> : (
-          <>
-            <Table><TableHeader><TableRow><TableHead>Id</TableHead><TableHead>Fact</TableHead></TableRow></TableHeader><TableBody>
-              {(ctx.facts || []).map((f: any) => (
-                <TableRow key={f.id} className="align-top"><TableCell className="py-1.5 pr-3"><Badge variant="teal">{f.id}</Badge></TableCell><TableCell className="text-sm py-1.5">{f.statement}</TableCell></TableRow>
-              ))}
-              {Object.entries(ctx.glossary || {}).map(([k, v]) => (
-                <TableRow key={k} className="align-top"><TableCell className="py-1.5 pr-3"><Badge>glossary</Badge></TableCell><TableCell className="text-sm py-1.5"><b>{k}</b>: {String(v)}</TableCell></TableRow>
-              ))}
-            </TableBody></Table>
-            {ctx.standard_checks?.length > 0 && (
-              <div className="mt-4 text-sm"><div className="text-xs font-semibold uppercase tracking-wide text-muted-foreground mb-1">Standard checks added to every matching story</div>
-                <ul className="list-disc pl-5">{ctx.standard_checks.flatMap((b: any) => (b.checks || []).map((c: any) => (
-                  <li key={c.name}>{c.name} <span className="text-xs text-muted-foreground">({(b.applies_to_modules || []).join(", ")})</span></li>)))}</ul></div>
-            )}
-          </>
-        )}
       </CardContent></Card>
       <Card><CardHeader><CardTitle>{`Remembered PO decisions (${data?.decisions?.length ?? 0}) — never asked again`}</CardTitle></CardHeader><CardContent>
         {!data?.decisions?.length ? <Empty>None yet. Answers you give at a clarify gate are remembered here.</Empty> : (

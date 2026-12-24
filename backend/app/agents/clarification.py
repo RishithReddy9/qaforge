@@ -4,32 +4,26 @@ The Requirements Analyst raises every question it can think of. Before any of th
 they go through this pipeline:
 
   1. already answered?      → answers given earlier in this run
-  2. project context file   → glossary + decided facts (project_context.yaml)
-  3. past PO decisions      → answers remembered from earlier stories (never ask the same thing twice)
-  4. knowledge base (LLM)   → Confluence / stories / bugs / API spec, answer must cite an evidence id
-  5. cap                    → at most MAX_BLOCKING questions go to the PO, the rest become labelled assumptions
+  2. past PO decisions      → answers remembered from earlier stories (never ask the same thing twice)
+  3. knowledge base (LLM)   → Jira stories / bugs, Confluence, code, API spec; answer must cite an evidence id
+  4. cap                    → at most MAX_BLOCKING questions go to the PO, the rest become labelled assumptions
 
 Everything that is not asked becomes an ASSUMPTION with a source, so test cases built on it can be tagged and
 the PO can confirm or correct them later in one batch."""
 from __future__ import annotations
 
 import re
-import threading
-from pathlib import Path
 from typing import Callable, Optional
 
-import yaml
 from sqlalchemy import select
 
-from app.core.config import ROOT_DIR, settings
+from app.core.config import settings
 from app.core.observability import audit
 from app.db.models import Assumption, TeamMemory
 from app.db.session import session_scope
 
 MAX_BLOCKING = max(0, settings.max_blocking_questions)
-CONTEXT_FILE = Path(settings.project_context_file) if settings.project_context_file else ROOT_DIR / "project_context.yaml"
 DECISION_SIM = 0.6          # token overlap needed to treat a past decision as the answer to a new question
-_DEFINE_RE = re.compile(r"\b(qualif|defin|what is an?\b|what are\b|what counts|meaning of|what does .{1,40} mean|who is an?\b)", re.I)
 _STOP = {"the", "a", "an", "of", "for", "is", "to", "on", "in", "and", "with", "be", "or", "are", "do", "does", "should",
          "what", "how", "when", "where", "which", "if", "it", "that", "this", "can", "there", "any", "by", "as", "at",
          "from", "they", "their", "have", "has", "we", "will", "would", "must", "expected"}
@@ -54,88 +48,20 @@ def _overlap(a: str, b: str) -> float:
     return len(ta & tb) / (len(ta | tb) or 1)
 
 
-# ----------------------------------------------------------------------------------- project context
-_cache: dict = {"mtime": None, "data": {}}
-_lock = threading.Lock()
+# ------------------------------------------------------------------------------------- scope terms
+_SCOPE_STOP = _STOP | {"only", "every", "all", "not", "into", "user", "users", "page", "new", "able", "want", "so", "my", "our"}
 
 
-def scope_terms() -> list[str]:
-    """Words that make a question 'about this project' for Ask-QA's scope check: the product line, glossary terms and fact keywords
-    from project_context.yaml (so a UPI or CVV question is not refused as off-topic just because 'test' is not in it)."""
-    ctx = load_project_context()
+def scope_terms(project: str) -> list[str]:
+    """Words that make a question 'about this project' for Ask-QA's scope check, taken from the workspace's own synced Jira
+    stories (titles and modules), so a question about a product term is not refused just because 'test' is not in it."""
+    from app.db.models import Requirement
     words: set[str] = set()
-    for text in [str(ctx.get("product") or ""), *map(str, (ctx.get("glossary") or {}).keys())]:
-        words |= {w for w in re.findall(r"[a-z][a-z0-9-]{2,}", text.lower())}
-    for f in ctx.get("facts") or []:
-        for group in f.get("keywords") or []:
-            words |= {str(w).lower() for w in group if len(str(w)) > 2}
-    return sorted(words - {"the", "and", "for", "only", "every", "any", "all", "not", "from", "with"})
-
-
-def load_project_context() -> dict:
-    """Parsed project_context.yaml (re-read when the file changes). Missing/invalid file → empty context."""
-    try:
-        mtime = CONTEXT_FILE.stat().st_mtime
-    except OSError:
-        return {}
-    with _lock:
-        if _cache["mtime"] != mtime:
-            try:
-                _cache["data"] = yaml.safe_load(CONTEXT_FILE.read_text(encoding="utf-8")) or {}
-            except yaml.YAMLError:
-                _cache["data"] = {}
-            _cache["mtime"] = mtime
-        return _cache["data"]
-
-
-def context_digest(max_chars: int = 3500) -> str:
-    """Compact text of the known facts, handed to the analyst so it does not raise questions about them."""
-    ctx = load_project_context()
-    lines = [f"- {k}: {v}" for k, v in (ctx.get("glossary") or {}).items()]
-    lines += [f"- [{f['id']}] {f['statement']}" for f in ctx.get("facts") or []]
-    return "\n".join(lines)[:max_chars]
-
-
-def standard_checks_for(module: str, story_text: str) -> list[dict]:
-    """Extra conditions every story in a module (or mentioning certain words) gets."""
-    toks = tokens(story_text)
-    out: list[dict] = []
-    for block in load_project_context().get("standard_checks") or []:
-        mods = block.get("applies_to_modules") or []
-        kws = {_norm(k) for k in block.get("applies_to_keywords") or []}
-        if (mods and module in mods) and (not kws or kws & toks):
-            out += [dict(c) for c in block.get("checks") or []]
-    return out
-
-
-def _question_tokens(question: str) -> set[str]:
-    """Tokens with hyphenated words both split ('re-entry' → re, entry) and joined ('reentry')."""
-    q = question.lower()
-    return tokens(q) | tokens(re.sub(r"(?<=[a-z0-9])-(?=[a-z0-9])", "", q))
-
-
-def match_fact(question: str, ctx: Optional[dict] = None) -> Optional[dict]:
-    """Best decided fact for a question: the fact with the longest keyword group fully contained in it."""
-    ctx = ctx if ctx is not None else load_project_context()
-    qt = _question_tokens(question)
-    best, best_score = None, 0
-    for f in ctx.get("facts") or []:
-        for group in f.get("keywords") or []:
-            gt = {_norm(str(w).lower().replace("-", "")) for w in group}
-            if gt and gt <= qt and len(gt) > best_score:
-                best, best_score = f, len(gt)
-    return best
-
-
-def match_glossary(question: str, ctx: Optional[dict] = None) -> Optional[tuple[str, str]]:
-    ctx = ctx if ctx is not None else load_project_context()
-    if not _DEFINE_RE.search(question):
-        return None
-    q = question.lower()
-    for term, definition in (ctx.get("glossary") or {}).items():
-        if term.lower() in q:
-            return term, definition
-    return None
+    with session_scope() as s:
+        for title, module in s.execute(select(Requirement.title, Requirement.module).where(Requirement.project == project)):
+            for text in (title or "", (module or "").replace(".", " ").replace("_", " ")):
+                words |= {w for w in re.findall(r"[a-z][a-z0-9-]{2,}", text.lower()) if w not in _SCOPE_STOP}
+    return sorted(words)
 
 
 # ---------------------------------------------------------------------------------- decision memory
@@ -180,10 +106,10 @@ def triage_questions(project: str, story: dict, questions: list[dict], *, answer
     """Return {'questions': [...to ask...], 'assumptions': [...], 'stats': {...}}.
 
     kb_lookup(unresolved_questions) -> {question_id: {"answer", "source"}} (grounded answers only)."""
-    ctx = load_project_context()
     past = decisions(project)
     answered_ids = answered_ids or set()
     assumptions: list[dict] = []
+    # "from_context" stays (always 0) so reports and stored runs from before the context file was removed keep their shape
     stats = {"raised": len(questions), "from_answers": 0, "from_context": 0, "from_decisions": 0,
              "from_knowledge_base": 0, "demoted": 0, "asked": 0}
 
@@ -199,16 +125,6 @@ def triage_questions(project: str, story: dict, questions: list[dict], *, answer
     for q in questions:
         if q["id"] in answered_ids:
             stats["from_answers"] += 1
-            continue
-        g = match_glossary(q["question"], ctx)
-        if g:
-            add(q, f"{g[0]}: {g[1]}", f"project_context:glossary:{g[0]}", "context", "resolved")
-            stats["from_context"] += 1
-            continue
-        f = match_fact(q["question"], ctx)
-        if f:
-            add(q, f["statement"], f"project_context:{f['id']}", "context", "resolved")
-            stats["from_context"] += 1
             continue
         d = match_decision(q["question"], past)
         if d:
@@ -342,37 +258,3 @@ def review_assumption(asm_id: str, statement: Optional[str] = None, user: str = 
     audit(user, "assumption_corrected" if corrected else "assumption_confirmed", f"{story_key}:{key}",
           {"statement": final[:300], "affected_cases": affected})
     return {"ok": True, "status": "corrected" if corrected else "confirmed", "affected_cases": affected}
-
-
-# --------------------------------------------------------------------------------- draft the context file
-def draft_context(project: str) -> str:
-    """Ask the fast model to propose glossary terms and decided facts from ingested documents. Returns YAML text that a
-    human reviews and pastes into project_context.yaml (never applied automatically)."""
-    from app.agents.schemas import ContextDraft
-    from app.guardrails.input_guards import UNTRUSTED_DATA_RULE, wrap_untrusted
-    from app.llm.gateway import gateway
-    from app.rag.retriever import retriever
-    hits = []
-    for q in ("business rules and limits", "validation rules error messages", "definitions glossary terms",
-              "supported roles regions devices", "standards policy requirements"):
-        hits += retriever.search(project, q, scopes=["doc", "api"], k=6).hits
-    seen, evidence = set(), []
-    for h in hits:
-        if h.chunk_id not in seen:
-            seen.add(h.chunk_id)
-            evidence.append(f"[{h.source_id}] {h.title}: {h.body[:700]}")
-    if not evidence:
-        return "# No documents ingested yet — run `python scripts/dev.py ingest` first.\n"
-    res = gateway.complete(
-        tier="fast", agent="context_drafter", schema=ContextDraft, inputs={"docs": evidence}, max_tokens=6000,
-        messages=[{"role": "system", "content":
-                   "From the project documents, extract (1) glossary terms with their definitions and (2) DECIDED facts "
-                   "that a tester would otherwise ask the Product Owner (limits, validation rules, message wording, "
-                   "who may do what, display formats). Only facts stated explicitly in the documents; one sentence "
-                   "each; give each fact an id like F-TOPIC-1 and `keywords`: 2-4 groups of 2-3 lowercase words that "
-                   "a tester's question about that fact would contain. Never invent anything.\n" + UNTRUSTED_DATA_RULE},
-                  {"role": "user", "content": wrap_untrusted("\n\n".join(evidence)[:24000], "confluence")}])
-    d = res.data.model_dump() if res.data else {"glossary": {}, "facts": []}
-    header = ("# DRAFT generated from ingested documents — REVIEW EVERY LINE, then paste into project_context.yaml.\n"
-              "# Nothing here is used until you do.\n")
-    return header + yaml.safe_dump(d, allow_unicode=True, sort_keys=False, width=100)

@@ -87,3 +87,32 @@ def test_a_retired_or_broken_policy_model_still_fails_closed(managed_safety, mon
     monkeypatch.setattr(nemo, "_rails", lambda: Broken())
     with pytest.raises(nemo.SafetyUnavailable):
         nemo.allows("Write boundary tests for the meals limit.", "input", "test")
+
+
+class FlakyDNS:
+    def __init__(self, fail_times: int):
+        self.fail_times = fail_times
+        self.calls = 0
+
+    async def check_async(self, messages, rail_types=None):
+        self.calls += 1
+        if self.calls <= self.fail_times:
+            raise RuntimeError("Connection error: [Errno 11001] getaddrinfo failed")
+        return SimpleNamespace(status=RailStatus.PASSED, content="")
+
+
+def test_transient_connection_error_retries_and_succeeds(managed_safety, monkeypatch):
+    rails = FlakyDNS(fail_times=2)
+    monkeypatch.setattr(nemo, "_rails", lambda: rails)
+    monkeypatch.setattr(nemo, "_RETRY_DELAYS", (0.0, 0.0))
+    assert nemo.allows("Ordinary QA output.", "output", "test") is True
+    assert rails.calls == 3
+
+
+def test_transient_connection_error_gives_up_after_retries(managed_safety, monkeypatch):
+    rails = FlakyDNS(fail_times=5)
+    monkeypatch.setattr(nemo, "_rails", lambda: rails)
+    monkeypatch.setattr(nemo, "_RETRY_DELAYS", (0.0, 0.0))
+    with pytest.raises(nemo.SafetyUnavailable):
+        nemo.allows("Ordinary QA output.", "output", "test")
+    assert rails.calls == 3

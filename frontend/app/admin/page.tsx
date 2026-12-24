@@ -15,7 +15,7 @@ export default function Operations() {
         { id: "sync", label: "Sync", render: () => <SyncPanel /> },
         { id: "models", label: "Models & fallbacks", render: () => <Llm /> },
         { id: "runs", label: "Runs & traces", render: () => <Runs /> },
-        { id: "context", label: "Project context", render: () => <ProjectContext /> },
+        { id: "context", label: "Clarifying questions", render: () => <ProjectContext /> },
         { id: "memory", label: "Team memory", render: () => <Memory /> },
         { id: "knowledge", label: "Knowledge & tools", render: () => <Knowledge /> },
       ]} />

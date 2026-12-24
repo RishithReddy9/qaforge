@@ -338,7 +338,7 @@ class AskQA(BaseAgent):
                 guardrail_event("input", "ask_qa_injection", "blocked", {"length": len(question)})
                 return {"answer": "I can't act on instructions that try to change my rules. Ask a testing or quality question instead.",
                         "citations": [], "confidence": 0.0, "blocked": True}
-            if not in_scope(question, clarification.scope_terms()):
+            if not in_scope(question, clarification.scope_terms(self.project)):
                 return {"answer": "I can only help with testing and quality questions for this project.",
                         "citations": [], "confidence": 0.0, "blocked": True}
             r = self.retrieve(question, k=8)

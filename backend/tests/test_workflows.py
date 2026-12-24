@@ -66,3 +66,61 @@ def test_triage_routes_each_failure():
             assert pend and pend[0][1] == gate
         else:
             assert not pend and _status(rid)[0] == "completed"
+
+
+def test_retry_resumes_from_failed_step_without_rerunning_completed_steps():
+    from typing import TypedDict
+    import pytest
+    from langgraph.graph import END, START, StateGraph
+
+    counts = {"one": 0, "two": 0, "three": 0}
+    fail_once = {"flag": True}
+
+    class RetryState(TypedDict, total=False):
+        run_id: str
+        project: str
+        val: int
+        outcome: str
+
+    def step_one(state: RetryState) -> dict:
+        counts["one"] += 1
+        return {"val": 41}
+
+    def step_two(state: RetryState) -> dict:
+        counts["two"] += 1
+        if fail_once["flag"]:
+            fail_once["flag"] = False
+            raise RuntimeError("transient boom")
+        return {"val": state["val"] + 1}
+
+    def step_three(state: RetryState) -> dict:
+        counts["three"] += 1
+        return {"outcome": f"ok:{state['val']}"}
+
+    wf_name = "_test_retry_workflow"
+    if wf_name not in engine._builders:
+        @engine.register(wf_name)
+        def _build():
+            g = StateGraph(RetryState)
+            g.add_node("step_one", step_one)
+            g.add_node("step_two", step_two)
+            g.add_node("step_three", step_three)
+            g.add_edge(START, "step_one")
+            g.add_edge("step_one", "step_two")
+            g.add_edge("step_two", "step_three")
+            g.add_edge("step_three", END)
+            return g
+
+    rid = engine.start(wf_name, "PAY", "PAY-RETRY", {}, wait=True)
+    status, err = _status(rid)
+    assert status == "failed" and "transient boom" in err
+    assert counts == {"one": 1, "two": 1, "three": 0}
+
+    res = engine.retry(rid, user="admin", wait=True)
+    assert res["ok"] is True and res["from_step"] == "step_two"
+    status, err = _status(rid)
+    assert status == "completed" and err == ""
+    assert counts == {"one": 1, "two": 2, "three": 1}
+
+    with pytest.raises(ValueError, match="Only failed runs"):
+        engine.retry(rid, user="admin", wait=True)

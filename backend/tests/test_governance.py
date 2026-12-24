@@ -50,6 +50,24 @@ def test_audit_seal_detects_tampering():
     assert not audit_seal.verify()["ok"]
 
 
+
+def test_audit_verify_checks_every_seal_in_one_pass_and_catches_a_deleted_event():
+    from sqlalchemy import delete
+    audit("t", "y1", "a", {})
+    first = audit_seal.seal()
+    audit("t", "y2", "a", {})
+    audit_seal.seal()
+    audit("t", "y3", "a", {})                       # after the last seal: fine
+    v = audit_seal.verify()
+    before = set(v["problems"])                       # other tests in this database may have tampered on purpose
+    assert v["unsealed_events"] == 1
+    with session_scope() as s:
+        s.execute(delete(AuditEvent).where(AuditEvent.action == "y2"))
+    new = set(audit_seal.verify()["problems"]) - before
+    # the first seal still matches (y2 came after it); the later seal no longer does
+    assert not any(f": {first['count']} events" in p or f"first {first['count']} events" in p for p in new)
+    assert any("no longer match" in p or "were sealed but only" in p for p in new)
+
 def test_retention_dry_run_keeps_audit():
     out = retention.purge(dry_run=True)
     assert out["audit_events"].get("kept_forever")

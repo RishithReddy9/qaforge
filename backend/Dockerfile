@@ -20,7 +20,6 @@ COPY scripts scripts
 # online evals judge live output against the same thresholds
 COPY evals evals
 COPY sample-app sample-app
-COPY project_context.yaml project_context.yaml
 # give git an identity and trust the mounted paths
 RUN git config --system user.name "QAForge" && git config --system user.email "qaforge@localhost" && git config --system --add safe.directory '*'
 RUN useradd -m qaforge && mkdir -p /data && chown -R qaforge /app /data

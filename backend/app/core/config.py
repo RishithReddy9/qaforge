@@ -108,7 +108,6 @@ class Settings:
     ci_poll_seconds: int = field(default_factory=lambda: _int("CI_POLL_SECONDS", 60))          # cloud CI cannot call us: we poll
     ci_auto_triage_hours: int = field(default_factory=lambda: _int("CI_AUTO_TRIAGE_HOURS", 6))  # only triage failures this fresh
     playwright_mcp_enabled: bool = field(default_factory=lambda: _bool("PLAYWRIGHT_MCP_ENABLED", False))
-    project_context_file: str = field(default_factory=lambda: os.getenv("PROJECT_CONTEXT_FILE", ""))
     max_blocking_questions: int = field(default_factory=lambda: int(os.getenv("MAX_BLOCKING_QUESTIONS", "3")))
 
     # --- governance ----------------------------------------------------------------------

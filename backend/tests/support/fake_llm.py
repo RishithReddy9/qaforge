@@ -419,10 +419,6 @@ def _resolution(h: dict) -> dict:
     return {"resolutions": []}
 
 
-def _context_draft(h: dict) -> dict:
-    return {"glossary": {}, "facts": []}
-
-
 def _judge(h: dict) -> dict:
     cov = h.get("coverage_ratio", 0.8)
     return {"coverage": round(5 * cov, 1), "correctness": 4.0, "clarity": 4.2, "grounding": round(5 * h.get("grounded_ratio", 0.9), 1),
@@ -476,7 +472,7 @@ _GENERATORS: dict[str, Any] = {
     "CritiqueReport": _critique, "ScriptBundle": _scripts, "TriageResult": _triage, "BugReport": _bug,
     "HealProposal": _heal, "QAAnswer": _qa,
     "JudgeScore": _judge, "GroundingVerdicts": _grounding, "MemoryLessons": _lessons,
-    "ResolutionBatch": _resolution, "ContextDraft": _context_draft,
+    "ResolutionBatch": _resolution,
 }
 
 

@@ -102,17 +102,6 @@ class ResolutionBatch(BaseModel):
     resolutions: list[QuestionResolution] = []
 
 
-class ContextFact(BaseModel):
-    id: str
-    keywords: list[list[str]] = []
-    statement: str
-
-
-class ContextDraft(BaseModel):
-    glossary: dict[str, str] = {}
-    facts: list[ContextFact] = []
-
-
 class Mismatch(BaseModel):
     description: str
     story_says: str

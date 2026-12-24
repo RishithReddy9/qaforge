@@ -65,7 +65,7 @@ compatibility matters because runs can wait at a gate across deployments.
 * **design_cases** — Test Designer step B; on revision, new cases that duplicate a case named by the critic are dropped
   ("link, don't duplicate").
 * **critic** — builds the set of *known sources* (story key, AC ids, related hits, code files, answers, assumption ids and
-  sources, "project_context", …) for grounding and runs `Critic.review`. `after_critic` loops back on `revise`.
+  sources, "project_context" (built-in standard checks), …) for grounding and runs `Critic.review`. `after_critic` loops back on `revise`.
 * **make_data** — test data for the final case list.
 * **save_drafts** — replaces this run's draft cases, flags cases the critic named as duplicates/ungrounded
   (`review_note="Flagged by critic"`), stores `CaseCodeRef` rows (the code each case was designed against — already checked

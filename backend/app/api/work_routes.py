@@ -202,8 +202,30 @@ def health_details(request: Request) -> dict:
     m = wsx.mapping(project)
     jira = all(os.getenv(k, "").strip() for k in ("ATLASSIAN_SITE_URL", "ATLASSIAN_EMAIL", "ATLASSIAN_API_TOKEN"))
     github = bool(os.getenv("GITHUB_ACTIONS_TOKEN", "").strip() and m.get("github_repo"))
+    model_ok, model_detail = bool(live), ", ".join(live) or "no model key set"
+    if live:
+        # a key being set is not the same as it working: look at how the last day's calls went
+        from datetime import timedelta
+
+        from app.db.base import utcnow
+        from app.db.models import LLMCall
+        with session_scope() as s:
+            recent = list(s.execute(select(LLMCall.fallback_used, LLMCall.status, LLMCall.fallback_reason)
+                                    .where(LLMCall.created_at >= utcnow() - timedelta(hours=24), LLMCall.tier != "embedding")
+                                    .limit(2000)))
+        if not recent:
+            model_detail += " (keys set; no model calls in the last 24 h to confirm they work)"
+        else:
+            fell = sum(bool(f) for f, _, _ in recent)
+            failed = sum(st == "error" for _, st, _ in recent)
+            if failed > len(recent) / 2:
+                model_ok, model_detail = False, f"{failed} of {len(recent)} model calls failed in the last 24 h"
+            elif fell > len(recent) / 2:
+                reason = next((r for f, _, r in recent if f and r), "") or ""
+                cause = "the primary model's key is rejected (401)" if "401" in reason or "Authentication" in reason else "the primary model is failing"
+                model_ok, model_detail = False, f"{fell} of {len(recent)} calls in the last 24 h used a fallback model: {cause}"
     connections = [
-        {"name": "AI model", "ok": bool(live), "detail": ", ".join(live) or "no model key set"},
+        {"name": "AI model", "ok": model_ok, "detail": model_detail},
         {"name": "Jira and Confluence", "ok": jira, "detail": "settings present" if jira else "not set up"},
         {"name": "GitHub", "ok": github, "detail": m.get("github_repo") or "no repository or token"},
     ]

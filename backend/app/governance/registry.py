@@ -14,7 +14,7 @@ from typing import Optional
 
 from sqlalchemy import select
 
-from app.core.config import ROOT_DIR, settings
+from app.core.config import ROOT_DIR
 from app.core.observability import audit
 from app.db.base import utcnow
 from app.db.models import ChangeEvidence, ChangeRecord, EvalResult, RegistryItem
@@ -45,8 +45,6 @@ def artifacts() -> list[dict]:
     add("guardrails", APP / "safety" / "nemo.py")
     for p in sorted((ROOT_DIR / "evals" / "golden").glob("*.json")):
         add("golden_set", p)
-    ctx = Path(settings.project_context_file) if settings.project_context_file else ROOT_DIR / "project_context.yaml"
-    add("project_context", ctx, "project_context.yaml")
     return out
 
 

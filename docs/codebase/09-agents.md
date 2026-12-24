@@ -2,7 +2,7 @@
 
 Package: `backend/app/agents/` — `base.py`, `registry.py`, `schemas.py`, `design_agents.py`, `ops_agents.py`,
 `clarification.py`, `ai_checks.py`, `nfr_checks.py`, `specs/*.yaml`, `prompts/*.md`. Related: `backend/app/memory/service.py`,
-`backend/app/onboarding/agent.py`, `project_context.yaml` (repo root).
+`backend/app/onboarding/agent.py`.
 
 ## 9.1 The agent contract
 
@@ -59,7 +59,6 @@ lists are declarative documentation shown on the agent registry page; enforcemen
 | `ask_qa` 1.1.0 | fast | story, bug, test_case, doc, api, code | — | `QAAnswer` | `ops_agents.AskQA` |
 | `orchestrator` 1.2.0 | fast (no model calls) | — | `jira.add_comment`, `ci.rerun_job` | — | the workflow actor for approved writes the workflows make themselves |
 | `memory` 1.0.0 | fast | — | — | `MemoryLessons` | `memory/service.learn_from_feedback` |
-| `context_drafter` 1.0.0 | fast | — | — | `ContextDraft` | `clarification.draft_context` |
 | `reranker` 1.0.0 | fast | — | — | `Ranking` | spec only (re-ordering search results) |
 | `deepeval_judge` 1.0.0 | judge | — | — | `JudgeScore` | `evaluation/` (DeepEval judge model) |
 | `app_onboarder` 1.0.0 | fast | — | — | `AppProfileDraft` | `onboarding/agent.py` |
@@ -178,7 +177,7 @@ def _norm(v: Any, kind: str, default: str) -> str:
 | `HealProposal` | old/new locator, strategy, evidence, confidence |
 | `QAAnswer` | `answer`, `citations`, `confidence` |
 | `JudgeScore`, `GroundingVerdict(s)` | eval judging |
-| `MemoryLessons`, `ContextDraft`, `AppProfileDraft`, `ModuleNote` | memory, context drafting, onboarding |
+| `MemoryLessons`, `AppProfileDraft`, `ModuleNote` | memory, onboarding |
 
 ## 9.4 Design-side agents (`design_agents.py`)
 
@@ -211,9 +210,8 @@ merge related questions; at most 5 questions, at most 3 blocking; list injection
 ### Test Designer — two steps
 
 **Step A, conditions** (`conditions()`, lines 191-213). Input: story, PO answers, assumptions, standard checks, analysis,
-related bugs, code facts, numbered code snippets. Standard checks come from three places:
+related bugs, code facts, numbered code snippets. Standard checks come from two places:
 
-* `project_context.yaml` `standard_checks` for the module/keywords (`clarification.standard_checks_for`),
 * **AI-feature checks** when the story is about an AI feature (`ai_checks.py`: hallucination, prompt injection, system
   prompt leak, PII of other users, refusal, consistency, fairness, robustness),
 * **non-functional checks** chosen from the story text (`nfr_checks.py`): usability/accessibility/compatibility if it is about
@@ -326,7 +324,7 @@ and code and returns a `TriageResult`. Everything from CI and git is wrapped as 
                 guardrail_event("input", "ask_qa_injection", "blocked", {"length": len(question)})
                 return {"answer": "I can't act on instructions that try to change my rules. Ask a testing or quality question instead.",
                         "citations": [], "confidence": 0.0, "blocked": True}
-            if not in_scope(question, clarification.scope_terms()):
+            if not in_scope(question, clarification.scope_terms(self.project)):
                 return {"answer": "I can only help with testing and quality questions for this project.",
                         "citations": [], "confidence": 0.0, "blocked": True}
             r = self.retrieve(question, k=8)
@@ -354,8 +352,7 @@ CLAUDE.md rule 7: **never forward the analyst's raw questions to the PO.** They 
 ```mermaid
 flowchart TD
   Q[analyst questions] --> A{answered earlier in this run?} -- yes --> X1[skip]
-  A -- no --> G{glossary / fact in project_context.yaml?} -- yes --> R1[R-n resolved, source project_context]
-  G -- no --> D{past PO decision, token overlap ≥ 0.6?} -- yes --> R2[R-n resolved, source decision]
+  A -- no --> D{past PO decision, token overlap ≥ 0.6?} -- yes --> R2[R-n resolved, source decision]
   D -- no --> K{knowledge base: question_resolver cites an evidence id?} -- yes --> R3[R-n resolved, source kb:id]
   K -- no --> B{blocking and within MAX_BLOCKING=3, AC-linked first?}
   B -- yes --> ASK[ask the PO]
@@ -377,12 +374,9 @@ flowchart TD
         stats["demoted"] += 1
 ```
 
-* **`project_context.yaml`** (repo root, or `PROJECT_CONTEXT_FILE`) is the "project brain": `glossary` (used only for
-  "what is / define …" questions), `facts` with `keywords` groups (a fact answers a question when all words of any group
-  appear in it; longest group wins) and `standard_checks` per module. It is re-read when the file changes. The shipped values
-  are **sample defaults for the demo `PAY` project**. `python scripts/dev.py context-draft` → `draft_context()` asks the
-  `context_drafter` model for glossary/facts from ingested docs and writes a draft for a person to review; nothing is applied
-  automatically.
+* **No hand-written context file.** Answers come only from this workspace's past PO decisions and its knowledge base
+  (Jira stories and bugs, Confluence, code, API spec), through `RequirementsAnalyst.kb_lookup()`. Ask-QA's scope words
+  (`scope_terms(project)`) come from the workspace's own story titles and modules.
 * **Decisions are remembered** (`remember_decision`): every PO answer becomes a `TeamMemory(kind="decision")` row
   `"question || answer"`, so the same question is never asked again on any story.
 * **The knowledge-base answer must cite an existing evidence id**, otherwise it is discarded (`make_kb_lookup`, lines 268-272).

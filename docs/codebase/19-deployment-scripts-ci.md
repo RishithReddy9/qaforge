@@ -57,7 +57,7 @@ plus `SameSite` cover cross-site requests.
   (`QAFORGE_TYPESCRIPT_COMPILER`).
 * Installs `requirements.txt`, `requirements-safety.txt` (Presidio, NeMo) and `requirements-eval.txt` (DeepEval), plus spaCy
   `en_core_web_lg`. (`requirements-foundry.txt` is only for the nightly Foundry job.)
-* Copies `backend`, `mcp-servers`, `seed`, `scripts`, `evals`, `sample-app`, `project_context.yaml` (evals and the sample app
+* Copies `backend`, `mcp-servers`, `seed`, `scripts`, `evals`, `sample-app` (evals and the sample app
   are needed for on-demand DeepEval runs and online-eval thresholds).
 * Runs as non-root user `qaforge`, `QAFORGE_DATA_DIR=/data`, health check on `/api/auth/status`.
 * **`--workers 1`**: "SQLite and the workflow runner are per-process." `--proxy-headers --forwarded-allow-ips *` is safe only
@@ -132,7 +132,6 @@ uses an older `dev.py`, so **the app must never depend on changes to it**.
 | `seed-real` | `seed_real.py`: load the demo scenario (story "Partial refunds", 15 bugs, docs, 40 test cases, a CI job) into your *own* trial Jira/Confluence/GitHub; idempotent, labelled |
 | `push-sample` | upload changed sample-app files to your GitHub repo (triggers CI) |
 | `browsers` | install Playwright + Chromium for the sample app's UI tests |
-| `context-draft` | draft `project_context.yaml` facts from ingested docs into `project_context.draft.yaml` |
 | `evals` / `check` | run the eval suite / compile + tests + evals (needs real model keys) |
 | `test` | backend tests (offline, fake model) |
 

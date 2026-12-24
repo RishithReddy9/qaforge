@@ -95,13 +95,14 @@ def eval_story(results: dict) -> None:
 
 
 def eval_clarification(results: dict) -> None:
-    """Question reduction: few questions reach the PO, decided facts are never asked, real decisions still are."""
+    """Question reduction: few questions reach the PO, facts decided in Confluence/Jira/code are never asked, real decisions still are."""
     from app.agents import clarification
     g = load("questions_pay460.json")
     real_decisions = clarification.decisions
     clarification.decisions = lambda project: []       # isolate from decisions remembered in the live database
     try:
-        plan = clarification.triage_questions(PROJECT, g["story"], g["questions"])
+        # the same knowledge-base lookup a live run uses: decided facts must be found in Jira, Confluence or code
+        plan = clarification.triage_questions(PROJECT, g["story"], g["questions"], kb_lookup=RequirementsAnalyst(PROJECT).kb_lookup())
     finally:
         clarification.decisions = real_decisions
     st = plan["stats"]

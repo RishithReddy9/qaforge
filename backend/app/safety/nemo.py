@@ -4,14 +4,19 @@ from __future__ import annotations
 import asyncio
 import concurrent.futures
 import json
+import logging
 import os
 import re
 import threading
+import time
 from functools import lru_cache
 from urllib.parse import urlsplit
 
 from app.core.config import insecure_tls, settings
 from app.core.observability import guardrail_event, span
+
+log = logging.getLogger("qaforge.nemo")
+_RETRY_DELAYS = (1.0, 2.0)
 
 
 class SafetyUnavailable(RuntimeError):
@@ -148,6 +153,60 @@ def _content_filtered(error: BaseException) -> bool:
     return False
 
 
+_TRANSIENT_MARKERS = (
+    "getaddrinfo failed",
+    "connection error",
+    "connection reset",
+    "connection aborted",
+    "connection refused",
+    "remotedisconnected",
+    "name or service not known",
+    "temporary failure in name resolution",
+    "temporarily unavailable",
+    "bad gateway",
+    "service unavailable",
+    "gateway timeout",
+    "error code: 502",
+    "error code: 503",
+    "error code: 504",
+    "[502]",
+    "[503]",
+    "[504]",
+)
+
+
+def _is_transient(error: BaseException) -> bool:
+    """True for brief network/DNS/5xx blips worth retrying; never for policy refusals, timeouts, or 4xx errors."""
+    if _content_filtered(error):
+        return False
+    seen: set[int] = set()
+    current: BaseException | None = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, TimeoutError):
+            return False
+        if isinstance(current, (ConnectionError, OSError)):
+            return True
+        if any(m in str(current).lower() for m in _TRANSIENT_MARKERS):
+            return True
+        current = current.__cause__ or current.__context__
+    return False
+
+
+def _check_with_retry(rails, messages: list[dict], rail, source: str):
+    """Run one NeMo check, retrying brief connection/DNS/5xx errors with short backoff."""
+    for attempt in range(len(_RETRY_DELAYS) + 1):
+        try:
+            return _check(rails, messages, rail)
+        except Exception as error:
+            if attempt >= len(_RETRY_DELAYS) or not _is_transient(error):
+                raise
+            delay = _RETRY_DELAYS[attempt]
+            log.warning("NeMo check for %s hit transient error (%s); retrying in %.1fs (%d/%d)",
+                        source, type(error).__name__, delay, attempt + 1, len(_RETRY_DELAYS))
+            time.sleep(delay)
+
+
 def allows(text: str, layer: str, source: str) -> bool:
     if not required() or not text.strip():
         return True
@@ -158,7 +217,7 @@ def allows(text: str, layer: str, source: str) -> bool:
         rails = _rails()
         with span("nemo", "guardrail"):
             for part in _chunks(text):
-                result = _check(rails, [{"role": role, "content": part}], rail)
+                result = _check_with_retry(rails, [{"role": role, "content": part}], rail, source)
                 if result.status != RailStatus.PASSED:
                     if "internal error has occurred" in (result.content or "").lower():
                         raise RuntimeError("NeMo internal rail error")

@@ -127,8 +127,7 @@ class RequirementsAnalyst(BaseAgent):
                     f"RELATED STORIES / BUGS / DOCS (RAG):\n{_ctx(ctx['related'])}\n\n"
                     f"NEW CODE FOR THIS STORY: {(ctx.get('new_code') or {}).get('note', 'New code not available.')}\n"
                     f"CODE THAT IMPLEMENTS THIS AREA:\n{_ctx(ctx['code'])}\n\n"
-                    f"CONSTANTS FOUND IN CODE: {dumps(ctx['code_facts'])}\n\n"
-                    f"KNOWN PROJECT FACTS (already decided — do NOT ask about these):\n{clarification.context_digest() or '(none)'}")
+                    f"CONSTANTS FOUND IN CODE: {dumps(ctx['code_facts'])}")
             report = self.ask(AnalysisReport, user, hint={**ctx, "answers": answers or []})
             if not (ctx.get("new_code") or {}).get("available"):
                 report.mismatches = []          # without the story's own code, a "mismatch" would compare it with old code
@@ -138,31 +137,33 @@ class RequirementsAnalyst(BaseAgent):
             return report
 
     # ------------------------------------------------------------------ context-first clarification
+    def kb_lookup(self):
+        """Answers questions from this workspace's Jira stories and bugs, Confluence pages, code and API spec, with a source."""
+        def retrieve(query: str) -> list[dict]:
+            return [h.as_dict() for h in self.retrieve(query, scopes=["doc", "api", "story", "bug", "code"], k=4).hits]
+
+        def ask_batch(user: str, hint: dict) -> dict:
+            res = gateway.complete(
+                tier="fast", agent="question_resolver", schema=ResolutionBatch, inputs=hint, max_tokens=4000,
+                messages=[{"role": "system", "content":
+                           "You decide whether project evidence ALREADY answers questions about a user story. "
+                           "For each question id return answered=true only if one evidence item states the answer "
+                           "explicitly; put that item's id (the text in [brackets]) in `source` and the answer in "
+                           "`answer`, in one sentence. If the evidence is silent, vague or contradictory return "
+                           "answered=false. Never guess and never use outside knowledge."},
+                          {"role": "user", "content": wrap_untrusted(user, "knowledge_base")}])
+            return res.data.model_dump() if res.data else {}
+
+        return clarification.make_kb_lookup(self.project, retrieve, ask_batch)
+
     def clarify(self, ctx: dict, report: AnalysisReport, answers: Optional[list] = None) -> dict:
         """Turn the analyst's raw questions into (a few) questions for the PO plus labelled assumptions.
 
-        Order: answers already given → project context file → past PO decisions → knowledge base → cap."""
+        Order: answers already given → past PO decisions → knowledge base (Jira, Confluence, code) → cap."""
         with self.agent_run("clarify") as acc:
             answered = {a.get("id") for a in answers or []}
             qs = [q.model_dump() for q in report.questions]
-
-            def retrieve(query: str) -> list[dict]:
-                return [h.as_dict() for h in self.retrieve(query, scopes=["doc", "api", "story", "bug"], k=4).hits]
-
-            def ask_batch(user: str, hint: dict) -> dict:
-                res = gateway.complete(
-                    tier="fast", agent="question_resolver", schema=ResolutionBatch, inputs=hint, max_tokens=4000,
-                    messages=[{"role": "system", "content":
-                               "You decide whether project evidence ALREADY answers questions about a user story. "
-                               "For each question id return answered=true only if one evidence item states the answer "
-                               "explicitly; put that item's id (the text in [brackets]) in `source` and the answer in "
-                               "`answer`, in one sentence. If the evidence is silent, vague or contradictory return "
-                               "answered=false. Never guess and never use outside knowledge."},
-                              {"role": "user", "content": wrap_untrusted(user, "knowledge_base")}])
-                return res.data.model_dump() if res.data else {}
-
-            lookup = clarification.make_kb_lookup(self.project, retrieve, ask_batch)
-            plan = clarification.triage_questions(self.project, ctx["story"], qs, answered_ids=answered, kb_lookup=lookup,
+            plan = clarification.triage_questions(self.project, ctx["story"], qs, answered_ids=answered, kb_lookup=self.kb_lookup(),
                                                   max_blocking=clarification.MAX_BLOCKING)
             acc["output"] = plan["stats"]
             return plan
@@ -192,9 +193,8 @@ class TestDesigner(BaseAgent):
         with self.agent_run("conditions") as acc:
             assumptions = analysis.get("assumptions", [])
             story_text = f"{ctx['story']['title']} {ctx['story'].get('description', '')}"
-            std = clarification.standard_checks_for(ctx["story"].get("module", ""), story_text)
             from app.agents.ai_checks import ai_standard_checks
-            std = std + [c for c in ai_standard_checks(story_text) if c["name"] not in {x["name"] for x in std}]
+            std = ai_standard_checks(story_text)
             criteria = " ".join(a["text"] for a in ctx["story"].get("acceptance_criteria", []))
             non_functional = nfr_standard_checks(f"{story_text} {criteria}")
             std = std + non_functional

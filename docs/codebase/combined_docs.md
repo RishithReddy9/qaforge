@@ -88,7 +88,6 @@ Every source file in the repository (outside `docs/` and generated files) and th
 | `.mcp.json` | [08](08-mcp-gateway-and-servers.md) |
 | `CLAUDE.md` | [01](01-overview-architecture.md) |
 | `README.md` | [01](01-overview-architecture.md) |
-| `project_context.yaml` | [09](09-agents.md) |
 | `ruff.toml` | [19](19-deployment-scripts-ci.md) |
 
 ### `.github`
@@ -191,7 +190,6 @@ Every source file in the repository (outside `docs/` and generated files) and th
 | `backend/app/agents/specs/ask_qa.yaml` | [09](09-agents.md) |
 | `backend/app/agents/specs/automation_engineer.yaml` | [09](09-agents.md) |
 | `backend/app/agents/specs/bug_reporter.yaml` | [09](09-agents.md) |
-| `backend/app/agents/specs/context_drafter.yaml` | [09](09-agents.md) |
 | `backend/app/agents/specs/critic.yaml` | [09](09-agents.md) |
 | `backend/app/agents/specs/deepeval_judge.yaml` | [09](09-agents.md) |
 | `backend/app/agents/specs/failure_triage.yaml` | [09](09-agents.md) |
@@ -976,7 +974,7 @@ Setting groups (names are the env vars; see `.env.example` for the full annotate
 | Model providers | `GENAILAB_*`, `AZURE_FOUNDRY_*`, `AZURE_DEPLOYMENT[_TIER]`, `GROQ_*`, `GEMINI_*`, `ALLOW_EXTERNAL_FALLBACK`, `LLM_TIMEOUT_S`, `LLM_CACHE_ENABLED` | LLM gateway |
 | Guardrails | `GUARDRAIL_PROVIDER`, `CONTENT_SAFETY_*`, `AZURE_LANGUAGE_*`, `AZURE_PII_*`, `PII_ENGINE`, `NEMO_POLICY_*`, `QAFORGE_REQUIRE_MANAGED_SAFETY` | safety layer |
 | Budgets | `RUN_TOKEN_BUDGET` (400k), `RUN_STEP_BUDGET` (60), `TRIAGE_CONFIDENCE_THRESHOLD` (0.7) | workflow engine, triage |
-| Integrations | `CI_POLL_SECONDS`, `CI_AUTO_TRIAGE_HOURS`, `SYNC_INTERVAL_MINUTES`, `PLAYWRIGHT_MCP_ENABLED`, `MAX_BLOCKING_QUESTIONS`, `PROJECT_CONTEXT_FILE` | pollers, MCP, clarification |
+| Integrations | `CI_POLL_SECONDS`, `CI_AUTO_TRIAGE_HOURS`, `SYNC_INTERVAL_MINUTES`, `PLAYWRIGHT_MCP_ENABLED`, `MAX_BLOCKING_QUESTIONS` | pollers, MCP, clarification |
 | Governance | `GOV_ENVIRONMENT` (demo/production), `GOV_ENFORCE_ROLES`, `GOV_TRUST_PROXY_USER`, `GOVERNANCE_POLICY_FILE` | roles, readiness |
 | Sign-in | `QAFORGE_AUTH`, `QAFORGE_SECRET_KEY`, `QAFORGE_COOKIE_SECURE`, `QAFORGE_COOKIE_SAMESITE`, `QAFORGE_BOOTSTRAP_TOKEN`, `QAFORGE_ADMIN_USER/PASSWORD`, `ENTRA_*` | auth |
 | Connections | `ATLASSIAN_SITE_URL`, `ATLASSIAN_EMAIL`, `ATLASSIAN_API_TOKEN`, `GITHUB_ACTIONS_TOKEN`, `REAL_TOOLS_CA_BUNDLE` | MCP servers, discovery |
@@ -2740,7 +2738,7 @@ pass through as `browser.browser_navigate`, `browser.browser_snapshot`, etc.; `c
 
 Package: `backend/app/agents/` — `base.py`, `registry.py`, `schemas.py`, `design_agents.py`, `ops_agents.py`,
 `clarification.py`, `ai_checks.py`, `nfr_checks.py`, `specs/*.yaml`, `prompts/*.md`. Related: `backend/app/memory/service.py`,
-`backend/app/onboarding/agent.py`, `project_context.yaml` (repo root).
+`backend/app/onboarding/agent.py`.
 
 ## 9.1 The agent contract
 
@@ -2797,7 +2795,6 @@ lists are declarative documentation shown on the agent registry page; enforcemen
 | `ask_qa` 1.1.0 | fast | story, bug, test_case, doc, api, code | — | `QAAnswer` | `ops_agents.AskQA` |
 | `orchestrator` 1.2.0 | fast (no model calls) | — | `jira.add_comment`, `ci.rerun_job` | — | the workflow actor for approved writes the workflows make themselves |
 | `memory` 1.0.0 | fast | — | — | `MemoryLessons` | `memory/service.learn_from_feedback` |
-| `context_drafter` 1.0.0 | fast | — | — | `ContextDraft` | `clarification.draft_context` |
 | `reranker` 1.0.0 | fast | — | — | `Ranking` | spec only (re-ordering search results) |
 | `deepeval_judge` 1.0.0 | judge | — | — | `JudgeScore` | `evaluation/` (DeepEval judge model) |
 | `app_onboarder` 1.0.0 | fast | — | — | `AppProfileDraft` | `onboarding/agent.py` |
@@ -2916,7 +2913,7 @@ def _norm(v: Any, kind: str, default: str) -> str:
 | `HealProposal` | old/new locator, strategy, evidence, confidence |
 | `QAAnswer` | `answer`, `citations`, `confidence` |
 | `JudgeScore`, `GroundingVerdict(s)` | eval judging |
-| `MemoryLessons`, `ContextDraft`, `AppProfileDraft`, `ModuleNote` | memory, context drafting, onboarding |
+| `MemoryLessons`, `AppProfileDraft`, `ModuleNote` | memory, onboarding |
 
 ## 9.4 Design-side agents (`design_agents.py`)
 
@@ -2949,9 +2946,8 @@ merge related questions; at most 5 questions, at most 3 blocking; list injection
 ### Test Designer — two steps
 
 **Step A, conditions** (`conditions()`, lines 191-213). Input: story, PO answers, assumptions, standard checks, analysis,
-related bugs, code facts, numbered code snippets. Standard checks come from three places:
+related bugs, code facts, numbered code snippets. Standard checks come from two places:
 
-* `project_context.yaml` `standard_checks` for the module/keywords (`clarification.standard_checks_for`),
 * **AI-feature checks** when the story is about an AI feature (`ai_checks.py`: hallucination, prompt injection, system
   prompt leak, PII of other users, refusal, consistency, fairness, robustness),
 * **non-functional checks** chosen from the story text (`nfr_checks.py`): usability/accessibility/compatibility if it is about
@@ -3064,7 +3060,7 @@ and code and returns a `TriageResult`. Everything from CI and git is wrapped as 
                 guardrail_event("input", "ask_qa_injection", "blocked", {"length": len(question)})
                 return {"answer": "I can't act on instructions that try to change my rules. Ask a testing or quality question instead.",
                         "citations": [], "confidence": 0.0, "blocked": True}
-            if not in_scope(question, clarification.scope_terms()):
+            if not in_scope(question, clarification.scope_terms(self.project)):
                 return {"answer": "I can only help with testing and quality questions for this project.",
                         "citations": [], "confidence": 0.0, "blocked": True}
             r = self.retrieve(question, k=8)
@@ -3092,8 +3088,7 @@ CLAUDE.md rule 7: **never forward the analyst's raw questions to the PO.** They 
 ```mermaid
 flowchart TD
   Q[analyst questions] --> A{answered earlier in this run?} -- yes --> X1[skip]
-  A -- no --> G{glossary / fact in project_context.yaml?} -- yes --> R1[R-n resolved, source project_context]
-  G -- no --> D{past PO decision, token overlap ≥ 0.6?} -- yes --> R2[R-n resolved, source decision]
+  A -- no --> D{past PO decision, token overlap ≥ 0.6?} -- yes --> R2[R-n resolved, source decision]
   D -- no --> K{knowledge base: question_resolver cites an evidence id?} -- yes --> R3[R-n resolved, source kb:id]
   K -- no --> B{blocking and within MAX_BLOCKING=3, AC-linked first?}
   B -- yes --> ASK[ask the PO]
@@ -3115,12 +3110,9 @@ flowchart TD
         stats["demoted"] += 1
 ```
 
-* **`project_context.yaml`** (repo root, or `PROJECT_CONTEXT_FILE`) is the "project brain": `glossary` (used only for
-  "what is / define …" questions), `facts` with `keywords` groups (a fact answers a question when all words of any group
-  appear in it; longest group wins) and `standard_checks` per module. It is re-read when the file changes. The shipped values
-  are **sample defaults for the demo `PAY` project**. `python scripts/dev.py context-draft` → `draft_context()` asks the
-  `context_drafter` model for glossary/facts from ingested docs and writes a draft for a person to review; nothing is applied
-  automatically.
+* **No hand-written context file.** Answers come only from this workspace's past PO decisions and its knowledge base
+  (Jira stories and bugs, Confluence, code, API spec), through `RequirementsAnalyst.kb_lookup()`. Ask-QA's scope words
+  (`scope_terms(project)`) come from the workspace's own story titles and modules.
 * **Decisions are remembered** (`remember_decision`): every PO answer becomes a `TeamMemory(kind="decision")` row
   `"question || answer"`, so the same question is never asked again on any story.
 * **The knowledge-base answer must cite an existing evidence id**, otherwise it is discarded (`make_kb_lookup`, lines 268-272).
@@ -3446,7 +3438,7 @@ compatibility matters because runs can wait at a gate across deployments.
 * **design_cases** — Test Designer step B; on revision, new cases that duplicate a case named by the critic are dropped
   ("link, don't duplicate").
 * **critic** — builds the set of *known sources* (story key, AC ids, related hits, code files, answers, assumption ids and
-  sources, "project_context", …) for grounding and runs `Critic.review`. `after_critic` loops back on `revise`.
+  sources, "project_context" (built-in standard checks), …) for grounding and runs `Critic.review`. `after_critic` loops back on `revise`.
 * **make_data** — test data for the final case list.
 * **save_drafts** — replaces this run's draft cases, flags cases the critic named as duplicates/ungrounded
   (`review_note="Flagged by critic"`), stores `CaseCodeRef` rows (the code each case was designed against — already checked
@@ -4106,8 +4098,6 @@ def artifacts() -> list[dict]:
     add("guardrails", APP / "safety" / "nemo.py")
     for p in sorted((ROOT_DIR / "evals" / "golden").glob("*.json")):
         add("golden_set", p)
-    ctx = Path(settings.project_context_file) if settings.project_context_file else ROOT_DIR / "project_context.yaml"
-    add("project_context", ctx, "project_context.yaml")
     return out
 ```
 
@@ -4568,7 +4558,7 @@ plus `SameSite` cover cross-site requests.
   (`QAFORGE_TYPESCRIPT_COMPILER`).
 * Installs `requirements.txt`, `requirements-safety.txt` (Presidio, NeMo) and `requirements-eval.txt` (DeepEval), plus spaCy
   `en_core_web_lg`. (`requirements-foundry.txt` is only for the nightly Foundry job.)
-* Copies `backend`, `mcp-servers`, `seed`, `scripts`, `evals`, `sample-app`, `project_context.yaml` (evals and the sample app
+* Copies `backend`, `mcp-servers`, `seed`, `scripts`, `evals`, `sample-app` (evals and the sample app
   are needed for on-demand DeepEval runs and online-eval thresholds).
 * Runs as non-root user `qaforge`, `QAFORGE_DATA_DIR=/data`, health check on `/api/auth/status`.
 * **`--workers 1`**: "SQLite and the workflow runner are per-process." `--proxy-headers --forwarded-allow-ips *` is safe only
@@ -4643,7 +4633,6 @@ uses an older `dev.py`, so **the app must never depend on changes to it**.
 | `seed-real` | `seed_real.py`: load the demo scenario (story "Partial refunds", 15 bugs, docs, 40 test cases, a CI job) into your *own* trial Jira/Confluence/GitHub; idempotent, labelled |
 | `push-sample` | upload changed sample-app files to your GitHub repo (triggers CI) |
 | `browsers` | install Playwright + Chromium for the sample app's UI tests |
-| `context-draft` | draft `project_context.yaml` facts from ingested docs into `project_context.draft.yaml` |
 | `evals` / `check` | run the eval suite / compile + tests + evals (needs real model keys) |
 | `test` | backend tests (offline, fake model) |
 
@@ -4960,7 +4949,6 @@ passes to `gateway.complete()` (see [09](09-agents.md#92-baseagent-basepy)):
 | `HealProposal` | `_heal` |
 | `QAAnswer` | `_qa` |
 | `ResolutionBatch` | `_resolution` |
-| `ContextDraft` | `_context_draft` |
 | `JudgeScore` | `_judge` |
 | `GroundingVerdicts` | `_grounding` |
 | `MemoryLessons` | `_lessons` |

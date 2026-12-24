@@ -88,7 +88,6 @@ Every source file in the repository (outside `docs/` and generated files) and th
 | `.mcp.json` | [08](08-mcp-gateway-and-servers.md) |
 | `CLAUDE.md` | [01](01-overview-architecture.md) |
 | `README.md` | [01](01-overview-architecture.md) |
-| `project_context.yaml` | [09](09-agents.md) |
 | `ruff.toml` | [19](19-deployment-scripts-ci.md) |
 
 ### `.github`
@@ -191,7 +190,6 @@ Every source file in the repository (outside `docs/` and generated files) and th
 | `backend/app/agents/specs/ask_qa.yaml` | [09](09-agents.md) |
 | `backend/app/agents/specs/automation_engineer.yaml` | [09](09-agents.md) |
 | `backend/app/agents/specs/bug_reporter.yaml` | [09](09-agents.md) |
-| `backend/app/agents/specs/context_drafter.yaml` | [09](09-agents.md) |
 | `backend/app/agents/specs/critic.yaml` | [09](09-agents.md) |
 | `backend/app/agents/specs/deepeval_judge.yaml` | [09](09-agents.md) |
 | `backend/app/agents/specs/failure_triage.yaml` | [09](09-agents.md) |
